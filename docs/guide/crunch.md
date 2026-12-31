@@ -13,11 +13,30 @@ To put agents on the children of one parent Issue, use a [Team](agents.md#teams)
 
 A run needs:
 
-- `omp` as the agent command in [`agent.toml`](agents.md#agenttoml). A run with another agent is refused.
+- omp, Claude Code, pi or Codex as the agent command in [`agent.toml`](agents.md#agenttoml). A run with another program is refused. See [Agent programs](#agent-programs).
 - a checkout in git with a branch checked out, since each Issue gets a worktree.
 - a kata connection that can write.
 
 A Project has at most one run at a time on a machine. Another Project can have its own.
+
+## Agent programs
+
+The lead and, with `--full-agents`, each Issue's agent run the program the agent command names. The rules and options are the same for all four. What differs for a lead:
+
+| | omp | Claude Code | pi | Codex |
+|---|---|---|---|---|
+| Works the Issues with | its subagents | its subagents (Agent tool) | agents of their own only | its subagents |
+| Asks you with | its `ask` form, closed after 10 minutes | its question tool, with no time limit | the chat | the chat |
+| Told the run's state after a compaction | yes | yes | yes | no |
+
+- **pi has no subagents**, so a run with a pi lead needs `--full-agents` and is refused without it. The lead explores by itself, and `--verify`, which has a second subagent check each design, is refused.
+- **A lead without a time limit on its question** asks only once nothing can be started and nothing is being worked. The Crunch page takes answers meanwhile. A Claude Code question form that is open stays open until you answer or close it in the lead's terminal, also when you answered on the page.
+- **A Codex lead** is not told about a compaction. Its first message tells it to run `tern-kata crunch-lead state` when it has lost track.
+- What a lead works without is named when the run starts and on the run's card.
+
+Messages, activity for [stuck agents](#stuck-agents) and pauses on a provider's usage limit, login or model error work with all four. Codex hands a message over only between its turns, and has no support on Windows.
+
+The programs run with your own settings. tern-kata adds no permission or sandbox flag, so an agent that asks before it runs a command waits for you. Claude Code, pi and Codex may also ask on their first start in a folder whether you trust it: the agent waits until you answer in its terminal. Codex asks again for each new Issue worktree.
 
 ## Start a run
 
@@ -177,7 +196,7 @@ A pause merges nothing and leaves the pull requests open. A stop, or the end of 
 
 ## Full agents with `--full-agents`
 
-By default the lead works each Issue with a subagent of its own. With `--full-agents`, or "Full agents" on the start card, each started Issue gets an omp session in a terminal of its own, in that Issue's worktree. The terminals open in the background (the hidden `kata agents` session); open one to watch the agent or write to it. The lead still explores with subagents.
+By default the lead works each Issue with a subagent of its own. With `--full-agents`, or "Full agents" on the start card, each started Issue gets an agent of its own in a terminal, in that Issue's worktree. Its program is the one the agent command names when the Issue is started. The terminals open in the background (the hidden `kata agents` session); open one to watch the agent or write to it. The lead still explores with subagents.
 
 The lead writes each agent's task, and the agent reports with a comment on its Issue and a message to the lead. The same checks close an Issue, `--verify` included.
 
@@ -219,7 +238,7 @@ While the Project has a run, `Shift+Z` shows its state, its options and its Issu
 
 ## Stuck agents
 
-While an agent works on an Issue, the run looks every 5 minutes for a new commit, a change to a file in its worktree, a new comment on the Issue and activity that omp reports from the agent. A tool call that is still running counts as activity, and so does waiting for background work, so a long build or test is not stuck. An agent whose comment is the last on the Issue has reported, or waits to be told something, and is not stuck either.
+While an agent works on an Issue, the run looks every 5 minutes for a new commit, a change to a file in its worktree, a new comment on the Issue and activity that the agent's program reports. A tool call that is still running counts as activity, and so does waiting for background work, so a long build or test is not stuck. An agent whose comment is the last on the Issue has reported, or waits to be told something, and is not stuck either.
 
 After two looks in a row without any of these, the lead is told to look at what the agent does. It gets one recovery: the lead tells it to go on, or starts another agent in the same worktree. If there is still no progress, the lead stops the agent and hands you the Issue with its branch. The run itself never stops an agent.
 
@@ -235,7 +254,7 @@ The card and `tern-kata crunch status` name the reason. A pause does not use up 
 |---|---|
 | The lead is gone: its terminal was closed or its program exited | Resume. A new lead continues the Issues being worked in their worktrees. Those with no commit and no change yet go back to prepared and are started again. |
 | The model provider's usage limit is reached | Wait until the limit resets, or change the model. |
-| The provider refused the login | Sign in to the provider in omp. |
+| The provider refused the login | Sign in to the provider in the agent's program. |
 | The model is not available | Choose another model for the agent. |
 | No worktree can be made from the run's checkout: it is not in git, has no branch checked out, or the Project's binding is wrong | Fix the checkout or the binding. |
 | kata could not be reached | Check the daemon with `kata daemon status`. |

@@ -7,6 +7,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/view"
 )
 
@@ -108,4 +109,12 @@ func TestARunsCardOffersItsActionsInTheFoot(t *testing.T) {
 	if len(stop.Cmds) != 1 || !stop.Cmds[0].(model.SetCrunchState).Stop {
 		t.Errorf("cmds %#v", stop.Cmds)
 	}
+}
+
+// A run whose lead works without something says so on its card.
+func TestARunsCardNamesWhatItsLeadWorksWithout(t *testing.T) {
+	s := projectPane(t, 200, agentIssue("t1"))
+	s.Model.CrunchRuns = []model.CrunchRun{{IssueUID: "r", IssueRef: "work#r", ProjectID: 7, Project: "work", State: model.CrunchRunning, LeadProgram: program.Pi}}
+	s = step(t, s, key("shift+z")).State
+	wantText(t, "a pi run", wireTextOf(t, s), "pi has no subagents")
 }

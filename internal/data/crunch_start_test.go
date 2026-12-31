@@ -3,7 +3,9 @@ package data
 import (
 	"context"
 	"errors"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -136,5 +138,21 @@ func TestPreviewingCrunchWritesNothing(t *testing.T) {
 	}
 	if open := h.openRunIssues(); open != 0 || h.runCount() != 0 {
 		t.Fatalf("%d run Issues, %d blocks", open, h.runCount())
+	}
+}
+
+// The run records the lead's program and says at the start what that lead works without.
+func TestStartingCrunchWithAnotherProgramRecordsItAndSaysWhatIsMissing(t *testing.T) {
+	h := newDriveHost(t)
+	dirs, err := h.gateway.workerDirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirs.Config, AgentConfigFile), []byte("command = [\"claude\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := h.begin()
+	if record := h.record(); record.Program() != program.Claude || !strings.Contains(got.Note, program.Claude.Missing(program.TimesQuestions)) {
+		t.Errorf("program %q, note %q", record.Program(), got.Note)
 	}
 }

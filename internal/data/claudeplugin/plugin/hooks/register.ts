@@ -233,7 +233,7 @@ async function compacted($: EngineInterface): Promise<void> {
   deliver(
     $,
     state
-      ? `The conversation was compacted. See which of your subagents still run before you start anything. Here is where the Crunch you lead stands:\n\n${state}`
+      ? `The conversation was compacted. Before you start anything, see which agents of yours still run. Here is where the Crunch you lead stands:\n\n${state}`
       : "The conversation was compacted and the Crunch's state could not be read: run `tern-kata crunch-lead state` yourself.",
   );
 }

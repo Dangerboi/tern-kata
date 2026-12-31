@@ -332,7 +332,7 @@ The **Wrap up all agents** palette command ends the working day: it sends the qu
 
 #### pi agents
 
-An agent whose command is `pi` is messaged like an omp agent: tern-kata runs its omp extension in pi, so the senders it acts on, the follow-up of blockers and comments, and what a coordinator or a Team's child hears are the same. A pi agent can coordinate a Team or be its child, but cannot lead a Crunch run.
+An agent whose command is `pi` is messaged like an omp agent: tern-kata runs its omp extension in pi, so the senders it acts on, the follow-up of blockers and comments, and what a coordinator or a Team's child hears are the same. A pi agent can coordinate a Team or be its child, and [lead a Crunch run](crunch.md#agent-programs) with `--full-agents`.
 
 - **While it works**: a message waits until the running tools are done, then reaches the same run. Messages that arrive in between are handed over together.
 - **Escape**: interrupting keeps the session. A message that had not reached the agent yet goes with its next turn.
@@ -342,7 +342,7 @@ An agent whose command is `pi` is messaged like an omp agent: tern-kata runs its
 
 #### Claude Code agents
 
-An agent whose command is `claude` is messaged like an omp agent: tern-kata loads a small plugin of its own for that agent (`--plugin-dir`), which applies the omp extension's sender rules and follow-ups. A Claude Code agent can coordinate a Team or be its child, but cannot lead a Crunch run. Your Claude Code settings are not changed.
+An agent whose command is `claude` is messaged like an omp agent: tern-kata loads a small plugin of its own for that agent (`--plugin-dir`), which applies the omp extension's sender rules and follow-ups. A Claude Code agent can coordinate a Team or be its child, and [lead a Crunch run](crunch.md#agent-programs). Your Claude Code settings are not changed.
 
 - **While it works**: a message joins the running turn after its tool calls, or starts the next one.
 - **Escape**: interrupting keeps the session. Claude Code then takes no message until you type into its pane; the message is held and the Agent card says how many are.

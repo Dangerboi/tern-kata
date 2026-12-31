@@ -35,6 +35,15 @@ This builds on [ADR-0014](0014-messages-to-agents-through-tern-katas-omp-extensi
 - **omp's isolated workspaces for the subagents:** they return the work to the lead's checkout. A run needs a branch per Issue that outlasts a pause, an open question and the lead itself.
 - **A cap on agents by default:** the right number depends on the machine and the account, which tern-kata does not know. `--parallel` sets one, and a provider's limit pauses the run without costing an Issue its try.
 
+## Amendment: Claude Code, pi and Codex
+
+The lead and the full agents run whichever program the agent command names ([ADR-0026](0026-claude-code-pi-and-codex-agents-hear-kata-through-tern-kata.md)). The record holds the lead's program, and `internal/program` names one ability for each thing only some programs have: subagents, a question tool, a time limit on it, and being told the state after a compaction. The lead's prompt and the answers of `crunch-lead` are worded from those.
+
+- **What omp's extension reports is reported where each program lets it be seen:** Claude Code through hooks of tern-kata's plugin, pi through the extension running in pi, and Codex, which has no hooks tern-kata can add without the person's trust, by `tern-kata agent` reading the session files the process holds open.
+- **A subagent is told apart by what its program shows:** Claude Code by the teammate in its brief, Codex by the task name in its session file. The lead's text asks for both.
+- **A lead whose question has no time limit asks only once nothing is being worked,** since it would wait at the question while work ends around it. omp keeps its first round.
+- **pi needs full agents,** having no subagents to explore with beside its own reading or to work an Issue.
+
 ## Consequences
 
 - Without a merge a run can end with Issues still blocked by its own finished work. The summary names what each one waits for.
