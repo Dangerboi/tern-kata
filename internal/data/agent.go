@@ -17,9 +17,9 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
-	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
@@ -61,6 +61,9 @@ func AgentCommandLine(actor, ref string, messaging AgentMessaging, route AgentRo
 	// The run is the lead's whether or not a message can reach it.
 	if messaging.CrunchRun != "" {
 		line = append(line, "--crunch="+messaging.CrunchRun)
+	}
+	for _, pair := range messaging.Env {
+		line = append(line, "--env="+pair)
 	}
 	line = append(line, route.Args()...)
 	line = append(line, "--ref="+ref, "--")
@@ -583,7 +586,8 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		return failed(err)
 	}
 	dir, settings, dirs := site.dir, site.settings, site.dirs
-	if cmd.Lead != nil && !ompext.IsOmp(settings.Command[0]) {
+	agent := program.Of(settings.Command)
+	if cmd.Lead != nil && !agent.Abilities().Has(program.LeadsCrunch) {
 		return failed(fmt.Errorf("a Crunch lead must be omp: the agent command %q cannot be given the --config overlay the lead needs", settings.Command[0]))
 	}
 	// The agent belongs to the daemon the start was asked on: its uid and name are read there, and a start asked on a connection the
@@ -675,21 +679,16 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	var messaging AgentMessaging
 	sender := ""
 	if noAddress == "" && cmd.Actor != "" && settings.Name != "" {
-		extension, err := ompext.Install(filepath.Join(dirs.State, OmpExtensionFolder))
-		if err != nil {
-			return abortWorktree(fmt.Errorf("write the agent's omp extension: %w", err))
-		}
-		messaging = AgentMessaging{AddressPrefix: cmd.Actor + "/" + settings.Name, ExtensionArgs: ompext.Argv(extension, settings.Command[1:], false), ForwardComments: settings.ForwardComments,
+		messaging = AgentMessaging{AddressPrefix: cmd.Actor + "/" + settings.Name, ForwardComments: settings.ForwardComments,
 			MessageFrom: settings.MessageFrom, Coordinator: cmd.Coordinator, Coordinating: cmd.Coordinating}
 		sender = cmd.Actor
 	}
-	command := settings.Command
+	launch, err := g.adapterFor(agent).prepareStart(ctx, programStart{folder: dirs.State, args: settings.Command[1:], listens: messaging.AddressPrefix != "", lead: cmd.Lead != nil})
+	if err != nil {
+		return abortWorktree(err)
+	}
+	messaging.ExtensionArgs, messaging.Env = launch.args, launch.env
 	if cmd.Lead != nil {
-		config, err := writeCrunchLeadConfig(filepath.Join(dirs.State, OmpExtensionFolder))
-		if err != nil {
-			return failed(fmt.Errorf("write the Crunch lead's omp config: %w", err))
-		}
-		command = append(slices.Clone(command), "--config", config)
 		messaging.CrunchRun = cmd.Lead.RunUID
 	}
 	var prompt string
@@ -709,7 +708,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	if route, err = route.withSecretFiles(promptFile); err != nil {
 		return abort(err)
 	}
-	block, err := g.launchAgent(ctx, cmd, dir, AgentCommandLine(settings.Actor, cmd.IssueRef, messaging, route, command, promptFile))
+	block, err := g.launchAgent(ctx, cmd, dir, AgentCommandLine(settings.Actor, cmd.IssueRef, messaging, route, settings.Command, promptFile))
 	if err != nil {
 		if agentMayRun(ctx, err) {
 			// The agent may run, with no entry to say so: its prompt and secret files and its worktree stay, and the worktree is held so
@@ -725,6 +724,11 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		entry.Worktree, entry.Branch, entry.Backend = wt.Path, wt.Branch, wt.Backend
 		entry.WorktreeCheckout = wt.Checkout
 	}
+	// An omp agent's entry names no program, as one written before programs were told apart.
+	if agent != program.Omp {
+		entry.Program = agent
+	}
+	entry.SessionID = launch.sessionID
 	if messaging.AddressPrefix != "" {
 		entry.Address = AgentAddress(messaging.AddressPrefix, block)
 		entry.MessageFrom = strings.Join(messaging.MessageFrom, ",")
@@ -1262,11 +1266,9 @@ const PaneTitle = "tern-kata"
 // FALLBACK_TITLE, the same text) tells the fallback, which never draws a tern-kata surface, from a tern-kata that has not drawn yet.
 const FallbackTitle = "kata tui"
 
-// interruptAgent types Escape into the agent's block, through the same tern the Pane closes blocks with: it ends a working omp
-// turn and keeps the block and its conversation. Ctrl-C, which Tern's own agent interrupt sends, leaves an omp turn running.
+// interruptAgent ends the agent's current turn the way its program is interrupted.
 func (g *Gateway) interruptAgent(ctx context.Context, cmd model.InterruptAgent) model.AgentInterrupted {
-	_, err := g.ternOnBlock(ctx, cmd.Block, []string{"send", cmd.Block, "keys", "escape", "--json"})
-	return model.AgentInterrupted{Block: cmd.Block, Err: err}
+	return model.AgentInterrupted{Block: cmd.Block, Err: g.adapterFor(cmd.Program).interrupt(ctx, cmd.Block)}
 }
 
 // AgentPromptName is the pattern of a prompt file's name for os.CreateTemp. A tab's or background agent carries the block id of the kata Pane

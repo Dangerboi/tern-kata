@@ -14,6 +14,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/teammate"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 	gen "go.kenn.io/kata/pkg/client/generated"
@@ -262,8 +263,8 @@ func (g *Gateway) teamPaths() (teams, agents string, err error) {
 // needs an omp agent with an Agent address, and a child needs a name for which <name>-<block id> is a teammate: without one it
 // cannot tell its coordinator from the person.
 func teamRefusal(settings AgentSettings, actor string) string {
-	if reason := agentNoAddress(settings.Command); reason != "" {
-		return "A team needs an omp agent: the agent command is not omp, so no extension loads."
+	if reason := program.Of(settings.Command).Missing(program.LeadsTeam); reason != "" {
+		return reason
 	}
 	if actor == "" {
 		return "A team needs an actor: agents have no address without one."

@@ -12,6 +12,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Preview a run first, and choose its label, lowest priority and limits. You can pause, resume and stop it.
   - Finished work stays on its branch. Issues that depend on it wait until you merge it.
 
+### Changed
+
+#### Agents
+
+- Where messages, interrupt or a team are off for a Claude Code, pi or Codex agent, the reason now names the program.
+
 ## [0.28.1] - 2026-12-28
 
 ### Fixed

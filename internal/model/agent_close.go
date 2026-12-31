@@ -3,6 +3,8 @@ package model
 import (
 	"maps"
 	"slices"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // CloseAgent closes a finished background agent's block with `tern close` and then removes its entry and prompt file.
@@ -207,6 +209,8 @@ func (AgentStopped) msg() {}
 // InterruptAgent is the Agent card's Interrupt: Escape typed into the agent's block ends its current turn and keeps the block.
 type InterruptAgent struct {
 	Block string
+	// Program is the entry's program field, which says how the turn is ended; "" is omp.
+	Program program.Program
 }
 
 func (InterruptAgent) cmd() {}

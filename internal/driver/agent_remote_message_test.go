@@ -81,7 +81,7 @@ func TestMOnARemoteRowWithoutAnAddressSaysWhy(t *testing.T) {
 	s := onFirstRemoteRow(t, true, func(m *model.Model) {
 		issue := m.Issues[0]
 		issue.Metadata = map[string]any{model.AgentRecordKey("b1b1b1b1", "8"): model.AgentRecord{Host: "desk", HostID: "b1b1b1b1", Block: "8", Name: "vim",
-			Actor: "dana", StartedAt: remoteAt, NoAddress: model.AgentNotOmp, MessageFrom: []string{}}}
+			Actor: "dana", StartedAt: remoteAt, NoAddress: model.AgentNoMessages, MessageFrom: []string{}}}
 		m.Issues = []model.Issue{issue}
 	})
 	if got := step(t, s, key("m")); got.State.Model.Notice != model.Refused("message", "the agent", model.Clause(model.AgentNotOmpRefusal)) {

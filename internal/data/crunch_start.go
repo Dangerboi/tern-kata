@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/teammate"
 )
 
@@ -72,8 +73,8 @@ func (g *Gateway) tellCrunchLead(ctx context.Context, workspace string, run mode
 // crunchRefusal is why the agent settings cannot make a Crunch run, "" when they can: the lead is driven by message and names
 // its comments, so it needs what a Team's coordinator needs.
 func crunchRefusal(settings AgentSettings, actor string) string {
-	if agentNoAddress(settings.Command) != "" {
-		return "Crunch needs an omp agent: the agent command is not omp, so no extension loads."
+	if reason := program.Of(settings.Command).Missing(program.LeadsCrunch); reason != "" {
+		return reason
 	}
 	if actor == "" {
 		return "Crunch needs an actor: agents have no address without one."

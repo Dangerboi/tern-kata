@@ -49,7 +49,7 @@ func sentMessages(cmds []model.Cmd) map[string]model.SendAgentMessage {
 
 func TestABroadcastWritesOnceToEachRunningAgentOfTheIssueAndItsOpenChildren(t *testing.T) {
 	notOmp := broadcastAgent("p", "34")
-	notOmp.Address, notOmp.NoAddress = "", model.AgentNotOmp
+	notOmp.Address, notOmp.NoAddress = "", model.AgentNoMessages
 	s := broadcastPane(t, []model.AgentState{{Block: "35", State: model.AgentExited}},
 		broadcastAgent("p", "31"), broadcastAgent("c1", "32"), broadcastAgent("c1", "33"), notOmp, broadcastAgent("p", "35"), broadcastAgent("c2", "36"))
 

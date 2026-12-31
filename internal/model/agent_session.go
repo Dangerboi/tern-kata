@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // What the Agent card shows of each omp agent besides its relayed state comes from the agent's session file: its model, the tool
@@ -88,7 +90,8 @@ func (m Model) AgentSessionFor(block string) (AgentSessionFacts, bool) {
 func askAgentSessions(m Model) (Model, []Cmd) {
 	var asks []AgentSessionAsk
 	for _, a := range m.AgentCardRows() {
-		if a.NoAddress != AgentNotOmp {
+		// The facts come from omp's session file, so this asks for the program and not for an ability.
+		if a.Runs() == program.Omp {
 			asks = append(asks, AgentSessionAsk{Block: a.Block, PromptFile: a.PromptFile})
 		}
 	}

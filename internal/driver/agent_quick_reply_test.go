@@ -91,7 +91,7 @@ func TestEscCancelsTheQuickReplyPickerAndOtherKeysSendNothing(t *testing.T) {
 
 func TestQuickReplyIsRefusedWhereMessageIs(t *testing.T) {
 	notOmp, older := ompAgent, ompAgent
-	notOmp.Address, notOmp.NoAddress = "", model.AgentNotOmp
+	notOmp.Address, notOmp.NoAddress = "", model.AgentNoMessages
 	older.Address = ""
 	for name, tc := range map[string]struct {
 		states []model.AgentState

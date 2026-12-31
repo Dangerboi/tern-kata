@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // A person messages a running agent from the Attention Page: `m` on a request an agent raised opens the Message card, whose text
@@ -32,7 +34,7 @@ const (
 const (
 	NoAgentRaisedRefusal       = "No agent this host started raised this request."
 	AgentExitedRefusal         = "The agent has exited; no message would reach it."
-	AgentNotOmpRefusal         = "The agent is not omp; messages reach only omp agents, through tern-kata's extension."
+	AgentNotOmpRefusal         = program.OtherMessages
 	AgentWithoutAddressRefusal = "The agent was started before messages could reach it; start a new one."
 	NoAgentOnIssueRefusal      = "No agent this host started is running on this Issue."
 	AgentOtherActorRefusal     = "The agent takes messages only from the actor that started it and the actors in its message_from."
@@ -183,7 +185,7 @@ func (m Model) newestAgentOn(issueUID string, match func(AgentEntry) bool) (Agen
 	return target, found
 }
 
-// agentMessageRefusal is why a message reaches no omp agent e, "" when it can: the agent exited, it is not omp, or it was started
+// agentMessageRefusal is why a message reaches no agent e, "" when it can: the agent exited, its program takes none, or it was started
 // before it had an Agent address.
 func (m Model) agentMessageRefusal(e AgentEntry) string {
 	switch {
@@ -193,8 +195,8 @@ func (m Model) agentMessageRefusal(e AgentEntry) string {
 		return OtherDaemonMessageRefusal(e.DaemonName)
 	case agentExited(m.Agents.States, e.Block):
 		return AgentExitedRefusal
-	case e.NoAddress == AgentNotOmp:
-		return AgentNotOmpRefusal
+	case e.NoAddress == AgentNoMessages && !e.Runs().Abilities().Has(program.Messages):
+		return e.Runs().Missing(program.Messages)
 	case e.Address == "":
 		return AgentWithoutAddressRefusal
 	}

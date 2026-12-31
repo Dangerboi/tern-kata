@@ -116,7 +116,7 @@ func TestTheMessageCardRefusesABlankOrTooLongMessage(t *testing.T) {
 
 func TestMessagingIsOffWithAReasonWhenNoAgentCanReceiveIt(t *testing.T) {
 	notOmp, older := ompAgent, ompAgent
-	notOmp.Address, notOmp.NoAddress = "", model.AgentNotOmp
+	notOmp.Address, notOmp.NoAddress = "", model.AgentNoMessages
 	older.Address = ""
 	exitedRequest := attentionRequest(t, 7, "work", "aa11", "Deploy the fix", `{"from":"dana","teammate":"omp","message":"agent exited without closing work#aa11"}`, 5)
 	for name, tc := range map[string]struct {

@@ -269,7 +269,7 @@ func TestIInterruptsTheSelectedAgentAndKeepsTheCardOpen(t *testing.T) {
 
 func TestInterruptIsRefusedWithAReasonWhereItCannotWork(t *testing.T) {
 	notOmp := openCard("open", st("11", model.AgentWorking, ""))
-	notOmp.AgentMapping[0].NoAddress = model.AgentNotOmp
+	notOmp.AgentMapping[0].NoAddress = model.AgentNoMessages
 	for name, tt := range map[string]struct {
 		m      model.Model
 		reason string

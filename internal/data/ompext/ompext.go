@@ -24,6 +24,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/kataversion"
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // Source is tern-kata.ts: in an omp agent it names the session to `kata close` (KATA_TRANSCRIPT_AGENT and
@@ -34,12 +35,11 @@ var Source []byte
 
 const FileName = "tern-kata.ts"
 
-const Program = "omp"
+const Program = string(program.Omp)
 
-func IsOmp(program string) bool {
-	base := filepath.Base(program)
-	return strings.TrimSuffix(base, filepath.Ext(base)) == Program
-}
+// IsOmp is for what is about omp itself: its extension and its session files. A question about what tern-kata can do with an
+// agent asks internal/program for the ability.
+func IsOmp(command string) bool { return program.Of([]string{command}) == program.Omp }
 
 // Argv is the omp flag and path that load the extension at path. omp refuses -e beside --trusted-extension, so an agent that
 // trusts paths (args hold --trusted-extension, or the caller's `extensions` list does: trustsPaths) gets one more of those; omp

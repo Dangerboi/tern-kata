@@ -254,7 +254,7 @@ func TestAnAgentThatCannotLoadTheExtensionStartsWithoutAnAgentAddressAndSaysWhy(
 		command string
 		want    model.AgentNoAddress
 	}{
-		{`["claude", "--continue"]`, model.AgentNotOmp},
+		{`["claude", "--continue"]`, model.AgentNoMessages},
 	} {
 		writeAgentFile(t, filepath.Join(dirs.Config, "agent.toml"), "command = "+c.command+"\n[projects.demo]\ncheckout = \"/work/demo\"\n")
 		got := as[model.AgentStarted](t, run(t, g, model.StartAgent{Placement: model.AgentSplit, IssueUID: "U1", IssueRef: "demo#ab12", ProjectName: "demo", PaneBlock: "7", Actor: "dana"}))

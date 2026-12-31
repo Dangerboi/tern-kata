@@ -1,6 +1,10 @@
 package model
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
+)
 
 // The Agent card opens when `w` is pressed on an Issue: it lists the Issue's agents, goes to one, sends one to the background, or
 // starts a new agent in a split, a tab or the background.
@@ -64,7 +68,7 @@ const (
 // Why the Agent card's Interrupt and Stop are off for the selected agent.
 const (
 	AgentCardExitedReason  = "That agent has exited."
-	AgentCardNotOmpReason  = "Interrupt reaches only omp agents; that agent is not omp."
+	AgentCardNotOmpReason  = program.OtherInterrupt
 	agentCardInterruptSent = "Interrupt sent."
 )
 
@@ -315,7 +319,7 @@ func interruptAgent(m Model, e AgentEntry) (Model, []Cmd) {
 		return m, nil
 	}
 	m = m.say(agentCardInterruptSent)
-	return m, []Cmd{InterruptAgent{Block: e.Block}}
+	return m, []Cmd{InterruptAgent{Block: e.Block, Program: e.Program}}
 }
 
 // AgentCardSelected is a click on an agent of the card's list; Block is its block id, or the record's key for an agent on another host.
@@ -385,8 +389,8 @@ func (m Model) AgentCardUnavailable(action Action) string {
 		case e.State == AgentExited:
 			return AgentCardExitedReason
 		case action == AgentCardStop:
-		case e.NoAddress == AgentNotOmp:
-			return AgentCardNotOmpReason
+		default:
+			return e.Runs().Missing(program.Interrupt)
 		}
 	case AgentCardTeam:
 		issue := m.issueByUID(m.AgentCard.IssueUID)

@@ -131,7 +131,7 @@ func TestAnAgentThatIsNotOmpPublishesARecordThatSaysWhyItHasNoAddress(t *testing
 	f := newRecordFixture(t, "command = [\"claude\"]\n")
 	f.start(t, model.AgentSplit)
 	got := f.records(t)
-	if len(got) != 1 || got[0].Address != "" || got[0].NoAddress != model.AgentNotOmp || got[0].Name != "claude" || got[0].MessageFrom == nil {
+	if len(got) != 1 || got[0].Address != "" || got[0].NoAddress != model.AgentNoMessages || got[0].Name != "claude" || got[0].MessageFrom == nil {
 		t.Fatalf("records %+v, want one without an address that says it is not omp", got)
 	}
 }
@@ -468,9 +468,9 @@ func TestAReconcileReadsOnlyTheShownProjectAndTheIssuesOfItsEntries(t *testing.T
 func TestAReconcileRemovesTheRecordOfAMappedAgentThatExited(t *testing.T) {
 	f := newRecordFixture(t, "host = \"laptop\"\n")
 	hostID := f.hostID(t)
-	f.put(t, model.AgentRecord{Address: "", Host: "laptop", HostID: hostID, Block: "40", Name: "claude", Actor: "dana", NoAddress: model.AgentNotOmp, MessageFrom: []string{}})
+	f.put(t, model.AgentRecord{Address: "", Host: "laptop", HostID: hostID, Block: "40", Name: "claude", Actor: "dana", NoAddress: model.AgentNoMessages, MessageFrom: []string{}})
 	seedAgent(t, worker.Dirs{Config: f.state, State: f.state}, model.AgentEntry{IssueUID: f.uid, IssueRef: "demo#ab12", ProjectID: f.project.ID, Block: "40", PaneBlock: "7", Teammate: "claude",
-		NoAddress: model.AgentNotOmp, StartedAt: time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC)})
+		NoAddress: model.AgentNoMessages, StartedAt: time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC)})
 	f.live = []string{"7", "40"}
 	if saved := as[model.AgentStatesSaved](t, run(t, f.gateway, model.SaveAgentStates{States: []model.AgentState{{Block: "40", State: model.AgentExited}}})); saved.Err != nil {
 		t.Fatal(saved.Err)
@@ -483,7 +483,7 @@ func TestAReconcileRemovesTheRecordOfAMappedAgentThatExited(t *testing.T) {
 
 func TestAnAgentWithNoAddressHasItsRecordRemovedWhenItExits(t *testing.T) {
 	f := newRecordFixture(t, "")
-	f.put(t, model.AgentRecord{Host: "laptop", HostID: f.hostID(t), Block: "40", Name: "claude", Actor: "dana", NoAddress: model.AgentNotOmp, MessageFrom: []string{}})
+	f.put(t, model.AgentRecord{Host: "laptop", HostID: f.hostID(t), Block: "40", Name: "claude", Actor: "dana", NoAddress: model.AgentNoMessages, MessageFrom: []string{}})
 	cleared := as[model.AgentAddressCleared](t, run(t, f.gateway, model.ClearAgentAddress{Workspace: f.work, ProjectID: f.project.ID, UID: f.uid, Actor: "dana", Block: "40"}))
 	if cleared.Err != nil || cleared.Block != "40" {
 		t.Fatalf("cleared %+v", cleared)
