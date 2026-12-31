@@ -63,4 +63,4 @@ kata-plugin already delivers kata messages into live Claude Code and pi sessions
 - **A command that picks its own session shows no question or provider error** on the Agent card for Claude Code: the plugin is given no state file then.
 - **A changed rule is changed twice,** in `follow.ts` and in the Go port. The shared cases catch a difference only in what they cover.
 - **The daemon's states need the agent's block on the window's own host.** A line typed into a shell elsewhere reads unknown, as does one whose command the window cannot read (no running line, as under cmd.exe). A window opened after an interrupted turn reads that agent unknown until it works again.
-- **A Crunch run still needs omp.** Its lead asks through omp's question form and works through omp's subagents ([ADR-0025](0025-a-crunch-run-is-a-record-a-plan-and-a-lead-agent.md)).
+- **A Crunch run works with all four programs,** by the amendment to [ADR-0025](0025-a-crunch-run-is-a-record-a-plan-and-a-lead-agent.md).

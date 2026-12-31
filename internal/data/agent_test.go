@@ -2627,19 +2627,40 @@ func TestACrunchLeadStartsInTheCheckoutWithItsConfigAndRun(t *testing.T) {
 	}
 }
 
-func TestACrunchLeadMustBeOmp(t *testing.T) {
+func TestACrunchLeadMustBeAProgramTernKataKnows(t *testing.T) {
 	plainRoute(t)
 	g, dirs := agentGateway(t)
 	repo := worktreeRepo(t)
-	if err := os.WriteFile(filepath.Join(dirs.Config, AgentConfigFile), []byte("command = [\"claude\"]\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dirs.Config, AgentConfigFile), []byte("command = [\"aider\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	calls := ternScript(g, splitReplies())
 	cmd := worktreeStart(repo)
 	cmd.Lead = &model.CrunchLead{RunUID: "R1"}
 	got := as[model.AgentStarted](t, run(t, g, cmd))
-	if got.Err == nil || !strings.Contains(got.Err.Error(), "must be omp") || len(*calls) != 0 || worktreesOf(t, repo) != 1 {
+	if got.Err == nil || !strings.Contains(got.Err.Error(), "Crunch needs omp") || len(*calls) != 0 || worktreesOf(t, repo) != 1 {
 		t.Errorf("start: %+v, tern ran %q", got, *calls)
+	}
+}
+
+// A lead that lacks something is not refused for it, except pi without agents to work the Issues.
+func TestCrunchRefusalFollowsTheProgramsAbilities(t *testing.T) {
+	for _, c := range []struct {
+		command string
+		flags   model.CrunchFlags
+		want    string
+	}{
+		{"omp", model.CrunchFlags{}, ""},
+		{"claude", model.CrunchFlags{Verify: true}, ""},
+		{"pi", model.CrunchFlags{FullAgents: true}, ""},
+		{"pi", model.CrunchFlags{}, "--full-agents"},
+		{"pi", model.CrunchFlags{FullAgents: true, Verify: true}, "--verify"},
+		{"aider", model.CrunchFlags{FullAgents: true}, "Crunch needs omp"},
+	} {
+		got := crunchRefusal(AgentSettings{Command: []string{c.command}, Name: "a"}, "me", c.flags)
+		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
+			t.Errorf("%s %+v: %q, want %q", c.command, c.flags, got, c.want)
+		}
 	}
 }
 

@@ -1,9 +1,11 @@
 // tern-kata's plugin for a Claude Code agent it started: delivers what omp's extension would deliver (follow.ts is that
 // extension's own rules, written beside this file) and records in TERN_KATA_CLAUDE_STATE what the agent waits on, for the
-// Pane. No hook here answers, blocks or decides anything: each passes its event on.
+// Pane. In a Crunch it also reports to `tern-kata crunch-lead` what omp's extension reports there: the activity and provider
+// errors of the run's agents, and to the lead the run's state after a compaction. No hook here answers, blocks or decides
+// anything: each passes its event on.
 
 import type { EngineInterface, Register } from "claude-code";
-import { createFollower, readConfig, type Follower, type Spawned } from "./follow.ts";
+import { createActivity, createFollower, readConfig, type Follower, type Spawned } from "./follow.ts";
 
 const RUN_TIMEOUT_MS = 30000;
 // How long after a turn a prompt still queued behind it has to start the next one.
@@ -173,13 +175,17 @@ async function start($: EngineInterface): Promise<void> {
     TERN_KATA_COORDINATOR: await $.env.get("TERN_KATA_COORDINATOR"),
     TERN_KATA_COORDINATING: await $.env.get("TERN_KATA_COORDINATING"),
   };
+  await startCrunch($);
   const config = readConfig(env);
   if (!config) return;
   const cwd = await $.session.cwd();
   startedAt = await $.clock.now();
   // Made once and only started again, as in omp: it remembers what it delivered. Nothing is awaited between here and start.
+  const lead = crunch;
   follower ??= createFollower({
     ...config,
+    // A full agent's lead may be replaced while it runs; a report of its activity answers who leads now.
+    currentCoordinator: lead?.worker ? async () => (await crunchLead($, lead.bin, "activity", ["--agent", lead.worker]))?.trim() || undefined : undefined,
     spawn: (args) => spawnKata($, args, cwd),
     run: async (args) => {
       const result = await $.process.run(["kata", ...args], { cwd, timeoutMs: RUN_TIMEOUT_MS });
@@ -191,6 +197,128 @@ async function start($: EngineInterface): Promise<void> {
     clearTimer: (handle) => (handle as { cancel(): void }).cancel(),
   });
   follower.start();
+}
+
+// In a Crunch: the lead has no name, a full agent has the one the run gave it.
+let crunch: { bin: string; worker: string; activity: ReturnType<typeof createActivity> } | undefined;
+// Claude Code names no subagent, so each is told apart by the teammate its brief gives it, seen at its first turn.
+const subagents = new Map<string, string>();
+const BRIEF_NAME = /--teammate[ =](Crunch-[\w-]+)/i;
+
+async function crunchLead($: EngineInterface, bin: string, command: string, args: string[] = []): Promise<string | undefined> {
+  try {
+    const result = await $.process.run([bin, "crunch-lead", command, ...args], { cwd: await $.session.cwd(), timeoutMs: RUN_TIMEOUT_MS });
+    if (result.exitCode === 0) return result.stdout;
+  } catch {
+    // the run is told nothing, which the drive's own looks make up for
+  }
+  return undefined;
+}
+
+// The name a subagent reports under, "" for one that is not the run's. A full agent's own subagents work for it.
+function crunchName(agentId: string | undefined): string {
+  if (!crunch) return "";
+  if (crunch.worker !== "") return agentId === undefined ? crunch.worker : `${crunch.worker}.${agentId}`;
+  return agentId === undefined ? "" : (subagents.get(agentId) ?? "");
+}
+
+function observe(agentId: string | undefined, event: Record<string, unknown>): void {
+  const id = crunchName(agentId);
+  if (id !== "") crunch?.activity.observe(id, event);
+}
+
+// Nothing tells of the error again, and a lost report leaves the run going.
+async function reportError($: EngineInterface, agentId: string | undefined, status: number, message: string): Promise<void> {
+  if (!crunch) return;
+  const args = ["--status", String(status), "--message", message.slice(0, 2000)];
+  const who = crunchName(agentId) || agentId || "";
+  if (who !== "") args.push("--agent", who);
+  for (let tried = 0; tried < 3; tried++) {
+    if ((await crunchLead($, crunch.bin, "provider-error", args)) !== undefined) return;
+  }
+}
+
+// A lead takes no message and runs no command while a call of its own holds its turn: the question form, or a wait for a
+// subagent. The run counts no silence meanwhile. A lead's calls only; reports go out in the order they were made.
+// They are kept by call id, true for the question form: the run treats a wait for the person apart from one for a subagent.
+const holding = new Map<string, boolean>();
+let holds = 0;
+const HOLD_SAY_MS = 60_000;
+let reports: Promise<unknown> = Promise.resolve();
+// Background work that will wake a turn which has ended, as the last Stop named it, and whether that turn completed.
+let background = false;
+let completed = false;
+
+function holdsTurn(tool: string, input: unknown): boolean {
+  if (tool === "AskUserQuestion" || tool === "TaskOutput" || tool === "AgentOutput") return true;
+  return (tool === "Agent" || tool === "Task") && (input as { run_in_background?: boolean } | null)?.run_in_background !== true;
+}
+
+function sayHolding($: EngineInterface): void {
+  if (!crunch) return;
+  const bin = crunch.bin;
+  const args = holding.size === 0 ? ["--over"] : [...holding.values()].includes(true) ? ["--form"] : [];
+  reports = reports.then(() => crunchLead($, bin, "waiting", args));
+}
+
+function hold($: EngineInterface, id: string, tool: string, input: unknown): void {
+  if (!crunch || crunch.worker !== "" || holding.has(id) || !holdsTurn(tool, input)) return;
+  const form = tool === "AskUserQuestion";
+  const first = holding.size === 0;
+  const news = first || (form && ![...holding.values()].includes(true));
+  holding.set(id, form);
+  if (news) sayHolding($);
+  if (first) sayWhileHeld($, ++holds);
+}
+
+function release($: EngineInterface, id: string): void {
+  const form = holding.get(id);
+  if (!holding.delete(id)) return;
+  if (holding.size === 0 || (form && ![...holding.values()].includes(true))) sayHolding($);
+}
+
+function releaseAll($: EngineInterface): void {
+  if (holding.size === 0) return;
+  holding.clear();
+  sayHolding($);
+}
+
+// The run drops a wait it hears nothing of, so it is said again each minute the lead holds.
+function sayWhileHeld($: EngineInterface, hold: number): void {
+  $.clock.after(HOLD_SAY_MS, () => {
+    if (holding.size === 0 || hold !== holds) return;
+    sayHolding($);
+    sayWhileHeld($, hold);
+  });
+}
+
+async function startCrunch($: EngineInterface): Promise<void> {
+  const bin = ((await $.env.get("TERN_KATA_BIN")) ?? "").trim();
+  const run = ((await $.env.get("TERN_KATA_CRUNCH")) ?? "").trim();
+  const worker = ((await $.env.get("TERN_KATA_CRUNCH_WORKER")) ?? "").split(":")[1]?.trim() ?? "";
+  if (bin === "" || (run === "" && worker === "")) return;
+  crunch = {
+    bin,
+    worker: run === "" ? worker : "",
+    activity: createActivity(
+      (name, running) => void crunchLead($, bin, "activity", running ? ["--agent", name, "--running"] : ["--agent", name]),
+      () => ({
+        setTimeout: (fn, ms) => $.clock.after(ms, fn),
+        clearTimer: (handle) => (handle as { cancel(): void }).cancel(),
+      }),
+    ),
+  };
+}
+
+async function compacted($: EngineInterface): Promise<void> {
+  if (!crunch || crunch.worker !== "") return;
+  const state = await crunchLead($, crunch.bin, "state");
+  deliver(
+    $,
+    state
+      ? `The conversation was compacted. Before you start anything, see which agents of yours still run. Here is where the Crunch you lead stands:\n\n${state}`
+      : "The conversation was compacted and the Crunch's state could not be read: run `tern-kata crunch-lead state` yourself.",
+  );
 }
 
 function text(value: unknown): string {
@@ -263,7 +391,13 @@ function forgetOpen($: EngineInterface): void {
   showOpen($);
 }
 
-const STATUS: Record<string, number> = { rate_limit: 429, authentication_failed: 401, billing_error: 402 };
+const STATUS: Record<string, number> = {
+  rate_limit: 429,
+  authentication_failed: 401,
+  oauth_org_not_allowed: 403,
+  billing_error: 402,
+  model_not_found: 404,
+};
 
 export const register: Register = (on) => {
   on("session.start", async ($, e, next) => {
@@ -273,13 +407,19 @@ export const register: Register = (on) => {
   });
   // /clear and /resume end a conversation, not the process, and no session.start follows them: the follower goes on.
   on("session.end", async ($, e, next) => {
-    if (e.reason !== "clear" && e.reason !== "resume") follower?.stop();
-    else forgetOpen($);
+    if (e.reason !== "clear" && e.reason !== "resume") {
+      follower?.stop();
+      crunch?.activity.stop();
+    } else {
+      forgetOpen($);
+      releaseAll($);
+    }
     return next(e);
   });
   // A row of the main conversation that is not the model's and carries a submitted text is that message arriving. A call's
   // result closes its question too, which is all that says a person denied it.
   on("session.append", ($, e, next) => {
+    observe(e.agentId, { type: "message_end" });
     const content: Array<{ type: string; text?: unknown; id?: unknown; name?: unknown; input?: unknown; tool_use_id?: unknown }> =
       Array.isArray(e.message.content) ? e.message.content : [];
     for (const block of content) {
@@ -289,6 +429,7 @@ export const register: Register = (on) => {
       const call = calls.get(id);
       if (call) answered($, call.tool, call.input, id);
       calls.delete(id);
+      release($, id);
     }
     if (messages.length > 0 && e.agentId === undefined && e.message.type !== "assistant") {
       seen(content.map((block) => (block.type === "text" ? text(block.text) : "")));
@@ -302,6 +443,8 @@ export const register: Register = (on) => {
   });
   on("classic.PreToolUse", { tool: "AskUserQuestion" }, ($, e, next) => {
     waitingFor($, "AskUserQuestion", e);
+    // tool.run comes only once the form is answered.
+    if (e.agent_id === undefined) hold($, text(e.tool_use_id), "AskUserQuestion", e);
     return next(e);
   });
   on("classic.PermissionRequest", ($, e, next) => {
@@ -311,12 +454,20 @@ export const register: Register = (on) => {
   on("classic.SessionStart", ($, e, next) => {
     session = { session: e.session_id, transcript: e.transcript_path };
     saveSession($);
+    if (e.source === "compact") void compacted($).catch(() => {});
     return next(e);
   });
   // A call that runs has been allowed. AskUserQuestion's question is asked while it runs, so only its end closes it.
-  on("tool.run", ($, e, next) => {
+  on("tool.run", async ($, e, next) => {
     if (e.tool !== "AskUserQuestion") answered($, e.tool, e, e.tool_use_id);
-    return next(e);
+    observe(e.agentId, { type: "tool_execution_start", toolCallId: e.tool_use_id });
+    if (e.agentId === undefined) hold($, text(e.tool_use_id), e.tool, e);
+    try {
+      return await next(e);
+    } finally {
+      observe(e.agentId, { type: "tool_execution_end", toolCallId: e.tool_use_id });
+      if (e.agentId === undefined) release($, text(e.tool_use_id));
+    }
   });
   on("classic.PermissionDenied", ($, e, next) => {
     answered($, e.tool_name, e.tool_input, e.tool_use_id);
@@ -331,14 +482,29 @@ export const register: Register = (on) => {
     return next(e);
   });
   on("classic.StopFailure", ($, e, next) => {
+    const kind = text(e.error);
+    const error = { status: STATUS[kind] ?? 0, message: (text(e.last_assistant_message) || text(e.error_details) || kind).trim() };
+    void reportError($, e.agent_id, error.status, error.message).catch(() => {});
     if (e.agent_id === undefined) {
-      const kind = text(e.error);
-      state.error = { status: STATUS[kind] ?? 0, message: (text(e.last_assistant_message) || text(e.error_details) || kind).trim() };
+      state.error = error;
       void save($);
     }
     return next(e);
   });
+  on("classic.Stop", ($, e, next) => {
+    // A monitor runs on for good, so it is not work the turn waits for.
+    const tasks = (e as { background_tasks?: Array<{ type?: string }> }).background_tasks ?? [];
+    background = tasks.some((t) => t.type !== "monitor");
+    if (background && completed) observe(undefined, { type: "agent_end", awaitingAsyncWork: true });
+    return next(e);
+  });
   on("turn.start", ($, e, next) => {
+    if (e.agentId === undefined) background = completed = false;
+    if (e.agentId !== undefined && !subagents.has(e.agentId)) {
+      const name = text(e.text).match(BRIEF_NAME)?.[1];
+      if (name) subagents.set(e.agentId, name);
+    }
+    observe(e.agentId, { type: "turn_start" });
     if (e.agentId === undefined) {
       turns++;
       if (!reported && statePath !== undefined) {
@@ -355,7 +521,10 @@ export const register: Register = (on) => {
   // The end of a turn is where a refused message is tried again: the person has typed since, or it stays held.
   on("turn.complete", async ($, e, next) => {
     const result = await next(e);
+    observe(e.agentId, { type: "agent_end", awaitingAsyncWork: e.agentId === undefined && background });
     if (e.agentId === undefined) {
+      completed = true;
+      releaseAll($);
       forgetOpen($);
       resendUnseen($);
       flush($);

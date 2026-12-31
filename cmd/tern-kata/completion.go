@@ -227,7 +227,7 @@ func fishCrunch(line func(string, ...any)) {
 				continue
 			}
 			i := slices.IndexFunc(crunchLeadFlags, func(f tableFlag) bool { return f.name == name })
-			if name == "file" || name == "design-file" {
+			if name == "file" || name == "design-file" || name == "brief-file" {
 				line("-n '__fish_seen_subcommand_from %s' -l %s -r -F -d '%s'", condition, name, strings.ReplaceAll(crunchLeadFlags[i].what, "'", `\'`))
 				continue
 			}

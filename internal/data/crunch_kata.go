@@ -1,6 +1,7 @@
 package data
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -51,11 +52,39 @@ type CrunchMark struct {
 	Closed bool `json:"closed,omitempty"`
 }
 
-// crunchBlocker is a closed blocker that carries a finished mark, with the commit that may not be merged yet.
+// crunchBlocker is a closed blocker that carries a finished mark, with the commit that may not be merged yet and the pull request
+// it has, if any.
 type crunchBlocker struct {
-	Ref, Commit string
+	UID, Ref, Commit, PRURL string
 	// Checkout is where the commit was made, which for a blocker of another Project is another repository.
 	Checkout string
+}
+
+// readPullRequests fills in the pull request of each of closed whose commit is not merged in checkout: after a squash or a rebase
+// only that says whether the work is there.
+func (c *Client) readPullRequests(ctx context.Context, checkout string, closed map[string][]crunchBlocker) error {
+	urls := map[string]string{}
+	for _, blockers := range closed {
+		for i := range blockers {
+			b := &blockers[i]
+			if b.PRURL != "" || crunchMerged(ctx, checkout, b.Commit) {
+				continue
+			}
+			url, read := urls[b.UID]
+			if !read {
+				shown, err := c.crunchShow(ctx, b.UID)
+				if _, gone := errors.AsType[errNoSuchIssue](err); err != nil && !gone {
+					return err
+				}
+				if err == nil {
+					url, _ = shown.Issue.Metadata[model.WorkPRURLKey].(string)
+				}
+				urls[b.UID] = url
+			}
+			b.PRURL = url
+		}
+	}
+	return nil
 }
 
 // CrunchClaim is an Issue's latest claim comment that was ruled on or replaces one; Confirmation is nil unless kata counts it as
@@ -96,6 +125,8 @@ type CrunchIssueState struct {
 	VerifyRequired *bool
 	Mark           *CrunchMark
 	Claim          *CrunchClaim
+	// PRURL is `work.pr_url`, whatever the pull request's state.
+	PRURL string
 }
 
 // CrunchCandidates reads every open Issue of the Project, the ready ones first in kata's order and then the others. BlockedBy
@@ -166,7 +197,8 @@ func (c *Client) crunchCandidates(ctx context.Context, projectID int64, teams []
 }
 
 // crunchClosedBlockers maps each of open to its blockers, and to its children, that are closed as done and carry a finished mark.
-// The Project's own are read in one list, however many there are; another Project's blockers one by one.
+// The Project's own are read in one list, however many there are, which leaves their pull requests out (readPullRequests);
+// another Project's blockers one by one.
 func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open []g.IssueOut) (held, children map[string][]crunchBlocker, err error) {
 	// own are the closed blockers of this Project, others those of another one.
 	own, others := map[string]bool{}, map[string]bool{}
@@ -190,7 +222,8 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 	children = map[string][]crunchBlocker{}
 	keep := func(uid, ref string, reason *string, metadata map[string]any) {
 		if mark := crunchMark(metadata); mark != nil && derefString(reason) == string(model.ReasonDone) {
-			marked[uid] = crunchBlocker{Ref: ref, Commit: mark.Commit, Checkout: mark.Checkout}
+			url, _ := metadata[model.WorkPRURLKey].(string)
+			marked[uid] = crunchBlocker{UID: uid, Ref: ref, Commit: mark.Commit, PRURL: url, Checkout: mark.Checkout}
 		}
 	}
 	if len(open) > 0 {
@@ -211,7 +244,7 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 				if issue.Parent != nil && parents[issue.Parent.UID] && derefString(issue.ClosedReason) == string(model.ReasonDone) {
 					if mark := crunchMark(issue.Metadata); mark != nil {
 						children[issue.Parent.UID] = append(children[issue.Parent.UID],
-							crunchBlocker{Ref: issue.QualifiedID, Commit: mark.Commit, Checkout: mark.Checkout})
+							crunchBlocker{UID: issue.UID, Ref: issue.QualifiedID, Commit: mark.Commit, Checkout: mark.Checkout})
 					}
 				}
 			}
@@ -417,16 +450,24 @@ func (c *Client) SetCrunchTeammate(ctx context.Context, uid, actor, teammate str
 	return c.patchCrunch(ctx, uid, actor, map[string]any{teammateKey: teammate})
 }
 
-// sessionKey is where kata-plugin names the session of the lead that delegated a claim, subagentKey the subagent it delegated to.
+// sessionKey is where kata-plugin names the session of the lead that delegated a claim, subagentKey the subagent it delegated to,
+// in omp's namespace; the other hosts write the same keys under their own.
 const (
 	sessionKey  = "omp.session_id"
 	subagentKey = "omp.subagent_id"
 )
 
+// delegateHosts are the namespaces kata-plugin writes its marks under for the programs that can lead a Crunch.
+var delegateHosts = []string{"omp", "claude", "codex", "pi"}
+
 // freeOfDelegate is the metadata patch that takes kata-plugin's marks of a subagent off an Issue. The plugin hands an Issue that
 // keeps them to no other subagent, and one that went with its lead takes none of them off.
 func freeOfDelegate() map[string]any {
-	return map[string]any{subagentKey: nil, "omp.delegate_session_id": nil, sessionKey: nil}
+	patch := map[string]any{}
+	for _, host := range delegateHosts {
+		patch[host+".subagent_id"], patch[host+".delegate_session_id"], patch[host+".session_id"] = nil, nil, nil
+	}
+	return patch
 }
 
 // ClearCrunchDelegate takes the marks of a subagent that is gone off uid.
@@ -596,6 +637,7 @@ func (c *Client) ReadCrunchIssue(ctx context.Context, uid string) (CrunchIssueSt
 		Status: issue.Status, ClosedReason: derefString(issue.ClosedReason), Owner: derefString(issue.Owner),
 		Mark: crunchMark(issue.Metadata), Claim: crunchClaim(shown),
 	}
+	state.PRURL, _ = issue.Metadata[model.WorkPRURLKey].(string)
 	state.claimMarks(issue.Metadata)
 	state.ClosedAt = derefTime(issue.ClosedAt)
 	state.Attention, _ = issue.Metadata[model.WorkAttentionKey].(string)
@@ -620,8 +662,20 @@ func (c *Client) ReadCrunchIssue(ctx context.Context, uid string) (CrunchIssueSt
 // claimMarks reads who holds the claim from an Issue's metadata.
 func (s *CrunchIssueState) claimMarks(metadata map[string]any) {
 	s.Teammate, _ = metadata[teammateKey].(string)
-	s.Session, _ = metadata[sessionKey].(string)
-	s.Subagent, _ = metadata[subagentKey].(string)
+	// kata-plugin makes the teammate of the subagent's name where its host has one, else of its id. An Issue may keep the
+	// marks of an earlier host, so those the teammate is made of win.
+	s.Session, s.Subagent = "", ""
+	for _, host := range delegateHosts {
+		id, _ := metadata[host+".subagent_id"].(string)
+		if id == "" {
+			continue
+		}
+		name, _ := metadata[host+".subagent_name"].(string)
+		session, _ := metadata[host+".session_id"].(string)
+		if made := cmp.Or(name, id); s.Subagent == "" || crunchMadeOf(s.Teammate, made) {
+			s.Session, s.Subagent = session, made
+		}
+	}
 }
 
 func derefTime(t *time.Time) time.Time {

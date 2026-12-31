@@ -36,7 +36,7 @@ func Classify(status int, text string) Class {
 		return Login
 	case 404:
 		return Model
-	case 429:
+	case 402, 429:
 		return Quota
 	case 0:
 		switch {

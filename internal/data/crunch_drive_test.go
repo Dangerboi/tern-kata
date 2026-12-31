@@ -735,7 +735,7 @@ func TestAnotherProjectsBlockerOnlyHasToBeMergedWhereItWasMade(t *testing.T) {
 	gitRepoAt(t, there)
 	gitOutput(t, there, "commit", "-q", "--allow-empty", "-m", "work")
 	closed := crunchBlocker{Ref: "other#x", Commit: gitOutput(t, there, "rev-parse", "HEAD"), Checkout: there}
-	if !crunchHasCode(context.Background(), model.CrunchRun{Project: "demo", Checkout: here}, closed) {
+	if !(&Gateway{}).crunchHasCode(context.Background(), model.CrunchRun{Project: "demo", Checkout: here}, closed) {
 		t.Fatal("looked for in the run's own checkout")
 	}
 }

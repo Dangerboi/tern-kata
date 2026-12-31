@@ -109,7 +109,7 @@ func (t *CrunchIssue) holdFor(ids []string) {
 
 // Hold records that the answers to the questions could affect the Issue too.
 func (r *CrunchRun) Hold(uid string, questions []string) error {
-	t, err := r.entry(uid, "held for a question", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside)
+	t, err := r.entry(uid, "held for a question", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside, CrunchMerging)
 	if err != nil {
 		return err
 	}
@@ -139,7 +139,7 @@ func (r *CrunchRun) AddQuestion(q CrunchQuestion) (string, error) {
 	}
 	// Questions are never removed, so the count gives an id that was not used.
 	q.ID = "Q" + strconv.Itoa(len(r.Questions)+1)
-	q.State, q.Asked, q.Answer = CrunchWaiting, 0, ""
+	q.State, q.Asked, q.Answer, q.PutOff = CrunchWaiting, 0, "", false
 	if old != nil {
 		old.State = CrunchReplaced
 		for i := range r.Issues {
@@ -178,7 +178,7 @@ func (r *CrunchRun) Answer(id, text string) error {
 	case q == nil:
 		return refused("The run has no question %s.", id)
 	case q.State == CrunchAnswered:
-		return refused("Question %s is answered already.", id)
+		return refused("Question %s is answered already: %s", id, crunchPlain(q.Answer))
 	case q.State == CrunchReplaced:
 		return refused("Question %s was replaced by %s; answer that one.", id, r.replacement(id))
 	case q.State != CrunchWaiting:
@@ -233,10 +233,20 @@ func (r *CrunchRun) Claim(uid string) error {
 
 // answerable refuses to start an Issue while a question about it, or one it is held for, has no answer.
 func (r *CrunchRun) answerable(t *CrunchIssue) error {
-	for _, q := range r.Questions {
+	if q := r.OpenQuestion(*t); q != nil {
+		return refused("%s waits for the answer to question %s.", t.Ref, q.ID)
+	}
+	return nil
+}
+
+// OpenQuestion is a question about the Issue, or one it is held for, that has no answer, nil without one. While there is one
+// the Issue is neither started nor merged.
+func (r *CrunchRun) OpenQuestion(t CrunchIssue) *CrunchQuestion {
+	for i := range r.Questions {
+		q := &r.Questions[i]
 		open := q.State == CrunchWaiting || q.State == CrunchUnanswered
 		if open && (q.IssueUID == t.UID || slices.Contains(t.HeldFor, q.ID)) {
-			return refused("%s waits for the answer to question %s.", t.Ref, q.ID)
+			return q
 		}
 	}
 	return nil
@@ -268,6 +278,8 @@ func (r *CrunchRun) PutBack(seen CrunchIssue) error {
 	}
 	t.Stage = CrunchPrepared
 	t.StartedAt, t.StartSign, t.VerifyBefore, t.LeadBlock = nil, nil, nil, ""
+	t.Block, t.Progress = "", nil
+	t.Launching, t.Replaced, t.PRPending = false, false, false
 	t.forgetRefusal()
 	return nil
 }
@@ -300,11 +312,20 @@ func (r *CrunchRun) RefusePrepared(uid, why string, closed time.Time) error {
 // Reopen records that the close of an Issue made at closed was refused: it is being worked again, or set aside again while a
 // question on it is open, and why says what was missing. An accepted close the lead reopened goes back to work the same way.
 func (r *CrunchRun) Reopen(uid, why string, closed time.Time) error {
-	t, err := r.entry(uid, "reopened", CrunchClaiming, CrunchWorking, CrunchAside, CrunchClosed)
+	t, err := r.entry(uid, "reopened", CrunchClaiming, CrunchWorking, CrunchAside, CrunchMerging, CrunchClosed)
 	if err != nil {
 		return err
 	}
 	t.refuse(why, closed)
+	switch t.Stage {
+	// One waiting on its pull request goes on waiting for it.
+	case CrunchMerging:
+		return nil
+	// The pull request that was through with the close takes no more commits.
+	case CrunchClosed:
+		t.PR, t.Reason, t.Commit = nil, "", ""
+	}
+	t.PRPending = false
 	t.Stage, t.EndedAt, t.Owed = CrunchWorking, nil, ""
 	if slices.ContainsFunc(r.Questions, func(q CrunchQuestion) bool {
 		return q.IssueUID == uid && (q.State == CrunchWaiting || q.State == CrunchUnanswered)
@@ -333,7 +354,7 @@ func (r *CrunchRun) Begin(uid string, start CrunchBegin, now time.Time) error {
 	if t.Stage == CrunchClaiming || t.VerifyBefore == nil {
 		t.VerifyBefore = start.VerifyBefore
 	}
-	t.Stage = CrunchWorking
+	t.Stage, t.PRPending = CrunchWorking, false
 	t.Worktree = cmp.Or(start.Worktree, t.Worktree)
 	t.Branch = cmp.Or(start.Branch, t.Branch)
 	t.Checkout = cmp.Or(start.Checkout, t.Checkout)
@@ -351,7 +372,7 @@ func (r *CrunchRun) Begin(uid string, start CrunchBegin, now time.Time) error {
 func (t *CrunchIssue) end(stage CrunchStage, now time.Time) {
 	t.Stage, t.Owed, t.ClosedPrepared, t.ClosedAt = stage, "", false, nil
 	t.EndedAt = &now
-	t.StartSign = nil
+	t.StartSign, t.PRPending = nil, false
 	t.forgetRefusal()
 }
 
@@ -389,10 +410,10 @@ func (r *CrunchRun) Unclose(uid string) error {
 	return nil
 }
 
-// OwnTeammate says whether a claim of the run's actor under teammate is the run's: no name, one of its leads', or the name
-// of the Issue's subagents, which kata-plugin writes lower-cased with a suffix.
+// OwnTeammate says whether a claim of the run's actor under teammate is the run's: no name, one of its leads', one of the
+// Issue's agents of their own, or the name of its subagents, which kata-plugin writes lower-cased with a suffix.
 func (r CrunchRun) OwnTeammate(t CrunchIssue, teammate string) bool {
-	if teammate == "" || teammate == r.LeadTeammate || slices.Contains(r.PastTeammates, teammate) {
+	if teammate == "" || teammate == r.LeadTeammate || slices.Contains(r.PastTeammates, teammate) || slices.Contains(t.Teammates, teammate) {
 		return true
 	}
 	_, short, _ := strings.Cut(t.Ref, "#")
@@ -402,10 +423,59 @@ func (r CrunchRun) OwnTeammate(t CrunchIssue, teammate string) bool {
 
 func (r *CrunchRun) resetFailures() { r.FailReason, r.FailCount = "", 0 }
 
+// Finish records the finished commit of an Issue whose pull request is still to be opened.
+func (r *CrunchRun) Finish(uid, commit string) error {
+	t, err := r.entry(uid, "finished", CrunchWorking)
+	if err != nil {
+		return err
+	}
+	t.Commit, t.PRPending = commit, true
+	t.forgetRefusal()
+	return nil
+}
+
+// Await records the pull request of pushed work that now waits for its merge, commit being what was pushed. A later push keeps
+// what is known of the pull request and takes away what stood against the earlier head.
+func (r *CrunchRun) Await(uid, commit string, pr CrunchPR) error {
+	t, err := r.entry(uid, "made to wait for a pull request", CrunchWorking, CrunchMerging)
+	if err != nil {
+		return err
+	}
+	if old := t.PR; old != nil {
+		pr.FixRounds, pr.Checks = old.FixRounds, old.Checks
+		pr.Base, pr.Remote = cmp.Or(pr.Base, old.Base), cmp.Or(pr.Remote, old.Remote)
+		if old.Head == pr.Head {
+			pr.Failing, pr.PushedAt = old.Failing, old.PushedAt
+		}
+	}
+	t.Stage, t.Commit, t.PR = CrunchMerging, commit, &pr
+	t.forgetRefusal()
+	r.resetFailures()
+	return nil
+}
+
+// Park ends the run's part in an Issue whose pull request the person merges; note says why they have to.
+func (r *CrunchRun) Park(uid, note string, now time.Time) error {
+	t, err := r.entry(uid, "parked", CrunchWorking, CrunchMerging)
+	if err != nil {
+		return err
+	}
+	if t.PR == nil {
+		return refused("%s has no pull request to be parked on.", t.Ref)
+	}
+	t.end(CrunchParked, now)
+	t.PR.Note = note
+	r.resetFailures()
+	return nil
+}
+
+// CrunchMergedReason is the Reason of an entry that was closed because its pull request is merged.
+const CrunchMergedReason = "its pull request is merged"
+
 // Close records that an Issue of the run is closed in Kata: one it holds, or one closed before it was started. owed is what
 // the lead still has to do about it.
 func (r *CrunchRun) Close(uid, commit string, owed CrunchOwed, now time.Time) error {
-	t, err := r.entry(uid, "closed", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside)
+	t, err := r.entry(uid, "closed", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside, CrunchMerging)
 	if err != nil {
 		return err
 	}
@@ -441,7 +511,7 @@ func (r *CrunchRun) CloseAgain(uid, commit string, owed CrunchOwed, closed time.
 
 // HandOver gives an Issue the run holds to the person; finished tells work that only waits for a merge.
 func (r *CrunchRun) HandOver(uid, reason, commit string, finished bool, now time.Time) error {
-	t, err := r.entry(uid, "handed over", CrunchClaiming, CrunchWorking, CrunchAside)
+	t, err := r.entry(uid, "handed over", CrunchClaiming, CrunchWorking, CrunchAside, CrunchMerging, CrunchParked)
 	if err != nil {
 		return err
 	}
@@ -452,25 +522,29 @@ func (r *CrunchRun) HandOver(uid, reason, commit string, finished bool, now time
 	return nil
 }
 
-// CloseMerged records that work handed over as finished has been merged and its Issue closed as done. The entry keeps no commit,
-// which on a closed Issue says it still waits for the merge.
+// CloseMerged records that work handed over as finished, or in a pull request, has been merged and its Issue closed as
+// done. The entry keeps no commit, which on a closed Issue says it still waits for the merge.
 func (r *CrunchRun) CloseMerged(uid string, now time.Time) error {
-	t, err := r.entry(uid, "closed as merged", CrunchHanded)
+	t, err := r.entry(uid, "closed as merged", CrunchHanded, CrunchSkipped, CrunchMerging, CrunchParked)
 	if err != nil {
 		return err
 	}
-	if !t.Finished {
+	if (t.Stage == CrunchHanded || t.Stage == CrunchSkipped) && !t.Finished && t.PR == nil {
 		return refused("%s was not handed over as finished, so it cannot be closed as merged.", t.Ref)
 	}
 	t.end(CrunchClosed, now)
-	// The lead reported the work when it was handed over, so nothing is owed.
-	t.Finished, t.Reason, t.Commit = false, "", ""
+	// The lead reported the work when it was handed over, so it owes no acceptance.
+	t.Finished, t.Reason, t.Commit, t.PRPending = false, "", "", false
+	// It is told once that the pull request is through: its subagent may still be at work on it.
+	if t.PR != nil {
+		t.Reason, t.Owed = CrunchMergedReason, CrunchOwesReading
+	}
 	return nil
 }
 
 // Pass records that another session has the Issue.
 func (r *CrunchRun) Pass(uid string, now time.Time) error {
-	t, err := r.entry(uid, "passed on", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside, CrunchClosed)
+	t, err := r.entry(uid, "passed on", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside, CrunchMerging, CrunchClosed)
 	if err != nil {
 		return err
 	}
@@ -483,7 +557,7 @@ func (r *CrunchRun) Pass(uid string, now time.Time) error {
 // Release ends the run's part in an Issue without a failure: nothing was tried on it, or its question stayed unanswered. It leaves the
 // row of failures as it is.
 func (r *CrunchRun) Release(uid, reason string, now time.Time) error {
-	t, err := r.entry(uid, "released", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside)
+	t, err := r.entry(uid, "released", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside, CrunchMerging)
 	if err != nil {
 		return err
 	}
@@ -496,7 +570,7 @@ func (r *CrunchRun) Release(uid, reason string, now time.Time) error {
 // reason: the fault is then not theirs, so they are prepared and untried again and the run is paused, or stays paused for what
 // paused it first. A stopping run starts nothing more, so there they stay skipped.
 func (r *CrunchRun) Fail(uid, reason, message string, now time.Time) (paused bool, err error) {
-	t, err := r.entry(uid, "failed", CrunchClaiming, CrunchWorking, CrunchAside)
+	t, err := r.entry(uid, "failed", CrunchClaiming, CrunchWorking, CrunchAside, CrunchMerging)
 	if err != nil {
 		return false, err
 	}
@@ -557,8 +631,16 @@ func (r *CrunchRun) Resume() error {
 		return refused("The run is stopping and cannot be resumed.")
 	}
 	r.State, r.Pause, r.PauseNote = CrunchRunning, "", ""
+	r.GitHubDown = nil
 	r.forgetUnheard()
 	r.resetFailures()
+	for i := range r.Issues {
+		r.Issues[i].ForgetLooks()
+		// The merge's time limits count no time across a pause.
+		if pr := r.Issues[i].PR; pr != nil {
+			pr.LookedAt = nil
+		}
+	}
 	return nil
 }
 
@@ -578,11 +660,96 @@ func (r *CrunchRun) forgetUnheard() {
 	r.ToldAt, r.UnsentSince, r.UnsentWhy, r.Unheard = nil, nil, "", ""
 }
 
+const (
+	// CrunchWaitFresh is how long one report of a wait holds; the lead's program repeats it every minute.
+	CrunchWaitFresh = 3 * time.Minute
+	// CrunchWaitMost is how long one wait keeps the lead from counting as silent.
+	CrunchWaitMost = 4 * time.Hour
+)
+
+// Waits records that the lead's program says it waits inside a turn, form for a question form that is open.
+func (r *CrunchRun) Waits(now time.Time, form bool) {
+	r.forgetSilence()
+	if w := r.LeadWait; w != nil && w.Form == form && now.Sub(w.Said) < CrunchWaitFresh {
+		w.Said = now
+		return
+	}
+	r.LeadWait = &CrunchWait{Since: now, Said: now, Form: form}
+}
+
+// forgetSilence drops the silence a stopping run kept of its lead, which its wait shows to be there. A lead a message
+// could not be delivered to stays out of reach.
+func (r *CrunchRun) forgetSilence() {
+	if r.UnsentSince == nil {
+		r.Unheard = ""
+	}
+}
+
+// WaitOver records that the wait ended, from when a message that reached the lead meanwhile counts anew. It reports
+// whether there was a wait.
+func (r *CrunchRun) WaitOver(now time.Time) bool {
+	if r.LeadWait == nil {
+		return false
+	}
+	r.LeadWait = nil
+	r.forgetSilence()
+	if r.ToldAt != nil {
+		r.ToldAt = &now
+	}
+	return true
+}
+
+// LeadExcused reports whether a wait keeps the lead from counting as silent: it was reported lately, it has not lasted for
+// hours, and, unless a form waits for the person, no agent is stuck, which only the lead can see to.
+func (r *CrunchRun) LeadExcused(now time.Time) bool {
+	w := r.LeadWait
+	return w != nil && now.Sub(w.Said) < CrunchWaitFresh && now.Sub(w.Since) < CrunchWaitMost &&
+		(w.Form || len(r.stuckIssues()) == 0)
+}
+
+// LeadSilent reports whether a message that reached the lead has gone unanswered for patience, the time it was excused
+// apart. A wait whose end was never reported stops counting by itself. A wait for subagents that a stuck agent ends is
+// counted until the agent was found stuck, so that the lead is told of it first.
+func (r *CrunchRun) LeadSilent(now time.Time, patience time.Duration) bool {
+	if r.ToldAt == nil || r.LeadExcused(now) {
+		return false
+	}
+	since := *r.ToldAt
+	if w := r.LeadWait; w != nil {
+		held := w.Said
+		if most := w.Since.Add(CrunchWaitMost); held.After(most) {
+			held = most
+		}
+		if stuck := r.stuckIssues(); !w.Form && len(stuck) > 0 {
+			held = r.stuckSince(stuck)
+		}
+		if held.After(since) {
+			since = held
+		}
+	}
+	return now.Sub(since) >= patience
+}
+
+// stuckSince is when the first of the stuck Issues was found so, zero when no look recorded it.
+func (r *CrunchRun) stuckSince(stuck []CrunchLeft) time.Time {
+	var first time.Time
+	for _, s := range stuck {
+		if t := r.Issue(s.UID); t.Progress.StuckAt != nil && (first.IsZero() || t.Progress.StuckAt.Before(first)) {
+			first = *t.Progress.StuckAt
+		}
+	}
+	return first
+}
+
 // Heard records a command of the lead. A pause for its silence lifts with it, as nothing else was wrong.
 func (r *CrunchRun) Heard(now time.Time) {
-	r.LeadSeen = &now
+	r.LeadSeen, r.LeadWait = &now, nil
 	r.forgetUnheard()
 	if r.State == CrunchPaused && r.Pause == CrunchPauseLeadSilent {
 		r.State, r.Pause, r.PauseNote = CrunchRunning, "", ""
+		// As after a resume: nobody looked meanwhile.
+		for i := range r.Issues {
+			r.Issues[i].ForgetLooks()
+		}
 	}
 }

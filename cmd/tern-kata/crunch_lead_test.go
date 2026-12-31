@@ -82,6 +82,14 @@ func TestCrunchLeadSendsEveryVerbAsItsCall(t *testing.T) {
 		{[]string{"provider-error", "--status", "429", "--message", "--help", "--agent", "Crunch-aa11"}, "",
 			model.CrunchLeadCall{Verb: model.CrunchLeadProviderError, Status: 429, Text: "--help", Agent: "Crunch-aa11"}},
 		{[]string{"provider-error", "--status", "0", "--message", ""}, "", model.CrunchLeadCall{Verb: model.CrunchLeadProviderError}},
+		{[]string{"recover", "aa11"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadRecover, Ref: "aa11"}},
+		{[]string{"waiting"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadWaiting}},
+		{[]string{"waiting", "--over"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadWaiting, Over: true}},
+		{[]string{"waiting", "--form"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadWaiting, Form: true}},
+		{[]string{"turn-over"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadTurnOver}},
+		{[]string{"turn-over", "--cut"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadTurnOver, Cut: true}},
+		{[]string{"activity", "--agent", "Crunch-aa11"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadActivity, Agent: "Crunch-aa11"}},
+		{[]string{"activity", "--running", "--agent", "Crunch-aa11"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadActivity, Agent: "Crunch-aa11", Running: true}},
 	} {
 		sent, out, err := runLead(t, crunchLeadEnv, tc.stdin, model.CrunchLeadAnswered{Text: "done\n"}, tc.args...)
 		tc.want.Workspace, tc.want.RunUID = "/w", "run-uid"
@@ -184,6 +192,18 @@ func TestEveryCrunchLeadVerbAndFlagIsInTheHelpAndBothCompletions(t *testing.T) {
 			if !strings.Contains(line, flag) {
 				t.Errorf("the usage line of %s does not name %s", form.verb, flag)
 			}
+		}
+	}
+}
+
+// The run knows kata-plugin's claim for a subagent by the lead's session, which each program names its own way.
+func TestCrunchLeadSendsTheSessionOfItsProgram(t *testing.T) {
+	for _, name := range []string{"KATA_TRANSCRIPT_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"} {
+		env := map[string]string{name: "s-1"}
+		maps.Copy(env, crunchLeadEnv)
+		sent, _, err := runLead(t, env, "", model.CrunchLeadAnswered{Text: "ok\n"}, "state")
+		if err != nil || sent[0].Session != "s-1" {
+			t.Errorf("%s: sent %+v, %v", name, sent, err)
 		}
 	}
 }

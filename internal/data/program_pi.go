@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/data/piext"
+	"github.com/Dangerboi/tern-kata/internal/filetail"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
@@ -125,7 +125,7 @@ func piSessionFile(prompt string) string {
 // providerError is read from the session file, whose path the extension writes beside the prompt file: the agent stopped on a
 // refusal when the last message is an answer that ended in one. pi records no HTTP status.
 func (piAdapter) providerError(_ context.Context, e model.AgentEntry) (int, string, error) {
-	tail, err := readTail(piSessionFile(e.PromptFile), piTail)
+	tail, err := filetail.Read(piSessionFile(e.PromptFile), piTail)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			err = nil
@@ -150,23 +150,4 @@ func (piAdapter) providerError(_ context.Context, e model.AgentEntry) (int, stri
 		return 0, entry.Message.ErrorMessage, nil
 	}
 	return 0, "", nil
-}
-
-// readTail is the last max bytes of the file at path, the whole of a shorter one.
-func readTail(path string, max int64) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if info.Size() > max {
-		if _, err := f.Seek(-max, io.SeekEnd); err != nil {
-			return nil, err
-		}
-	}
-	return io.ReadAll(f)
 }

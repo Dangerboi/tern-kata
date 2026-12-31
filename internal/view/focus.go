@@ -41,6 +41,10 @@ var listNodes = map[model.ListNode]struct {
 	model.ListNodeDaemons:   {DaemonListID, func(model.Model) string { return "" }}, // the Table keeps its own Selected row
 	model.ListNodeRuns:      {RunListID, func(m model.Model) string { return selectedItem(RunListID, m.Runs.Selected) }},
 	model.ListNodeAttention: {AttentionListID, func(m model.Model) string { return selectedItem(AttentionListID, m.Attention.Selected) }},
+	model.ListNodeCrunch: {CrunchPageListID, func(m model.Model) string {
+		q, _ := m.SelectedCrunchQuestion()
+		return selectedItem(CrunchPageListID, q.ID)
+	}},
 }
 
 func TextFocusID(m model.Model) string {
@@ -104,7 +108,7 @@ func SelectionRevealID(m model.Model, msg model.Msg, previous string) string {
 func listRead(msg model.Msg) bool {
 	switch msg.(type) {
 	case model.JobsLoaded, model.RunsLoaded, model.AttentionLoaded, model.CredentialsLoaded, model.DaemonsLoaded, model.ConfigFilesLoaded, model.FederationLoaded, model.FederationHubsLoaded, model.FederationHubProjectsLoaded,
-		model.FederationBrowsed:
+		model.FederationBrowsed, model.CrunchLoaded:
 		return true
 	}
 	return false
@@ -112,7 +116,7 @@ func listRead(msg model.Msg) bool {
 
 func rowClick(msg model.Msg) bool {
 	switch msg := msg.(type) {
-	case model.SelectMsg, model.JobSelectMsg, model.RunSelectMsg, model.AttentionSelectMsg:
+	case model.SelectMsg, model.JobSelectMsg, model.RunSelectMsg, model.AttentionSelectMsg, model.CrunchQuestionSelectMsg:
 		return true
 	case model.ActionMsg:
 		return msg.Action == model.ToggleExpansion

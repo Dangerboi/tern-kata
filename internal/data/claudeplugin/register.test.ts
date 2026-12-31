@@ -228,6 +228,53 @@ test("a tool that runs beside an open question leaves it; the allowed call close
   expect(s.state.question).toBeUndefined();
 });
 
+test("a Crunch lead reports its named subagents' activity and errors, and gets the run's state after a compaction", async () => {
+  const hooks = new Map<string, Hook>();
+  register((event: string, ...rest: unknown[]) => hooks.set(event, rest.at(-1) as Hook), {});
+  const calls: string[][] = [];
+  const shown: string[] = [];
+  const env: Record<string, string> = { TERN_KATA_CRUNCH: "R1", TERN_KATA_BIN: "/bin/tk", TERN_KATA_CLAUDE_STATE: "/state/s2.json" };
+  const $ = {
+    env: { get: async (name: string) => env[name] },
+    fs: { write: async () => {} },
+    session: { cwd: async () => "/work" },
+    clock: { now: async () => 0, after: () => ({ cancel() {} }) },
+    process: {
+      run: async (argv: string[]) => {
+        calls.push(argv);
+        return { exitCode: 0, stdout: "The run on demo#r1 is running." };
+      },
+    },
+    prompt: {
+      submit: async ({ text }: { text: string }) => {
+        shown.push(text);
+        return { text };
+      },
+    },
+  };
+  const fire = async (event: string, e: unknown) => {
+    await hooks.get(event)!($, e, async () => ({}));
+    await settle();
+  };
+  await fire("session.start", {});
+
+  await fire("turn.start", { agentId: "a1", text: "- Give every `kata` command that writes `--teammate Crunch-ab12`." });
+  await fire("tool.run", { agentId: "a1", tool: "Bash", tool_use_id: "t1" });
+  await fire("tool.run", { agentId: "explorer", tool: "Bash", tool_use_id: "t2" });
+  expect(calls).toEqual([["/bin/tk", "crunch-lead", "activity", "--agent", "Crunch-ab12"]]);
+
+  await fire("classic.StopFailure", { agent_id: "a1", error: "rate_limit", last_assistant_message: "You have hit your limit" });
+  expect(calls.at(-1)).toEqual(["/bin/tk", "crunch-lead", "provider-error", "--status", "429", "--message", "You have hit your limit", "--agent", "Crunch-ab12"]);
+
+  await fire("classic.StopFailure", { error: "model_not_found", last_assistant_message: "There's an issue with the selected model" });
+  expect(calls.at(-1)?.slice(2, 5)).toEqual(["provider-error", "--status", "404"]);
+
+  await fire("classic.SessionStart", { source: "compact", session_id: "s", transcript_path: "/t" });
+  expect(calls.at(-1)).toEqual(["/bin/tk", "crunch-lead", "state"]);
+  expect(shown.at(-1)).toContain("The run on demo#r1 is running.");
+  await fire("session.end", { reason: "exit" });
+});
+
 const other = { ref: "cd34", from: "dana", message: "second" };
 const bodies = (submitted: string[]) => submitted.map((text) => text.split("\n\n")[1]);
 
@@ -327,4 +374,119 @@ test("a call whose run names no id closes one of two same permission requests, n
   await s.fire("tool.run", { tool: "Bash", command: "rm x" });
   await s.fire("classic.PostToolUse", { ...asks, tool_use_id: "b" });
   expect(s.state.question).toBeUndefined();
+});
+
+async function crunchSession(worker: string) {
+  const copy = mkdtempSync(join(tmpdir(), "claude-crunch-"));
+  cpSync(join(dir, "register.ts"), join(copy, "register.ts"));
+  cpSync(join(dir, "follow.ts"), join(copy, "follow.ts"));
+  const { register } = await import(join(copy, "register.ts"));
+  const hooks = new Map<string, (...args: unknown[]) => unknown>();
+  register((event: string, ...rest: unknown[]) => hooks.set(event, rest.at(-1) as (...args: unknown[]) => unknown), {});
+  const env: Record<string, string> = {
+    TERN_KATA_BIN: "/bin/tk",
+    ...(worker === "" ? { TERN_KATA_CRUNCH: "r1" } : { TERN_KATA_CRUNCH_WORKER: `r1:${worker}` }),
+  };
+  const calls: string[] = [];
+  const timers: Array<() => void> = [];
+  const $ = {
+    env: { get: async (name: string) => env[name] },
+    session: { cwd: async () => "/work" },
+    clock: { now: async () => 0, after: (_ms: number, fn: () => void) => (timers.push(fn), { cancel() {} }) },
+    process: {
+      run: async (argv: string[]) => {
+        calls.push(argv.slice(2).join(" "));
+        return { exitCode: 0, stdout: "" };
+      },
+    },
+  };
+  const fire = async (event: string, e: unknown) => {
+    const hook = hooks.get(event);
+    if (!hook) throw new Error(`no hook ${event}`);
+    await hook($, e, async () => ({}));
+    await settle();
+  };
+  // A call that runs until `running` resolves.
+  const hold = async (event: string, e: unknown, running: Promise<void>) => {
+    await hooks.get(event)!($, e, async () => running.then(() => ({})));
+    await settle();
+  };
+  await fire("session.start", {});
+  return { calls, fire, hold, timers };
+}
+
+test("a Crunch lead says when its turn is held by the question form or a subagent it waits for", async () => {
+  const s = await crunchSession("");
+  await s.fire("tool.run", { tool: "Agent", tool_use_id: "a", run_in_background: true });
+  await s.fire("tool.run", { tool: "AskUserQuestion", tool_use_id: "q", questions: [] });
+  await s.fire("tool.run", { tool: "Agent", tool_use_id: "b" });
+  expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting --form", "waiting --over", "waiting", "waiting --over"]);
+});
+
+// The run drops a wait it hears nothing of, so the lead's program says it again each minute, until the wait is over.
+test("a Crunch lead says each minute that its turn is still held", async () => {
+  const s = await crunchSession("");
+  const running = Promise.withResolvers<void>();
+  const held = s.hold("tool.run", { tool: "Agent", tool_use_id: "b" }, running.promise);
+  await settle();
+  for (let minute = 0; minute < 2; minute++) {
+    for (const tick of s.timers.splice(0)) tick();
+    await settle();
+  }
+  running.resolve();
+  await held;
+  for (const tick of s.timers.splice(0)) tick();
+  await settle();
+  expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting", "waiting", "waiting", "waiting --over"]);
+});
+
+// A stuck agent ends the excuse of a wait for subagents, not of a form the person has yet to answer.
+test("a Crunch lead says when a question form is among the calls that hold its turn", async () => {
+  const s = await crunchSession("");
+  const agent = Promise.withResolvers<void>();
+  const form = Promise.withResolvers<void>();
+  const held = s.hold("tool.run", { tool: "Agent", tool_use_id: "a" }, agent.promise);
+  const asked = s.hold("tool.run", { tool: "AskUserQuestion", tool_use_id: "q", questions: [] }, form.promise);
+  await settle();
+  form.resolve();
+  await asked;
+  agent.resolve();
+  await held;
+  expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting", "waiting --form", "waiting", "waiting --over"]);
+});
+
+// Claude Code runs the tool only once the form is answered; a form the person dismisses is never run at all.
+for (const answer of ["answered", "dismissed", "cleared away"]) {
+  test(`a Crunch lead's turn is held from the moment its question form opens until it is ${answer}`, async () => {
+    const s = await crunchSession("");
+    const waits = () => s.calls.filter((c) => c.startsWith("waiting"));
+    const call = { tool: "AskUserQuestion", tool_use_id: "q", questions: [] };
+    await s.fire("classic.PreToolUse", call);
+    for (const tick of s.timers.splice(0)) tick();
+    await settle();
+    expect(waits()).toEqual(["waiting --form", "waiting --form"]);
+    if (answer === "answered") await s.fire("tool.run", call);
+    if (answer === "cleared away") await s.fire("session.end", { reason: "clear" });
+    else await s.fire("session.append", { message: { type: "user", content: [{ type: "tool_result", tool_use_id: "q" }] } });
+    expect(waits()).toEqual(["waiting --form", "waiting --form", "waiting --over"]);
+  });
+}
+
+test("a Crunch agent that ends its turn for a background command stays at work", async () => {
+  const real = Date.now;
+  let now = real();
+  Date.now = () => now;
+  try {
+    const s = await crunchSession("Crunch-ab12");
+    await s.fire("turn.start", {});
+    await s.fire("classic.Stop", { background_tasks: [{ id: "b1", type: "shell", status: "running" }] });
+    await s.fire("turn.complete", {});
+    s.calls.length = 0;
+    now += 120_000;
+    for (const tick of s.timers.splice(0)) tick();
+    await settle();
+    expect(s.calls).toContain("activity --agent Crunch-ab12 --running");
+  } finally {
+    Date.now = real;
+  }
 });

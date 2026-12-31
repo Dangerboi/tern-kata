@@ -22,6 +22,7 @@ func TestClassify(t *testing.T) {
 		{"quota", 0, "You exceeded your current quota (insufficient_quota)", "agent_quota"},
 		{"spent credit", 0, "Your credit balance is too low to access the Anthropic API.", "agent_quota"},
 		{"no key", 0, "No API key for anthropic/claude-opus-5-5", "agent_login"},
+		{"payment required", 402, "Your credit balance is too low", "agent_quota"},
 		{"no key for the provider", 0, "No API key found for anthropic.\n\nUse /login, set an API key environment variable", "agent_login"},
 		{"no credential", 0, `No credentials for provider "openai". Run ` + "`omp`" + ` and use /login, or set the provider API key.`, "agent_login"},
 		{"expired sign-in", 0, "Mistral sign-in expired; run /login again", "agent_login"},

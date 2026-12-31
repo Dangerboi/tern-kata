@@ -50,6 +50,16 @@ export const nodeKataIo: KataIo = {
   },
 };
 
+/** The `agent_end` with the status of a failed last answer filled in from the start of its error message. */
+function withStatus(event: unknown): unknown {
+  const messages = asRecord(event)?.messages;
+  if (!Array.isArray(messages)) return event;
+  const last = asRecord(messages.findLast((m) => asRecord(m)?.role === "assistant"));
+  const status = typeof last?.errorMessage === "string" ? /^(\d{3})\b/.exec(last.errorMessage)?.[1] : undefined;
+  if (last?.stopReason !== "error" || last.errorStatus !== undefined || !status) return event;
+  return { ...asRecord(event), messages: [...messages, { ...last, errorStatus: Number(status) }] };
+}
+
 /**
  * pi as tern-kata.ts wants it. A message goes to an idle pi at once and starts a turn. During a run it waits for the end of a
  * turn, where pi reads its queue right away; a run a person aborted keeps it for the end of the next turn.
@@ -65,6 +75,13 @@ export function adaptPi(pi: PiApi, startsWithPrompt: boolean): ExtensionApi {
     pi.sendMessage({ customType: MESSAGE_TYPE, content, display: true }, { triggerTurn: true, deliverAs: "steer" });
   }
 
+  // pi ends a run again for each try it makes by itself and says `agent_settled` once it has given up or is done, which is the
+  // end omp's `agent_end` means. An error that ends a run names its HTTP status only at the start of its message.
+  const ends: Handler[] = [];
+  let ended: unknown;
+  pi.on("agent_end", (event) => {
+    ended = event;
+  });
   pi.on("agent_start", () => {
     running = true;
   });
@@ -73,8 +90,11 @@ export function adaptPi(pi: PiApi, startsWithPrompt: boolean): ExtensionApi {
     const stop = asRecord(asRecord(event)?.message)?.stopReason;
     if (!ctx.signal?.aborted && stop !== "aborted" && stop !== "error") flush();
   });
-  pi.on("agent_settled", (event) => {
+  pi.on("agent_settled", (event, ctx) => {
     running = false;
+    const end = ended;
+    ended = undefined;
+    if (end !== undefined) for (const handler of ends) handler(withStatus(end), ctx);
     if (asRecord(event)?.aborted === true || held.length === 0) return;
     // The messages start a run; until pi says so, another must not start a second one.
     running = true;
@@ -82,7 +102,11 @@ export function adaptPi(pi: PiApi, startsWithPrompt: boolean): ExtensionApi {
   });
 
   return {
-    on: (event, handler) => pi.on(event, handler),
+    asksInChat: true,
+    on: (event, handler) => {
+      if (event === "agent_end") ends.push(handler);
+      else pi.on(event, handler);
+    },
     events: pi.events,
     sendUserMessage(text) {
       held.push(text);

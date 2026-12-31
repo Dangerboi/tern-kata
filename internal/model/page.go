@@ -23,6 +23,7 @@ const (
 	PageFederation
 	PageDaemons
 	PageConfig
+	PageCrunch
 )
 
 type SecondColumn uint8
@@ -50,6 +51,7 @@ const (
 	ListNodeFederation
 	ListNodeDaemons
 	ListNodeConfig
+	ListNodeCrunch
 )
 
 func (m Model) ListNode() ListNode { return pageDefs[m.Page].list }
@@ -67,6 +69,9 @@ type pageDef struct {
 	second   SecondColumn
 	// needs is the Page as the notice words it when the Pane has no Project; "" for the Issues Page, which needs none.
 	needs string
+	// shown says whether the Page exists now, for one that does not always: while it does not, the Page bar, the Menu and its key do
+	// not offer it. nil for a Page that always exists.
+	shown func(Model) bool
 	// enter is the Page's own work once switchPage has made it current (see there); nil for the Issues Page.
 	enter func(Model) (Model, []Cmd)
 	// clear undoes the Page's own state when it is left: its loading markers, inspector and mode. nil when there is nothing to undo.
@@ -173,6 +178,10 @@ func init() {
 			mode: configMode, update: updateConfig, list: ListNodeConfig,
 			moves:  pageMoves{mode: ModeConfig, noun: "file", move: moveConfig, sheet: [6]sheetLine{{sheetLettered, 2, "Move the cursor"}}},
 			keymap: []keySegment{pageMoveActions, rowsOf(configRows)}},
+		{page: PageCrunch, id: "crunch", label: CrunchPageTitle, chord: "7", action: ShowCrunchPage, second: SecondInspector, needs: "Crunch Page", shown: Model.CrunchPageShown,
+			enter: enterCrunchPage, clear: clearCrunchPage, mode: crunchPageMode, update: updateCrunchPage, list: ListNodeCrunch,
+			moves:  pageMoves{mode: ModeCrunchPage, noun: "question", move: moveCrunchQuestion, sheet: [6]sheetLine{{sheetCrunch, 1, "Go to the next question"}, {sheetCrunch, 2, "Go to the previous question"}}},
+			keymap: []keySegment{pageMoveActions, rowsOf(crunchPageRows)}},
 	}
 	buildKeymap()
 }
@@ -273,7 +282,7 @@ func pageScrollActions(def pageDef) []actionEntry {
 // Federation Page's leave, enrollment, browse and result screens included (the typed adoption confirmation is a card, not a mode
 // of the surface). showPage holds the key back while one of their writes is out.
 var pageModes = []Mode{ModeList, ModeBoard, ModeLane, ModeDetail, ModeCollections, ModeJobs, ModeJobInspector, ModeRuns, ModeRunInspector, ModeWorkflows, ModeAttention, ModeCredentials,
-	ModeFederation, ModeFederationLeave, ModeFederationResult, ModeFederationPick, ModeFederationBrowse, ModeFederationPreview, ModeFederationRecovery, ModeDaemons, ModeConfig}
+	ModeFederation, ModeFederationLeave, ModeFederationResult, ModeFederationPick, ModeFederationBrowse, ModeFederationPreview, ModeFederationRecovery, ModeDaemons, ModeConfig, ModeCrunchPage}
 
 type PageBarEntry struct {
 	ID, Label, Chord, Press string
@@ -291,12 +300,15 @@ func (def pageDef) pressed() string {
 func (m Model) PageBar() []PageBarEntry {
 	entries := make([]PageBarEntry, 0, len(pageDefs))
 	for _, def := range pageDefs {
-		if def.lettered && def.page != m.Page {
+		if def.page != m.Page && (def.lettered || def.shown != nil && !def.shown(m)) {
 			continue
 		}
 		entry := PageBarEntry{ID: def.id, Label: def.label, Chord: def.chord, Press: def.pressed(), Current: def.page == m.Page}
-		if def.page == PageAttention {
+		switch def.page {
+		case PageAttention:
 			entry.Count = len(m.Attention.Requests)
+		case PageCrunch:
+			entry.Count = len(m.CrunchQuestions())
 		}
 		entries = append(entries, entry)
 	}
@@ -307,7 +319,7 @@ func (m Model) PageBar() []PageBarEntry {
 // target is already current, or while a federation leave or enrollment is out: leaving the Page then would drop its answer.
 func showPage(target Page) func(Model) (Model, []Cmd) {
 	return func(m Model) (Model, []Cmd) {
-		if m.Page == target || m.Federation.Leaving || m.Federation.Enrolling {
+		if shown := pageDefs[target].shown; m.Page == target || m.Federation.Leaving || m.Federation.Enrolling || shown != nil && !shown(m) {
 			return m, nil
 		}
 		before := liveQuery(m)
@@ -405,7 +417,7 @@ func pageActions() []actionEntry {
 	entries := make([]actionEntry, len(pageDefs))
 	for i, def := range pageDefs {
 		entries[i] = actionEntry{action: def.action, modes: pageModes, keys: slices.Concat(keys(def.pressed(), def.chord), def.also), help: def.label + " page",
-			sheet: []sheetLine{{sheetGlobal, 7, "Switch Page"}}, handle: showPage(def.page)}
+			sheet: []sheetLine{{sheetGlobal, 7, "Switch Page"}}, when: def.shown, handle: showPage(def.page)}
 	}
 	return entries
 }

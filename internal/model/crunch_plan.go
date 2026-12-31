@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // crunchNoPriority sorts an Issue without a priority after every one that has one.
@@ -31,11 +33,13 @@ func PlanCrunch(run CrunchRun, issues []CrunchCandidate) CrunchPlan {
 			plan.Working = append(plan.Working, t.Ref)
 		}
 	}
+	planMerging(&run, &plan)
 	p.listLeft(&plan)
 	p.prepare(&plan)
 	p.check(&plan)
 	startable := p.start(&plan)
 	p.ask(&plan, startable)
+	plan.Stuck = run.stuckIssues()
 	for _, t := range run.Unaccepted() {
 		plan.Unaccepted = append(plan.Unaccepted, t.Ref)
 	}
@@ -43,9 +47,9 @@ func PlanCrunch(run CrunchRun, issues []CrunchCandidate) CrunchPlan {
 	return plan
 }
 
-// NoWork says that nothing is being worked and nothing is left to prepare, ask, start or close.
+// NoWork says that nothing is being worked or waiting to be merged, and nothing is left to prepare, ask, start or close.
 func (p CrunchPlan) NoWork() bool {
-	return len(p.Working) == 0 && len(p.Prepare) == 0 && len(p.Check) == 0 && len(p.Start) == 0 && len(p.Ask) == 0 && len(p.Close) == 0
+	return len(p.Working) == 0 && len(p.Merging) == 0 && len(p.Prepare) == 0 && len(p.Check) == 0 && len(p.Start) == 0 && len(p.Ask) == 0 && len(p.Close) == 0
 }
 
 // Key changes only when what the lead can do changes, so that it is nudged once per change.
@@ -64,6 +68,12 @@ func (p CrunchPlan) Key() string {
 	list("start", p.Start)
 	b.WriteString("ask " + strings.Join(p.Ask, " ") + ";")
 	list("close", p.Close)
+	for _, s := range p.Stuck {
+		b.WriteString("stuck " + s.UID + " " + s.Why + ";")
+	}
+	for _, m := range p.Mend {
+		b.WriteString("mend " + m.UID + " " + m.Why + ";")
+	}
 	b.WriteString("accept " + strings.Join(p.Unaccepted, " ") + ";")
 	b.WriteString("done " + strconv.FormatBool(p.Done))
 	return b.String()
@@ -171,7 +181,7 @@ func (p *crunchPlanner) stand(i int) (crunchStanding, string) {
 		return crunchMerged, ""
 	case c.Unreadable != "":
 		return crunchExcluded, c.Unreadable
-	case c.PRURL != "":
+	case c.PRURL != "" && !c.ChangesAsked:
 		return crunchExcluded, "has an open pull request"
 	case c.Finished && !c.ChangesAsked:
 		return crunchExcluded, crunchUnmergedWhy
@@ -355,7 +365,7 @@ func (p *crunchPlanner) findStuck(u int) string {
 
 func endedBlockerWhy(entry *CrunchIssue) string {
 	switch {
-	case entry.Stage == CrunchHanded && entry.Finished, entry.Stage == CrunchClosed && entry.Commit != "":
+	case entry.Stage == CrunchParked, entry.Stage == CrunchHanded && entry.Finished, entry.Stage == CrunchClosed && entry.Commit != "":
 		return "waits for " + entry.Ref + " to be merged"
 	case entry.Stage == CrunchHanded:
 		return "waits for " + entry.Ref + ", handed to you"
@@ -548,7 +558,8 @@ func (p *crunchPlanner) busyFiles() []crunchFile {
 	var busy []crunchFile
 	for _, t := range p.run.Issues {
 		working := t.Stage == CrunchWorking || t.Stage == CrunchClaiming
-		unmerged := t.Stage == CrunchHanded && t.Finished || t.Stage == CrunchClosed && t.Commit != ""
+		unmerged := t.Stage == CrunchMerging || t.Stage == CrunchParked ||
+			t.Stage == CrunchHanded && t.Finished || t.Stage == CrunchClosed && t.Commit != ""
 		if i, ok := p.index[t.UID]; ok && p.issues[i].Merged && !p.issues[i].Unpulled {
 			unmerged = false
 		}
@@ -653,9 +664,20 @@ func (p *crunchPlanner) openBlocker(u int) string {
 	return ""
 }
 
+// mergeToCome says whether a pull request of the run can still be merged without the person's answer: the question about an
+// Issue keeps its own pull request back, so that one is not waited for.
+func (p *crunchPlanner) mergeToCome() bool {
+	return slices.ContainsFunc(p.run.Issues, func(t CrunchIssue) bool {
+		return t.Stage == CrunchMerging && !slices.ContainsFunc(p.run.Questions, func(q CrunchQuestion) bool {
+			return q.IssueUID == t.UID && (q.State == CrunchWaiting || q.State == CrunchUnanswered)
+		})
+	})
+}
+
 // ask picks the questions to put to the person now. The first round goes out once everything they leave untouched has started,
 // while that work runs; a question that came up in the work, after an earlier round, or that was asked once waits until there is
-// nothing else to do.
+// nothing else to do, which a merge still to come is too: it can free more work. A lead whose program closes no form by itself
+// asks every question that late: it would wait at it.
 func (p *crunchPlanner) ask(plan *CrunchPlan, startable bool) {
 	// What a question without an answer holds up is named in the run's summary.
 	for _, q := range p.run.Questions {
@@ -672,7 +694,9 @@ func (p *crunchPlanner) ask(plan *CrunchPlan, startable bool) {
 	if len(plan.Prepare)+len(plan.Check) > 0 || startable {
 		return
 	}
-	firstRound := !slices.ContainsFunc(p.run.Questions, func(q CrunchQuestion) bool { return q.Asked > 0 })
+	firstRound := p.run.Program().Abilities().Has(program.TimesQuestions) &&
+		!slices.ContainsFunc(p.run.Questions, func(q CrunchQuestion) bool { return q.Asked > 0 })
+	busy := len(plan.Working) > 0 || p.mergeToCome()
 	var picked []*CrunchQuestion
 	for i := range p.run.Questions {
 		q := &p.run.Questions[i]
@@ -680,7 +704,7 @@ func (p *crunchPlanner) ask(plan *CrunchPlan, startable bool) {
 			continue
 		}
 		t := p.entries[q.IssueUID]
-		if len(plan.Working) > 0 && (!firstRound || t != nil && t.Stage == CrunchAside) {
+		if busy && (!firstRound || q.PutOff || t != nil && t.Stage == CrunchAside) {
 			continue
 		}
 		picked = append(picked, q)
@@ -688,6 +712,7 @@ func (p *crunchPlanner) ask(plan *CrunchPlan, startable bool) {
 	if len(picked) == 0 {
 		return
 	}
+	plan.AskLast = !busy
 	position := make(map[int]int, len(p.order))
 	for i, u := range p.order {
 		position[u] = i

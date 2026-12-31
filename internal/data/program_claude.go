@@ -154,11 +154,13 @@ func (claudeAdapter) ownSession(command, environ []string) ([]string, bool) {
 		return nil, false
 	}
 	drop := []string{"-c", "--continue"}
-	// A command that forks a named session forks it again: without --fork-session it would go on in that session itself, which
-	// the person and other agents may use.
-	if !slices.ContainsFunc(command, func(a string) bool {
-		return a == "-r" || a == "--resume" || strings.HasPrefix(a, "--resume=")
-	}) {
+	// Only a fork of the newest session goes with --continue. Any other command that forks a session does so again: without
+	// --fork-session it would go on in that session itself, which the person and other agents may use.
+	continues := slices.ContainsFunc(command, func(a string) bool { return a == "-c" || a == "--continue" })
+	named := slices.ContainsFunc(command, func(a string) bool {
+		return strings.HasPrefix(a, "-r") || strings.HasPrefix(a, "--resume") || strings.HasPrefix(a, "--from-pr")
+	})
+	if continues && !named {
 		drop = append(drop, "--fork-session")
 	}
 	return withoutFlags(WithoutPromptWord(command), drop, []string{"--session-id"}), true

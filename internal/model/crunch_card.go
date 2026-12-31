@@ -47,6 +47,9 @@ const (
 	CrunchCardLimit    Field = "limit"
 	CrunchCardParallel Field = "parallel"
 	CrunchCardVerify   Field = "verify"
+	CrunchCardFull     Field = "full-agents"
+	CrunchCardPR       Field = "pr"
+	CrunchCardMerge    Field = "merge"
 )
 
 // CrunchCardTitle names the card, its button and its Menu row.
@@ -70,13 +73,15 @@ type CrunchValues struct {
 	All             bool
 	Limit, Parallel string
 	Verify          bool
+	FullAgents      bool
+	PR, Merge       bool
 }
 
 var crunchDefaults = CrunchValues{Priority: CrunchDefaultFloor}
 
 // flags are the values as a run takes them, or the field that does not read and why.
 func (v CrunchValues) flags() (CrunchFlags, Field, error) {
-	f := CrunchFlags{Label: strings.TrimSpace(v.Label), All: v.All, Verify: v.Verify}
+	f := CrunchFlags{Label: strings.TrimSpace(v.Label), All: v.All, Verify: v.Verify, FullAgents: v.FullAgents, PR: v.PR || v.Merge, Merge: v.Merge}
 	if !v.All && v.Priority != CrunchDefaultFloor {
 		f.Priority = &v.Priority
 	}
@@ -109,6 +114,8 @@ type CrunchCardState struct {
 	Previewing bool
 	Preview    *CrunchPlan
 	PreviewOf  CrunchValues
+	// PreviewMerging is the preview's line on whether the person may merge, "" without --merge.
+	PreviewMerging string
 	// Cursor is the row of CrunchRows the list is scrolled to, counting the rows that are not headings.
 	Cursor int
 	// AskStop is set while the card asks whether to stop a run that has Issues being worked.
@@ -144,6 +151,9 @@ var crunchTable = fieldTable[CrunchCardState]{
 		textField(CrunchCardLimit, func(f *CrunchCardState) *string { return &f.Values.Limit }),
 		textField(CrunchCardParallel, func(f *CrunchCardState) *string { return &f.Values.Parallel }),
 		yesNoField(CrunchCardVerify, func(f *CrunchCardState) *bool { return &f.Values.Verify }),
+		yesNoField(CrunchCardPR, func(f *CrunchCardState) *bool { return &f.Values.PR }),
+		yesNoField(CrunchCardMerge, func(f *CrunchCardState) *bool { return &f.Values.Merge }),
+		yesNoField(CrunchCardFull, func(f *CrunchCardState) *bool { return &f.Values.FullAgents }),
 	},
 }
 
@@ -157,6 +167,12 @@ func crunchChoiceSet(m Model, name Field) (ChoiceSet, bool) {
 		return yesNoSwitch(m.Crunch.Values.All), true
 	case CrunchCardVerify:
 		return yesNoSwitch(m.Crunch.Values.Verify), true
+	case CrunchCardPR:
+		return yesNoSwitch(m.Crunch.Values.PR), true
+	case CrunchCardMerge:
+		return yesNoSwitch(m.Crunch.Values.Merge), true
+	case CrunchCardFull:
+		return yesNoSwitch(m.Crunch.Values.FullAgents), true
 	}
 	return ChoiceSet{}, false
 }
@@ -374,7 +390,7 @@ func startCrunch(m Model, action Action, placement AgentPlacement) (Model, []Cmd
 	}
 	card := m.Crunch
 	cmd := StartCrunch{Connection: m.Connection, Workspace: m.crunchWorkspace(card.ProjectID), PaneBlock: m.PaneBlock, Actor: m.MessageActor(),
-		ProjectID: card.ProjectID, ProjectName: card.Project, Flags: flags, Placement: placement}
+		ProjectID: card.ProjectID, ProjectName: card.Project, Flags: flags, Placement: placement, Inbox: strings.TrimSpace(m.InboxUser)}
 	m.crunchOut = &crunchSent{verb: "start", thing: "a Crunch run on " + card.Project}
 	m.Crunch = CrunchCardState{}
 	return m.say(Progress("Starting", "Crunch on "+card.Project)), []Cmd{cmd}
@@ -390,7 +406,7 @@ func continueCrunch(m Model, action Action, placement AgentPlacement) (Model, []
 		return m.refuseCrunch(action, reason), nil
 	}
 	cmd := StartCrunch{Connection: m.Connection, Workspace: m.crunchWorkspace(run.ProjectID), PaneBlock: m.PaneBlock, Actor: m.MessageActor(),
-		ProjectID: run.ProjectID, ProjectName: run.Project, Flags: run.Flags, Placement: placement, Resume: true}
+		ProjectID: run.ProjectID, ProjectName: run.Project, Flags: run.Flags, Placement: placement, Resume: true, Inbox: strings.TrimSpace(m.InboxUser)}
 	m.crunchOut = &crunchSent{verb: "continue", thing: "the Crunch run on " + run.Project}
 	m.Crunch = CrunchCardState{}
 	return m.say(Progress("Continuing", "Crunch on "+run.Project)), []Cmd{cmd}
@@ -464,7 +480,7 @@ func crunchPreviewed(m Model, msg CrunchPreviewed) Model {
 		m.Crunch.BadField, m.Crunch.Err = "", cardFailure("preview", "the Crunch run", msg.Err)
 		return m
 	}
-	m.Crunch.Preview = &msg.Plan
+	m.Crunch.Preview, m.Crunch.PreviewMerging = &msg.Plan, msg.Merging
 	return m
 }
 
@@ -478,7 +494,7 @@ func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 	m.crunchOut = nil
 	m = m.learnReadOnly(msg.Err)
 	if msg.Runs != nil {
-		m.CrunchRuns = msg.Runs
+		m = m.setCrunchRuns(msg.Runs)
 	}
 	switch {
 	case msg.Existing != nil:
@@ -518,7 +534,7 @@ func crunchStateSet(m Model, msg CrunchStateSet) (Model, []Cmd) {
 	if msg.Err != nil {
 		return m.fail(Cannot(sent.verb, sent.thing, msg.Err)), nil
 	}
-	m.CrunchRuns = msg.Runs
+	m = m.setCrunchRuns(msg.Runs)
 	// A stopped run that ended at once leaves no record: the card goes back to the options.
 	if _, on := m.CrunchRunShown(); !on {
 		m.Crunch.Saving = false
@@ -526,17 +542,24 @@ func crunchStateSet(m Model, msg CrunchStateSet) (Model, []Cmd) {
 	ref := m.RefOf(msg.IssueRef)
 	switch {
 	case !msg.Stop:
-		return m.say("Paused the Crunch run " + ref + "."), nil
+		return m.say("Paused the Crunch run " + ref + "." + msg.MergeUnderWay()), nil
 	case msg.Ended:
 		return m.say("Stopped the Crunch run " + ref + ": it has ended."), nil
 	}
-	return m.say("Stopping the Crunch run " + ref + ": the Issues being worked finish first."), nil
+	return m.say("Stopping the Crunch run " + ref + ": the Issues being worked finish first." + msg.MergeUnderWay()), nil
 }
 
 // driveCrunch asks for a DriveCrunch at the moments driveTeams does, one at a time. A relay (probe false) drives only a Pane that
 // knows of a run; a probe also looks for runs another process started.
 func driveCrunch(m Model, probe bool) (Model, []Cmd) {
-	if !m.agentsKnown() || m.Actor == "" || m.ReadOnly || !probe && len(m.CrunchRuns) == 0 {
+	if !m.agentsKnown() || !probe && len(m.CrunchRuns) == 0 {
+		return m, nil
+	}
+	// A drive writes, so a read-only Pane only reads the records, which needs no actor.
+	if m.ReadOnly {
+		return loadCrunch(m)
+	}
+	if m.Actor == "" {
 		return m, nil
 	}
 	if m.crunchDrive.inFlight {
@@ -565,7 +588,7 @@ func crunchDriven(m Model, msg CrunchDriven) (Model, []Cmd) {
 		if len(lines) == 0 {
 			lines = m.crunchChanges(msg.Runs)
 		}
-		m.CrunchRuns = msg.Runs
+		m = m.setCrunchRuns(msg.Runs)
 	}
 	switch {
 	case len(msg.Failures) > 0:
@@ -575,11 +598,16 @@ func crunchDriven(m Model, msg CrunchDriven) (Model, []Cmd) {
 	case len(lines) > 0:
 		m = m.say(crunchPlain(strings.Join(lines, " ")))
 	}
+	var load []Cmd
+	if m.Page == PageCrunch {
+		m, load = loadCrunch(m)
+	}
 	if !m.crunchDrive.again {
-		return m, nil
+		return m, load
 	}
 	m.crunchDrive.again = false
-	return driveCrunch(m, true)
+	m, drive := driveCrunch(m, true)
+	return m, append(load, drive...)
 }
 
 // crunchChanges is a line for each run the Pane knew that paused while the card did not show it, or is gone.
@@ -626,6 +654,8 @@ func crunchPauseWords(p CrunchPause) string {
 		return "the model is not available"
 	case CrunchPauseKata:
 		return "kata could not be reached"
+	case CrunchPauseGitHub:
+		return "GitHub could not be reached"
 	case CrunchPauseCheckout:
 		return "no worktree can be made from the checkout"
 	case CrunchPauseSameFailure:
@@ -661,7 +691,11 @@ func CrunchNeeds(run CrunchRun) []string {
 			": it reads each report and runs `tern-kata crunch-lead finish <ref>` in its session, or sends it back.")
 	}
 	if run.State == CrunchStopping && run.Unheard != "" {
-		out = append(out, "The lead does not answer. "+crunchPlain(run.Unheard)+" The Issues being worked stay the run's; closing the lead's terminal ends the run.")
+		end := "closing the lead's terminal ends the run"
+		if run.Flags.FullAgents {
+			end = "with the lead's terminal closed, the run ends once their agents are done"
+		}
+		out = append(out, "The lead does not answer. "+crunchPlain(run.Unheard)+" The Issues being worked stay the run's; "+end+".")
 	}
 	return out
 }
@@ -717,52 +751,13 @@ func (m Model) crunchSelectable() int {
 }
 
 func (m Model) crunchRunRows(run CrunchRun) []CrunchRow {
-	worked, waits, closed, handed, skipped := crunchSection{title: "Being worked"}, crunchSection{title: "Waiting"}, crunchSection{title: "Closed"},
-		crunchSection{title: "Handed over"}, crunchSection{title: "Skipped"}
-	accept := crunchSection{title: "To be accepted"}
-	for _, t := range run.Issues {
-		row := CrunchRow{Ref: m.RefOf(t.Ref), Title: crunchPlain(t.Title), Detail: crunchPlain(t.Reason)}
-		into := &skipped
-		switch t.Stage {
-		case CrunchWorking, CrunchClaiming:
-			into, row.Detail = &worked, crunchPlain(t.Agent)
-		case CrunchAside:
-			into, row.Detail = &waits, "set aside until its question is answered"
-		case CrunchPrepared:
-			into, row.Detail = &waits, "prepared, not started"
-			switch {
-			case t.DesignCheck != "":
-				row.Detail = "its design waits to be checked"
-			case len(t.HeldFor) > 0:
-				row.Detail = "waits for the answer to a question"
-			}
-		case CrunchClosed:
-			into = &closed
-			if t.Owed == CrunchOwesAccept {
-				into, row.Detail = &accept, "closed, waits for the lead's `finish`"
-			}
-		case CrunchHanded:
-			into = &handed
-			if t.Finished {
-				row.Detail = "finished, waits for a merge"
-				if t.Branch != "" {
-					row.Detail += " of " + crunchPlain(t.Branch)
-				}
-			}
-		case CrunchPassed:
-			if row.Detail == "" {
-				row.Detail = "another session claimed it"
-			}
-		}
-		into.rows = append(into.rows, row)
-	}
 	questions := crunchSection{title: "Open questions"}
 	for _, q := range run.Questions {
 		if q.State == CrunchWaiting {
 			questions.rows = append(questions.rows, CrunchRow{Ref: m.RefOf(q.IssueRef), Title: crunchPlain(q.Text)})
 		}
 	}
-	return crunchSectionRows(questions, accept, worked, waits, closed, handed, skipped)
+	return crunchSectionRows(append([]crunchSection{questions}, m.crunchStateSections(run, CrunchOutlook{})...)...)
 }
 
 func (m Model) crunchPreviewRows(plan CrunchPlan) []CrunchRow {

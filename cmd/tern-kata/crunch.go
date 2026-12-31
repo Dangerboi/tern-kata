@@ -13,7 +13,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-const crunchUsage = "usage: tern-kata crunch [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify] [--split|--tab|--background] [--dry-run] | tern-kata crunch pause|stop | tern-kata crunch status [--json]"
+const crunchUsage = "usage: tern-kata crunch [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify] [--pr] [--merge] [--full-agents] [--split|--tab|--background] [--dry-run] | tern-kata crunch pause|stop | tern-kata crunch status [--json]"
 
 var crunchWords = []string{"pause", "stop", "status"}
 
@@ -26,21 +26,21 @@ var crunchFlags = []tableFlag{
 	{"limit", true, "start at most this many Issues", func(p *LaunchPlan, v string) { p.Crunch.Limit = v }},
 	{"parallel", true, "work at most this many Issues at a time", func(p *LaunchPlan, v string) { p.Crunch.Parallel = v }},
 	{"verify", false, "have a second agent confirm each Issue's work", func(p *LaunchPlan, _ string) { p.Crunch.Verify = true }},
+	{"pr", false, "push each finished Issue's branch and open a pull request", func(p *LaunchPlan, _ string) { p.Crunch.PR = true }},
+	{"merge", false, "as --pr, and merge each pull request once it may be", func(p *LaunchPlan, _ string) { p.Crunch.Merge = true }},
+	{"full-agents", false, "work each Issue with an agent in a terminal of its own", func(p *LaunchPlan, _ string) { p.Crunch.FullAgents = true }},
 	{"split", false, "start the lead split right of this block (TERN_PANE)", func(p *LaunchPlan, _ string) { p.Placements = append(p.Placements, model.AgentSplit) }},
 	{"tab", false, "start the lead in a new tab (the default)", func(p *LaunchPlan, _ string) { p.Placements = append(p.Placements, model.AgentTab) }},
 	{"background", false, "start the lead in the hidden session", func(p *LaunchPlan, _ string) { p.Placements = append(p.Placements, model.AgentBackground) }},
 	{"dry-run", false, "print what a run would do and start nothing", func(p *LaunchPlan, _ string) { p.Crunch.DryRun = true }},
 }
 
-// crunchUnavailable are flags of a run that are planned and not built: they are refused by name, not as unknown.
-var crunchUnavailable = []string{"--pr", "--merge", "--full-agents"}
-
 // crunchArgs is a `crunch` command line: the word ("" starts or resumes a run), the flags as given and, once planned, as read.
 type crunchArgs struct {
 	Word                             string
 	Label, Priority, Limit, Parallel string
 	All, Verify, DryRun              bool
-	Unavailable                      string
+	PR, Merge, FullAgents            bool
 	Flags                            model.CrunchFlags
 }
 
@@ -77,8 +77,6 @@ func planCrunch(args []string, lookup func(string) (string, bool)) (LaunchPlan, 
 		c.Word = operands[0]
 	}
 	switch {
-	case c.Unavailable != "":
-		return refuse("%s is not available yet", c.Unavailable)
 	case c.Word == "status" && slices.ContainsFunc(given, func(f string) bool { return f != "--json" }):
 		return refuse("status takes --json only")
 	case (c.Word == "pause" || c.Word == "stop") && len(given) > 0:
@@ -90,7 +88,7 @@ func planCrunch(args []string, lookup func(string) (string, bool)) (LaunchPlan, 
 	case len(plan.Placements) > 1:
 		return refuse("give one of --split, --tab and --background")
 	}
-	c.Flags = model.CrunchFlags{Label: c.Label, All: c.All, Verify: c.Verify}
+	c.Flags = model.CrunchFlags{Label: c.Label, All: c.All, Verify: c.Verify, PR: c.PR || c.Merge, Merge: c.Merge, FullAgents: c.FullAgents}
 	if c.Priority != "" {
 		digit := c.Priority
 		if digit[0] == 'p' || digit[0] == 'P' {
@@ -177,7 +175,7 @@ func runCrunch(plan LaunchPlan, workspace string, status crunchStatusRead, send 
 	}
 	if found {
 		// A run keeps the flags it was started with, so only a placement may stand beside resuming it.
-		flagged := c.Label != "" || c.Priority != "" || c.All || c.Limit != "" || c.Parallel != "" || c.Verify
+		flagged := c.Label != "" || c.Priority != "" || c.All || c.Limit != "" || c.Parallel != "" || c.Verify || c.PR || c.Merge || c.FullAgents
 		const restart = "; `tern-kata crunch stop` ends it, then start again with the flags you want"
 		switch {
 		case run.State == model.CrunchStopping:
@@ -199,13 +197,25 @@ func runCrunch(plan LaunchPlan, workspace string, status crunchStatusRead, send 
 	return startCrunch(plan, project, found, workspace, send, out)
 }
 
+// crunchFinishedWork says what a run just started does with the work its agents finish.
+func crunchFinishedWork(run model.CrunchRun) string {
+	switch {
+	case !run.Flags.PR:
+		return "It pushes nothing and opens no pull request: finished work stays on its branch, and Issues that wait for it do not start until it is merged.\n" +
+			"Where this repository's rules do not count a local commit as done, the work is handed to you with its branch, and the run closes only Issues that need no new work.\n"
+	case !run.Flags.Merge || !run.MayMerge:
+		return "It pushes each finished branch and opens its pull request, which you merge: Issues that wait for it do not start until then.\n"
+	}
+	return "It pushes each finished branch, opens its pull request and merges it once its checks pass. A pull request that needs you is left open.\n"
+}
+
 func startCrunch(plan LaunchPlan, project model.Project, resume bool, workspace string, send func(model.Cmd) model.Msg, out io.Writer) error {
 	verb := "start"
 	if resume {
 		verb = "resume"
 	}
 	cmd := model.StartCrunch{Workspace: workspace, PaneBlock: plan.PaneBlock, Actor: verifiedActor(plan.Actor, daemonVerified(workspace, send)),
-		ProjectID: project.ID, ProjectName: project.Name, Placement: plan.StartPlacement, Resume: resume}
+		ProjectID: project.ID, ProjectName: project.Name, Placement: plan.StartPlacement, Resume: resume, Inbox: plan.InboxUser}
 	if !resume {
 		cmd.Flags = plan.Crunch.Flags
 	}
@@ -233,8 +243,7 @@ func startCrunch(plan LaunchPlan, project model.Project, resume bool, workspace 
 		}
 	}
 	b.WriteString(".\n")
-	b.WriteString("It pushes nothing and opens no pull request: finished work stays on its branch, and Issues that wait for it do not start until it is merged.\n")
-	b.WriteString("Where this repository's rules do not count a local commit as done, the work is handed to you with its branch, and the run closes only Issues that need no new work.\n")
+	b.WriteString(crunchFinishedWork(started.Run))
 	b.WriteString("Follow it with `tern-kata crunch status`; `tern-kata crunch pause` or `tern-kata crunch stop` holds or ends it.\n")
 	if started.Note != "" {
 		fmt.Fprintf(&b, "Note: %s\n", model.NoteSentence(started.Note))
@@ -266,8 +275,18 @@ func setCrunchState(stop bool, run model.CrunchRun, workspace string, send func(
 		}
 	case run.Pause == model.CrunchPauseLeadGone:
 		line = fmt.Sprintf("Crunch on %s is stopping: its lead is gone, so it ends shortly, handing you the Issues that have work in them and releasing the others.", run.IssueRef)
+		if run.Flags.FullAgents {
+			line = fmt.Sprintf("Crunch on %s is stopping: its lead is gone. It waits for the agents still at work, then ends, handing you the Issues that have work in them and releasing the others.", run.IssueRef)
+		}
 	default:
 		line = fmt.Sprintf("Crunch on %s is stopping: it starts nothing more and ends once the Issues being worked are finished and its lead has accepted every closed one. Without its lead it ends shortly: close the lead's terminal if you do not want to wait.", run.IssueRef)
+		if run.Flags.FullAgents {
+			line += " Agents still at work are waited for."
+		}
+	}
+	// An ended run has nothing under way.
+	if !set.Ended {
+		line += set.MergeUnderWay()
 	}
 	_, err := fmt.Fprintln(out, line)
 	return err
@@ -283,6 +302,9 @@ func previewCrunch(flags model.CrunchFlags, project model.Project, workspace str
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run in %s: nothing was started.\n", project.Name)
+	if previewed.Merging != "" {
+		fmt.Fprintln(&b, previewed.Merging)
+	}
 	writeCrunchPlan(&b, previewed.Plan, nil)
 	_, err := io.WriteString(out, b.String())
 	return err
@@ -298,6 +320,7 @@ var crunchPauseWords = map[model.CrunchPause]string{
 	model.CrunchPauseLogin:         "the agent is not signed in",
 	model.CrunchPauseModel:         "the agent's model is not available",
 	model.CrunchPauseKata:          "kata could not be reached",
+	model.CrunchPauseGitHub:        "GitHub could not be reached",
 	model.CrunchPauseCheckout:      "no worktree can be made from the checkout",
 	model.CrunchPauseSameFailure:   "several Issues in a row failed for the same reason",
 }
@@ -406,6 +429,7 @@ func writeCrunchPlan(b *strings.Builder, plan model.CrunchPlan, questions []mode
 		}
 	}
 	writeCrunchList(b, "Working", plan.Working)
+	writeCrunchList(b, "To mend", left(plan.Mend))
 	writeCrunchList(b, "To start", candidates(plan.Start))
 	writeCrunchList(b, "To prepare", candidates(plan.Prepare))
 	writeCrunchList(b, "Designs to check", candidates(plan.Check))

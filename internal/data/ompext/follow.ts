@@ -36,6 +36,8 @@ export interface FollowerDeps extends Config {
   now(): number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
+  /** Who coordinates now, for an agent whose coordinator may be replaced while it runs: a Crunch's lead. */
+  currentCoordinator?: () => Promise<string | undefined>;
 }
 
 export interface Follower {
@@ -328,7 +330,7 @@ export function createFollower(deps: FollowerDeps): Follower {
   const key = slotKey(deps.address);
   const trusted = trustedSender(deps.address) ?? "";
   const policy: SlotPolicy = { own: trusted, messageFrom: deps.messageFrom ?? [], verifiedSenders: deps.verifiedSenders === true, coordinator: deps.coordinator };
-  const coordinatorTeammate = deps.coordinator === undefined ? undefined : teammateOf(deps.coordinator);
+  const coordinatorTeammate = () => (policy.coordinator === undefined ? undefined : teammateOf(policy.coordinator));
   const ownTeammate = teammateOf(deps.address);
   const coordinating = deps.coordinating === true;
   const states = new Map<string, RefState>();
@@ -349,7 +351,7 @@ export function createFollower(deps: FollowerDeps): Follower {
     "issue.links_changed": onLinksChanged,
     "issue.linked": onLinkEdge,
     "issue.unlinked": onLinkEdge,
-    ...(deps.forwardComments || coordinatorTeammate !== undefined || coordinating ? { "issue.commented": onCommented } : {}),
+    ...(deps.forwardComments || coordinatorTeammate() !== undefined || coordinating ? { "issue.commented": onCommented } : {}),
     ...(coordinating ? { "issue.metadata_updated": onMetadata, "issue.created": onCreated } : {}),
   };
   const reactionTypes = Object.keys(reactions);
@@ -493,9 +495,10 @@ export function createFollower(deps: FollowerDeps): Follower {
     if (event.ref === deps.ref) {
       if (teammate === undefined) {
         if (deps.forwardComments) deps.deliver(commentText(deps.ref, author, body, uid));
-      } else if (coordinatorTeammate !== undefined && teammate === coordinatorTeammate && author === policy.own) {
-        deps.deliver(commentText(deps.ref, `your coordinator ${deps.coordinator}`, body, uid));
+        return;
       }
+      await refreshCoordinator(teammate);
+      if (teammate === coordinatorTeammate() && author === policy.own) deps.deliver(commentText(deps.ref, `your coordinator ${policy.coordinator}`, body, uid));
       return;
     }
     if (!coordinating || !children.has(event.ref) || (teammate === ownTeammate && teammate !== undefined && author === policy.own)) return;
@@ -533,7 +536,18 @@ export function createFollower(deps: FollowerDeps): Follower {
     // What the read delivered holds for every write up to upTo, so the stream replaying those cannot deliver it again.
     const reflected = eventId === undefined && slot !== null && upTo ? Math.max(upTo, stored?.eventId ?? 0) : stored?.eventId;
     states.set(ref, { eventId: eventId ?? reflected, value: identity, streamed: seen });
-    if (slot !== null) deps.deliver(deliveryText(ref, deps.address, slot, fromCoordinator(slot, policy) ? deps.coordinator : undefined));
+    if (slot === null) return;
+    const send = () => deps.deliver(deliveryText(ref, deps.address, slot, fromCoordinator(slot, policy) ? policy.coordinator : undefined));
+    // Only a slot of the agent's own actor under another teammate can be a new coordinator's.
+    if (deps.currentCoordinator && slot.from === policy.own && slot.teammate !== undefined && slot.teammate !== coordinatorTeammate()) {
+      void refreshCoordinator(slot.teammate).then(send);
+    } else send();
+  }
+
+  async function refreshCoordinator(teammate: string): Promise<void> {
+    if (!deps.currentCoordinator || teammate === coordinatorTeammate()) return;
+    const now = await deps.currentCoordinator().catch(() => undefined);
+    if (now !== undefined && teammateOf(now) !== undefined) policy.coordinator = now;
   }
 
   const readInboxText = (): Promise<string | undefined> => stdoutOf(["inbox", "--for", deps.address, "--json", "--project", deps.project]);
@@ -756,6 +770,112 @@ export function createFollower(deps: FollowerDeps): Follower {
         // already gone
       }
       child = undefined;
+    },
+  };
+}
+
+/** The timers of the program an activity report runs in; the global ones without them. */
+export interface Timers {
+  setTimeout?(fn: () => void, ms: number): unknown;
+  clearTimer?(handle: unknown): void;
+}
+
+/** Stands among an agent's open tool calls for the background work it waits for. */
+const BACKGROUND = Symbol("background work");
+/** The events that show an agent of a Crunch at work. */
+const ACTIVITY_EVENT = /^(?:tool|message|turn)_/;
+/** How often one agent's activity is reported at most, and how long a tool call lasts before it is reported as running. */
+export const ACTIVITY_MS = 60_000;
+/**
+ * How long an agent that ended its turn for background work counts as at work: several times what makes a quiet one stuck,
+ * and no longer, as a dev server in the background ends never.
+ */
+export const BACKGROUND_MS = 60 * 60_000;
+
+/**
+ * Reports, under the agent's name, that a Crunch agent does something (`crunch-lead activity`), at most once a minute for each
+ * name, and every minute while a tool call has lasted over one. `id` is the id omp gave the agent: `<name>`, or
+ * `<name>.<its subagent>` for one the agent started, whose work counts for it. `context` is the session whose timers are used.
+ */
+export function createActivity(
+  report: (name: string, running: boolean) => void,
+  context: () => Timers | undefined,
+) {
+  // The open tool calls of each id, with when each began.
+  const calls = new Map<string, Map<unknown, number>>();
+  const sent = new Map<string, number>();
+  let timer: { handle: unknown; ctx: Timers | undefined } | undefined;
+
+  const nameOf = (id: string) => id.split(".", 1)[0];
+  function running(name: string, now: number): boolean {
+    for (const [id, open] of calls) {
+      if (nameOf(id) !== name) continue;
+      for (const since of open.values()) if (now - since >= ACTIVITY_MS) return true;
+    }
+    return false;
+  }
+  function tell(name: string): void {
+    const now = Date.now();
+    if (now - (sent.get(name) ?? -Infinity) < ACTIVITY_MS) return;
+    sent.set(name, now);
+    report(name, running(name, now));
+  }
+  function disarm(): void {
+    if (!timer) return;
+    if (timer.ctx?.clearTimer) timer.ctx.clearTimer(timer.handle);
+    else clearTimeout(timer.handle as never);
+    timer = undefined;
+  }
+  function arm(): void {
+    if (timer || calls.size === 0) return;
+    const ctx = context();
+    const tick = () => {
+      timer = undefined;
+      try {
+        const now = Date.now();
+        for (const [id, open] of calls) {
+          const since = open.get(BACKGROUND);
+          if (since !== undefined && now - since >= BACKGROUND_MS && open.delete(BACKGROUND) && open.size === 0) calls.delete(id);
+        }
+        for (const name of new Set([...calls.keys()].map(nameOf))) if (running(name, now)) tell(name);
+        arm();
+      } catch {
+        // a timer must never throw into omp
+      }
+    };
+    timer = { handle: ctx?.setTimeout ? ctx.setTimeout(tick, ACTIVITY_MS) : setTimeout(tick, ACTIVITY_MS), ctx };
+  }
+
+  return {
+    observe(id: string, event: unknown): void {
+      const e = asRecord(event);
+      const type = e?.type;
+      if (typeof type !== "string") return;
+      // The end of a run closes the calls an abort left without an end of their own. A run that ends only to wait for background
+      // work, such as a long build, goes on as one running call until the next turn.
+      if (type === "agent_end") {
+        if (e?.awaitingAsyncWork === true) calls.set(id, new Map([[BACKGROUND, Date.now()]]));
+        else calls.delete(id);
+      } else if (ACTIVITY_EVENT.test(type)) {
+        if (type === "turn_start" && calls.get(id)?.delete(BACKGROUND) && calls.get(id)?.size === 0) calls.delete(id);
+        if (type === "tool_execution_start") {
+          let open = calls.get(id);
+          if (!open) calls.set(id, (open = new Map()));
+          open.set(e?.toolCallId, Date.now());
+        } else if (type === "tool_execution_end") {
+          const open = calls.get(id);
+          open?.delete(e?.toolCallId);
+          if (open?.size === 0) calls.delete(id);
+        }
+        tell(nameOf(id));
+      }
+      if (calls.size === 0) disarm();
+      else arm();
+    },
+    stop(): void {
+      disarm();
+      calls.clear();
+      sent.clear();
     },
   };
 }

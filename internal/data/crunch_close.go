@@ -38,10 +38,10 @@ type crunchVerdict struct {
 
 // crunchOwes is what the lead has to do about the close state reads. The person's close and another session's are only read,
 // and the lead's own of an Issue it was preparing is known to it; any other it accepts.
-func crunchOwes(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) model.CrunchOwed {
+func crunchOwes(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState, now time.Time) model.CrunchOwed {
 	closedBy := state.ClosedBy
 	switch {
-	case closedBy == "" || crunchOthersClose(run, t, state):
+	case closedBy == "" || crunchOthersClose(run, t, state, now):
 		return model.CrunchOwesReading
 	case t.Stage == model.CrunchPrepared && (closedBy == run.LeadTeammate || slices.Contains(run.PastTeammates, closedBy)):
 		return ""
@@ -54,7 +54,7 @@ func crunchOwes(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState
 // tests, and under verify.required a confirmed claim that names that commit. Not judged so are the person's close, the lead's own
 // of an Issue it was preparing, and that of another session (see crunchOthersClose). It writes nothing.
 func (g *Gateway) judgeCrunchClose(ctx context.Context, run model.CrunchRun, issue model.CrunchIssue, state CrunchIssueState, tests []string) (crunchVerdict, error) {
-	v := crunchVerdict{ByPerson: state.ClosedBy == "", ClosedAt: state.ClosedAt, Owed: crunchOwes(run, issue, state)}
+	v := crunchVerdict{ByPerson: state.ClosedBy == "", ClosedAt: state.ClosedAt, Owed: crunchOwes(run, issue, state, g.now())}
 	dir := crunchDir(run, issue)
 	start := cmp.Or(issue.StartCommit, issue.Base)
 	head := ""
@@ -74,7 +74,15 @@ func (g *Gateway) judgeCrunchClose(ctx context.Context, run model.CrunchRun, iss
 		}
 	}
 	if v.Owed != model.CrunchOwesAccept {
+		// A squash or a rebase leaves the commit out of the base for good, so a merged pull request leaves nothing to wait for.
+		if issue.PR != nil && v.Commit != "" && g.crunchPRMerged(ctx, run, issue.PR.URL, v.Commit) {
+			v.Commit = ""
+		}
 		v.Accepted = true
+		return v, nil
+	}
+	if run.Flags.PR {
+		v.Missing = "in a run with --pr the work is done when its pull request is merged, which only the run sees: leave the Issue open"
 		return v, nil
 	}
 	sha, why, err := g.crunchCloseCommit(ctx, run, dir, issue.Branch, head, start, state.Evidence)
@@ -170,8 +178,8 @@ func crunchNewer(ctx context.Context, dir, commit, start string) bool {
 
 // crunchOthersClose says whether the close is another session's, whose work is not the run's to question: of an Issue another
 // session claims, or of one the run does not hold made under a teammate the run does not know.
-func crunchOthersClose(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
-	return crunchForeign(run, t, state) || !t.Stage.Held() && !crunchKnownCloser(run, t, state)
+func crunchOthersClose(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState, now time.Time) bool {
+	return crunchForeign(run, t, state, now) || !t.Stage.Held() && !crunchKnownCloser(run, t, state)
 }
 
 // crunchKnownCloser says whether the teammate that closed the Issue is one of the run's.
@@ -183,8 +191,13 @@ func crunchKnownCloser(run model.CrunchRun, t model.CrunchIssue, state CrunchIss
 // session and the subagent, and the teammate is the name the plugin gives that subagent, which is the subagent's own, lower-cased,
 // with a suffix. A session mark alone may be left over from before another session took the Issue over.
 func crunchDelegated(run model.CrunchRun, state CrunchIssueState) bool {
-	i := strings.LastIndex(state.Teammate, "-")
-	return i > 0 && run.OwnSession(state.Session) && strings.HasPrefix(crunchTeammateOf(state.Subagent), strings.ToLower(state.Teammate[:i]))
+	return run.OwnSession(state.Session) && crunchMadeOf(state.Teammate, state.Subagent)
+}
+
+// crunchMadeOf says whether teammate is the name kata-plugin makes for the subagent called subagent.
+func crunchMadeOf(teammate, subagent string) bool {
+	i := strings.LastIndex(teammate, "-")
+	return i > 0 && strings.HasPrefix(crunchTeammateOf(subagent), strings.ToLower(teammate[:i]))
 }
 
 // crunchOutsideTeammate matches what kata-plugin does not keep of a subagent's id in its teammate name.
@@ -198,15 +211,26 @@ func crunchTeammateOf(subagent string) string {
 
 // crunchTheirs says whether the claim on an Issue the run closed and that is open again is not the run's to take back: another
 // session's, or the person's, which has no teammate.
-func crunchTheirs(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
-	return crunchForeign(run, t, state) || state.Owner != "" && state.Teammate == ""
+func crunchTheirs(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState, now time.Time) bool {
+	return crunchForeign(run, t, state, now) || state.Owner != "" && state.Teammate == ""
 }
 
 // crunchForeign says whether the Issue is claimed by a session that is not the run's: another actor, or the run's actor under a
 // teammate that is neither a lead of the run nor the Issue's subagent, on a claim no lead of the run delegated to it. Such a claim is
-// left alone. It answers this for every reader of a claim or a close.
-func crunchForeign(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
-	return state.Owner != "" && (state.Owner != run.Claimant() || !run.OwnTeammate(t, state.Teammate) && !crunchDelegated(run, state))
+// left alone. It answers this for every reader of a claim or a close. While an agent of its own is being launched its name is not
+// known, so no teammate of the run's actor counts as another session then. A launch counts only while its `start` shows a
+// sign of life: one that died left Launching set.
+func crunchForeign(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState, now time.Time) bool {
+	return state.Owner != "" && (state.Owner != run.Claimant() || !(t.Launching && crunchStarting(t, now)) && !run.OwnTeammate(t, state.Teammate) && !crunchDelegated(run, state))
+}
+
+// crunchNotOurs says whether the claim on an Issue with a pull request is not the run's: as crunchForeign while the run holds
+// the claim, and as crunchTheirs once it has released it, when a claim under no teammate is the person's.
+func crunchNotOurs(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState, now time.Time) bool {
+	if t.Stage.Held() {
+		return crunchForeign(run, t, state, now)
+	}
+	return crunchTheirs(run, t, state, now)
 }
 
 // crunchDir is where the Issue's branch can be read: its worktree while it is there, else the checkout it was made from.
@@ -255,9 +279,11 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 		if _, err := judged(); err != nil || stale {
 			return err
 		}
-		// The mark goes first: an open Issue that keeps it would read as finished.
-		if err := c.ClearCrunchFinished(ctx, issue.UID, run.Actor); err != nil {
-			return err
+		// The mark goes first: an open Issue that keeps it would read as finished. An open pull request keeps it.
+		if issue.Stage != model.CrunchMerging {
+			if err := c.ClearCrunchFinished(ctx, issue.UID, run.Actor); err != nil {
+				return err
+			}
 		}
 		shown, err := judged()
 		if err != nil || stale {
@@ -283,7 +309,7 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 			if err != nil {
 				return err
 			}
-			taken = crunchForeign(run, issue, state)
+			taken = crunchForeign(run, issue, state, g.now())
 		}
 		if taken {
 			return restoreCrunchVerify(ctx, c, run.Actor, issue)
@@ -321,8 +347,11 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 		case t.Stage == model.CrunchPrepared:
 			return r.RefusePrepared(issue.UID, v.Missing, v.ClosedAt)
 		default:
-			// The branch's commits stay on the entry, so that what comes after still waits for them.
-			t.Commit = cmp.Or(v.Commit, t.Commit)
+			// The branch's commits stay on the entry, so that what comes after still waits for them. One with a pull request
+			// keeps the commit it pushed.
+			if t.Stage != model.CrunchMerging {
+				t.Commit = cmp.Or(v.Commit, t.Commit)
+			}
 			return r.Reopen(issue.UID, v.Missing, v.ClosedAt)
 		}
 	})

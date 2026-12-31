@@ -148,3 +148,16 @@ func TestARestartedStreamDoesNotBringBackWhatWasWrittenWhileItWasDown(t *testing
 		t.Errorf("delivered %q", delivered)
 	}
 }
+
+// An idle Codex agent of a Crunch writes nothing to its session file, so a replaced lead is learned when it writes.
+func TestAFollowerAsksWhoLeadsWhenANewTeammateWrites(t *testing.T) {
+	config := Config{Address: "ann/codex-p1", Project: "app", Ref: "app#me", Coordinator: "ann/lead-p1"}
+	var delivered []string
+	f := NewFollower(config, nil, time.Now(), func(...string) (string, bool) { return "", false },
+		func(m Message) { delivered = append(delivered, m.Text) })
+	f.CurrentCoordinator = func() string { return "ann/lead-p2" }
+	f.Line(`{"event_id":1,"created_at":"` + time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano) + `","type":"issue.commented","project_name":"app","issue_short_id":"me","actor":"ann","payload":{"comment_uid":"c1","body":"go on","author":"ann","teammate":"lead-p2"}}`)
+	if len(delivered) != 1 || !strings.Contains(delivered[0], "your coordinator ann/lead-p2") {
+		t.Errorf("delivered %q", delivered)
+	}
+}

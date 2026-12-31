@@ -334,7 +334,7 @@ The **Wrap up all agents** palette command ends the working day: it sends the qu
 
 #### pi agents
 
-An agent whose command is `pi` is messaged like an omp agent: tern-kata runs its omp extension in pi, so the senders it acts on, the follow-up of blockers and comments, and what a coordinator or a Team's child hears are the same. A pi agent can coordinate a Team or be its child, but cannot lead a Crunch run.
+An agent whose command is `pi` is messaged like an omp agent: tern-kata runs its omp extension in pi, so the senders it acts on, the follow-up of blockers and comments, and what a coordinator or a Team's child hears are the same. A pi agent can coordinate a Team or be its child, and [lead a Crunch run](crunch.md#agent-programs) with `--full-agents`.
 
 - **While it works**: a message waits until the running tools are done, then reaches the same run. Messages that arrive in between are handed over together.
 - **Escape**: interrupting keeps the session. A message that had not reached the agent yet goes with its next turn.
@@ -344,7 +344,7 @@ An agent whose command is `pi` is messaged like an omp agent: tern-kata runs its
 
 #### Claude Code agents
 
-An agent whose command is `claude` is messaged like an omp agent: tern-kata loads a small plugin of its own for that agent (`--plugin-dir`), which applies the omp extension's sender rules and follow-ups. A Claude Code agent can coordinate a Team or be its child, but cannot lead a Crunch run. Your Claude Code settings are not changed.
+An agent whose command is `claude` is messaged like an omp agent: tern-kata loads a small plugin of its own for that agent (`--plugin-dir`), which applies the omp extension's sender rules and follow-ups. A Claude Code agent can coordinate a Team or be its child, and [lead a Crunch run](crunch.md#agent-programs). Your Claude Code settings are not changed.
 
 - **While it works**: a message joins the running turn after its tool calls, or starts the next one.
 - **Escape**: interrupting keeps the session. Claude Code then takes no message until you type into its pane; the message is held and the Agent card says how many are.
@@ -352,7 +352,7 @@ An agent whose command is `claude` is messaged like an omp agent: tern-kata load
 - **What it waits on**: while the agent waits, the Agent card shows the pending questions and permission requests under **Waiting for**; a usage limit or login error is under **Provider error**. An Attention request carries the question, and names a permission by its tool alone.
 - **First start**: a folder trust or update dialog comes before the session. Until it is answered the Agent card says the agent has not started.
 - **After a restart**: the agent continues with `claude --resume` the session it was last in, also one you got with `/clear` or `/resume`, and the task is not sent again. A Claude Code that never had its task (no turn started and there is no transcript, as when it still waited at its folder trust dialog) gets it. When that session cannot be found (it has no message yet, or its transcript is gone), Claude Code starts a new one without the task and the Agent card says so.
-- **A command that picks its own session** (`--continue`, `--resume` and the like): tern-kata leaves the choice alone at the start. A later run of the line sends no task and drops `--continue`, which would take the folder's newest session, perhaps another agent's. One that forks a named session (`--resume <id> --fork-session`) forks it again. The Agent card says so, and shows no question, provider error or held messages.
+- **A command that picks its own session** (`--continue`, `--resume` and the like): tern-kata leaves the choice alone at the start. A later run of the line sends no task and drops `--continue`, which would take the folder's newest session, perhaps another agent's. The Agent card says so, and shows no question, provider error or held messages. One that forks a named session (`--resume <id> --fork-session`) forks it again.
 - **kata's Claude Code plugin**: its live inbox is off in these agents (`KATA_CLAUDE_LIVE_INBOX=off`), so a message does not arrive twice.
 
 #### Codex agents
@@ -369,7 +369,7 @@ An agent whose command is `codex` cannot listen, so `tern-kata agent` stays besi
 - **The prompt is visible**: it is an argument of the running `codex`, which other users of the machine can read in the process list. It names the Issue and its title, not its text.
 - **On Windows**: Codex starts as any other program, with `@<prompt file>` and nothing added.
 - **Approvals and questions**: Codex records an open one nowhere tern-kata can read, and the Agent card of a waiting Codex agent says so. A usage limit or a login error is shown.
-- **Sandbox**: your Codex settings apply. Under a sandbox without network access, Codex asks you to approve the agent's `kata` commands.
+- **Sandbox**: your Codex settings apply. Under a sandbox without network access, Codex asks you to approve the agent's `kata` commands. With network access allowed, `workspace-write` can still stop them ("store daemon is running in another PID namespace"): the agent then needs `danger-full-access` or your approval.
 
 ### Teams
 

@@ -37,6 +37,10 @@ type Gateway struct {
 	// directory. tern-kata serve runs Panes of several folders in one process, so it cannot rely on the working directory.
 	workspace string
 	deadline  time.Duration
+	// gh replaces the `gh` command line in tests; nil runs it (crunch_gh.go).
+	gh func(ctx context.Context, dir string, args ...string) ([]byte, error)
+	// prSeen is what GitHub last said about the pull requests of Crunch work (crunch_pr.go).
+	prSeen crunchPRSeen
 
 	mu      sync.Mutex
 	clients map[string]*Client

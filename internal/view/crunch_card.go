@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/stencil-hq/tern/sdk/go/tern"
 	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
@@ -18,6 +19,9 @@ var crunchFieldWords = map[model.Field]struct{ label, hint string }{
 	model.CrunchCardLimit:    {"Limit", "The most Issues to start. Empty is no cap."},
 	model.CrunchCardParallel: {"Parallel", "The most Issues worked at once. Empty is no cap."},
 	model.CrunchCardVerify:   {"Verify", "A second agent confirms each Issue's work before it closes."},
+	model.CrunchCardPR:       {"Pull requests", "Pushes each finished branch and opens a pull request for you to merge."},
+	model.CrunchCardMerge:    {"Merge", "Also merges each pull request once its checks and reviews allow. Includes pull requests."},
+	model.CrunchCardFull:     {"Full agents", "Each Issue's agent works in a terminal of its own. They use more memory."},
 }
 
 func crunchLayer(m model.Model) tern.Element {
@@ -76,6 +80,9 @@ func crunchForm(m model.Model) tern.Element {
 	case form.Previewing:
 		children = append(children, toneText("pending", ui.TonePending, model.Progress("Reading", "what a run would do")))
 	case form.Preview != nil:
+		if form.PreviewMerging != "" {
+			children = append(children, toneText("merging", ui.ToneMuted, form.PreviewMerging))
+		}
 		if len(m.CrunchRows()) == 0 {
 			children = append(children, toneText("nothing", ui.ToneMuted, "Nothing to work on."))
 		} else {
@@ -139,6 +146,9 @@ func crunchRunCard(m model.Model, run model.CrunchRun) tern.Element {
 	}
 	for i, line := range model.CrunchFlagLines(run.Flags) {
 		children = append(children, toneText("flags"+strconv.Itoa(i), ui.ToneMuted, line))
+	}
+	for i, line := range program.CrunchNotes(run.Program()) {
+		children = append(children, toneText("without"+strconv.Itoa(i), ui.ToneWarning, line))
 	}
 	if len(m.CrunchRows()) == 0 {
 		children = append(children, toneText("nothing", ui.ToneMuted, "Nothing taken yet: the lead is preparing."))

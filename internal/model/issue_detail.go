@@ -76,6 +76,7 @@ func updateWithDetail(m Model, msg Msg) (Model, []Cmd) {
 	cmds = append(cmds, local...)
 	m, cron := m.settleCronJobs()
 	cmds = append(cmds, cron...)
+	m = m.settleCrunchPage()
 	if m.tab != tab && m.landing == landing {
 		// A jump sets the landing; only a tab switch the user made keeps it, so a jump or back never reveals in the old Issue's tabs.
 		cmds = append(cmds, RevealActivityTab{})

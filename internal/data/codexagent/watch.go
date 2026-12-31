@@ -27,6 +27,8 @@ type Agent struct {
 	// Config is who the agent is to kata; Listens is false for an agent that hears nothing, whose thread is still recorded.
 	Config  Config
 	Listens bool
+	// Crunch is set for the lead and the full agents of a Crunch run.
+	Crunch *Crunch
 	// SaveThread records the thread in the agent's entry; false tries again later.
 	SaveThread func(thread string) bool
 }
@@ -54,6 +56,13 @@ func Watch(ctx context.Context, agent Agent) {
 			return out, err == nil
 		}, func(m Message) { state.Outbox = append(state.Outbox, m) })
 		follower.cursor = state.Cursor
+		if c := agent.Crunch; c != nil && c.Worker != "" {
+			// A replaced lead is learned also while the agent writes nothing to its session file.
+			follower.CurrentCoordinator = func() string {
+				out, _ := agent.run(ctx, c.Bin, "crunch-lead", "activity", "--agent", c.Worker)
+				return strings.TrimSpace(out)
+			}
+		}
 		// What an earlier run left waiting goes first.
 		follower.Read()
 		lines = make(chan string)
@@ -71,9 +80,16 @@ func Watch(ctx context.Context, agent Agent) {
 	held := &openings{}
 	// look finds the thread, which the agent has only after its first message and changes with /new, and hands on what waits.
 	look := func() {
-		if thread, rollout := openThread(agent.PID, held); thread != "" && thread != state.Thread {
+		thread, rollout, open := openThread(agent.PID, agent.Crunch != nil, held)
+		if thread != "" && thread != state.Thread {
 			state.Thread, state.Rollout = thread, rollout
 			save()
+		}
+		if agent.Crunch != nil {
+			// A full agent's lead may be replaced while it runs; the report of its activity answers who leads now.
+			if lead := agent.Crunch.look(ctx, agent.run, time.Now(), state.Rollout, open); lead != "" && follower != nil {
+				follower.config.Coordinator = lead
+			}
 		}
 		if state.Thread == "" {
 			save()

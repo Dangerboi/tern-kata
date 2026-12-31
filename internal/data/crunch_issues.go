@@ -28,7 +28,7 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 		return nil, err
 	}
 	var candidates []model.CrunchCandidate
-	commits := map[string]string{}
+	commits, pulls := map[string]string{}, map[string]string{}
 	var blockers, children map[string][]crunchBlocker
 	err = g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 		found, open, err := c.crunchCandidates(ctx, run.ProjectID, teams)
@@ -36,6 +36,9 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 			return err
 		}
 		if blockers, children, err = c.crunchClosedBlockers(ctx, run.ProjectID, open); err != nil {
+			return err
+		}
+		if err := errors.Join(c.readPullRequests(ctx, run.Checkout, blockers), c.readPullRequests(ctx, run.Checkout, children)); err != nil {
 			return err
 		}
 		for _, candidate := range found {
@@ -51,7 +54,7 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 				return err
 			}
 			if state.Mark != nil {
-				commits[candidate.UID] = state.Mark.Commit
+				commits[candidate.UID], pulls[candidate.UID] = state.Mark.Commit, state.PRURL
 			}
 		}
 		candidates = found
@@ -60,18 +63,27 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 	if err != nil {
 		return nil, err
 	}
+	// A squash or a rebase leaves the commit out of the base, so its pull request is asked too.
+	merged := func(commit, prURL string) bool {
+		return crunchMerged(ctx, run.Checkout, commit) || g.crunchPRMerged(ctx, run, prURL, commit)
+	}
 	for i := range candidates {
-		if commit := commits[candidates[i].UID]; commit != "" {
-			candidates[i].Merged = crunchMerged(ctx, run.Checkout, commit)
-			candidates[i].Unpulled = candidates[i].Merged && !crunchInBase(ctx, run.Checkout, commit)
+		if uid := candidates[i].UID; commits[uid] != "" {
+			candidates[i].Merged = merged(commits[uid], pulls[uid])
+			if c := &candidates[i]; !run.Flags.PR && !c.Merged && c.PRURL != "" && !c.ChangesAsked {
+				if err := g.lookUpCrunchPR(ctx, run, pulls[uid], commits[uid]).err; err != nil {
+					c.Unreadable = "has an open pull request, and `gh` cannot tell whether it is merged: " + model.Reason(err)
+				}
+			}
+			candidates[i].Unpulled = candidates[i].Merged && !g.crunchInStart(ctx, run, commits[uid], pulls[uid])
 		}
 		for _, blocker := range blockers[candidates[i].UID] {
-			if !crunchHasCode(ctx, run, blocker) {
+			if !g.crunchHasCode(ctx, run, blocker) {
 				candidates[i].Unmerged = append(candidates[i].Unmerged, blocker.Ref)
 			}
 		}
 		for _, child := range children[candidates[i].UID] {
-			if !crunchHasCode(ctx, run, child) {
+			if !g.crunchHasCode(ctx, run, child) {
 				candidates[i].UnmergedChildren = append(candidates[i].UnmergedChildren, child.Ref)
 			}
 		}
@@ -81,11 +93,36 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 
 // crunchHasCode says whether work on an Issue of the run's Project would start with what closed finished. Another Project's work
 // only has to be merged where it was made.
-func crunchHasCode(ctx context.Context, run model.CrunchRun, closed crunchBlocker) bool {
+func (g *Gateway) crunchHasCode(ctx context.Context, run model.CrunchRun, closed crunchBlocker) bool {
 	if project, _, _ := strings.Cut(closed.Ref, "#"); project != run.Project {
 		return crunchMerged(ctx, cmp.Or(closed.Checkout, run.Checkout), closed.Commit)
 	}
-	return crunchInBase(ctx, run.Checkout, closed.Commit)
+	return g.crunchInStart(ctx, run, closed.Commit, closed.PRURL)
+}
+
+// crunchInStart says whether the branch a new worktree of the run starts from has the work of commit, whose pull request is at
+// prURL. That branch is the one checked out, or in a run with --pr the base as last fetched, which a squash or a rebase reaches
+// without the commit.
+func (g *Gateway) crunchInStart(ctx context.Context, run model.CrunchRun, commit, prURL string) bool {
+	if !run.Flags.PR {
+		if crunchInBase(ctx, run.Checkout, commit) {
+			return true
+		}
+		// A squash or a rebase of its pull request: the person has the work once they have pulled what GitHub made of it.
+		pr := g.lookUpCrunchPR(ctx, run, prURL, commit)
+		return pr.merged && pr.commit != "" && crunchInBase(ctx, run.Checkout, pr.commit)
+	}
+	if g.crunchPRMerged(ctx, run, prURL, commit) {
+		return true
+	}
+	if run.BaseRemote == "" {
+		return crunchInBase(ctx, run.Checkout, commit)
+	}
+	if !crunchMerged(ctx, run.Checkout, commit) {
+		return false
+	}
+	reached, err := crunchReaches(ctx, run.Checkout, commit, "refs/remotes/"+run.BaseRemote+"/"+run.BaseBranch)
+	return err == nil && reached
 }
 
 // crunchInBase says whether commit is merged and in the branch checked out in dir, which is where a new worktree starts.
@@ -157,7 +194,7 @@ func crunchDefaultBranch(ctx context.Context, dir string, remotes []string) stri
 // crunchBusy says an Issue of the run is being worked, which keeps it from ending. One set aside waits for an answer and is not.
 func crunchBusy(run model.CrunchRun) bool {
 	return slices.ContainsFunc(run.Issues, func(t model.CrunchIssue) bool {
-		return t.Stage == model.CrunchClaiming || t.Stage == model.CrunchWorking
+		return t.Stage == model.CrunchClaiming || t.Stage == model.CrunchWorking || run.Mending(&t) && !run.LeftBehind(&t)
 	})
 }
 
@@ -185,15 +222,24 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 
 	// merged are closed entries whose commit no longer holds dependents up, handed finished work that is now to be closed, and
 	// kept the commits of those of them that the checked-out branch still lacks.
-	merged, handed, kept := map[string]string{}, map[string]string{}, map[string]string{}
+	merged, handed, kept, squashed := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
 	for _, t := range run.Issues {
+		var prURL string
+		if t.PR != nil {
+			prURL = t.PR.URL
+		}
 		switch {
 		case t.Commit == "":
-		case t.Stage == model.CrunchClosed && crunchInBase(ctx, run.Checkout, t.Commit):
+		case t.Stage == model.CrunchClosed && g.crunchInStart(ctx, run, t.Commit, prURL):
 			merged[t.UID] = t.Commit
-		case t.Stage == model.CrunchHanded && t.Finished && crunchMerged(ctx, run.Checkout, t.Commit):
+		case t.Stage == model.CrunchHanded && t.Finished && (crunchMerged(ctx, run.Checkout, t.Commit) || g.crunchPRMerged(ctx, run, prURL, t.Commit)):
+			if !crunchMerged(ctx, run.Checkout, t.Commit) {
+				if squashed[t.UID] = g.lookUpCrunchPR(ctx, run, prURL, t.Commit).commit; squashed[t.UID] == "" {
+					continue // GitHub has yet to name the merge commit
+				}
+			}
 			handed[t.UID] = t.Commit
-			if !crunchInBase(ctx, run.Checkout, t.Commit) {
+			if !g.crunchInStart(ctx, run, t.Commit, prURL) {
 				kept[t.UID] = t.Commit
 			}
 		}
@@ -202,7 +248,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 	if len(handed) > 0 {
 		if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 			for uid, commit := range handed {
-				done, err := c.closeMergedCrunchIssue(ctx, uid, run.Actor, run.Claimant(), commit, g.now())
+				done, err := c.closeMergedCrunchIssue(ctx, uid, run.Actor, run.Claimant(), commit, squashed[uid], g.now())
 				// A close kata refuses (it wants a confirmation, say) leaves the Issue with the person; only silence is an error.
 				if err != nil && (ctx.Err() != nil || DaemonUnreachable(err) || unreachable(err)) {
 					return err
@@ -253,7 +299,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 				}
 				states[t.UID] = state
 				// An Issue another session took leaves the run open, with verify.required as it was.
-				if state.Status == "open" && crunchForeign(run, t, state) {
+				if state.Status == "open" && crunchForeign(run, t, state, g.now()) {
 					if err := restoreCrunchVerify(ctx, c, run.Actor, t); err != nil {
 						return err
 					}
@@ -302,7 +348,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 			state, read := states[t.UID]
 			// A close as done was judged above; one that appeared since is judged by the next call.
 			if read && t.Stage == model.CrunchPrepared && !crunchClosedDone(state) {
-				if err := r.Close(t.UID, "", crunchOwes(*r, *t, state), now); err != nil {
+				if err := r.Close(t.UID, "", crunchOwes(*r, *t, state, now), now); err != nil {
 					return err
 				}
 				r.SawClose(t.UID, state.ClosedAt)
@@ -317,7 +363,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 			// A close as done was judged above; one that appeared since is judged by the next call.
 			case crunchClosedDone(state):
 			case state.Status != "open":
-				if err = r.Close(t.UID, "", crunchOwes(*r, *t, state), now); err == nil {
+				if err = r.Close(t.UID, "", crunchOwes(*r, *t, state, now), now); err == nil {
 					r.SawClose(t.UID, state.ClosedAt)
 				}
 			case t.Stage == model.CrunchClaiming:
@@ -331,7 +377,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 				default:
 					err = r.Unclaim(t.UID)
 				}
-			case crunchForeign(*r, *t, state):
+			case crunchForeign(*r, *t, state, now):
 				err = r.Pass(t.UID, now)
 			}
 			if err != nil {
@@ -405,10 +451,11 @@ func (c *Client) openCrunchUIDs(ctx context.Context, projectID int64) (map[strin
 }
 
 // closeMergedCrunchIssue closes uid, whose finished work is merged, with commit as evidence, and takes off what handed it over:
-// needs-review and the attention signal. The finished mark stays, as closed, so that a checkout that lacks the commit still knows
-// to wait for it. done is false, with nothing written, while the Issue is another actor's, the person has asked for changes, or
+// needs-review and the attention signal. The finished mark stays, as closed, so that a checkout that lacks the work still knows
+// to wait for it. squash is what GitHub made of commit when a squash or a rebase left commit itself out of the base, and the mark
+// names that from then on. done is false, with nothing written, while the Issue is another actor's, the person has asked for changes, or
 // it was closed as something else. Calling it again is harmless.
-func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, claimant, commit string, at time.Time) (done bool, err error) {
+func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, claimant, commit, squash string, at time.Time) (done bool, err error) {
 	shown, err := c.crunchShow(ctx, uid)
 	if _, gone := errors.AsType[errNoSuchIssue](err); gone {
 		return false, nil
@@ -431,8 +478,11 @@ func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, claiman
 		return false, nil
 	}
 	patch := map[string]any{model.WorkAttentionKey: nil, model.WorkAttentionMsgKey: nil}
-	if mark != nil && !mark.Closed {
-		mark.Closed, mark.At = true, at
+	if url, _ := shown.Issue.Metadata[model.WorkPRURLKey].(string); url != "" {
+		patch[model.WorkPRStateKey] = "merged"
+	}
+	if mark != nil && (!mark.Closed || squash != "" && mark.Commit != squash) {
+		mark.Closed, mark.At, mark.Commit = true, at, cmp.Or(squash, mark.Commit)
 		patch[crunchFinishedKey] = mark
 	}
 	if err := c.patchCrunch(ctx, uid, actor, patch); err != nil {

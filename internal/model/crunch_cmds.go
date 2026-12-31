@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // StartCrunch asks the gateway to start a run in the Project, or to resume its paused one: the run Issue and the record, then the
 // lead where Placement says. Resuming keeps the flags the run was started with; a lead still there is kept, and Placement counts only
@@ -15,6 +18,8 @@ type StartCrunch struct {
 	Placement                   AgentPlacement
 	// Resume refuses to start a new run, and its absence to resume one: the caller has read which it is.
 	Resume bool
+	// Inbox is the address the person reads Attention requests at, "" for Actor.
+	Inbox string
 }
 
 func (StartCrunch) cmd() {}
@@ -47,8 +52,18 @@ type CrunchStateSet struct {
 	Stop     bool
 	Ended    bool
 	Summary  string
-	Runs     []CrunchRun
-	Err      error
+	// Merging are the Issues whose merge was already under way, which the pause or stop does not hold back.
+	Merging []string
+	Runs    []CrunchRun
+	Err     error
+}
+
+// MergeUnderWay says that in words, "" when no merge was under way.
+func (s CrunchStateSet) MergeUnderWay() string {
+	if len(s.Merging) == 0 {
+		return ""
+	}
+	return " A merge of " + strings.Join(s.Merging, ", ") + " had already been started: this does not hold it back, and only the pull request says whether it went through."
 }
 
 func (CrunchStateSet) msg() {}
@@ -67,7 +82,9 @@ type CrunchPreviewed struct {
 	ProjectID int64
 	Flags     CrunchFlags
 	Plan      CrunchPlan
-	Err       error
+	// Merging says, for a preview with --merge, whether the person may merge.
+	Merging string
+	Err     error
 }
 
 func (CrunchPreviewed) msg() {}
@@ -110,6 +127,13 @@ const (
 	CrunchLeadFail          CrunchLeadVerb = "fail"
 	CrunchLeadHandOver      CrunchLeadVerb = "hand-over"
 	CrunchLeadProviderError CrunchLeadVerb = "provider-error"
+	CrunchLeadPR            CrunchLeadVerb = "pr"
+	CrunchLeadRecover       CrunchLeadVerb = "recover"
+	CrunchLeadActivity      CrunchLeadVerb = "activity"
+	// CrunchLeadWaiting is the lead's program saying that the lead waits inside a turn, or with Over that it no longer does.
+	CrunchLeadWaiting CrunchLeadVerb = "waiting"
+	// CrunchLeadTurnOver is the lead's program saying that the lead's turn ended, with Cut not normally.
+	CrunchLeadTurnOver CrunchLeadVerb = "turn-over"
 )
 
 // CrunchLeadCall asks the gateway to do what the lead of the run RunUID asked. Only the fields its verb takes are set.
@@ -134,6 +158,20 @@ type CrunchLeadCall struct {
 	Reason      string
 	Status      int
 	Agent       string
+	Title       string
+	// Body is the pull request's body, from `pr --body-file`.
+	Body  string
+	Brief string
+	// Worker is the agent name of a run's worker when the call comes from its session, which may only report on itself.
+	Worker string
+	// Running says that a tool call of the agent has been going on for a while.
+	Running bool
+	// Over says that the wait a `waiting` reported has ended.
+	Over bool
+	// Form says that what a `waiting` reports is a question form that is open.
+	Form bool
+	// Cut says that the turn a `turn-over` reports was cut short, by the person or by an error.
+	Cut bool
 	// Again redoes a `start` of an Issue being worked; JSON says the answer is read as data, which carries no words.
 	Again, JSON bool
 }

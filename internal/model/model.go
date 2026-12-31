@@ -145,6 +145,8 @@ type Model struct {
 	CrunchRuns  []CrunchRun
 	crunchDrive teamDriveState
 	crunchOut   *crunchSent
+	// CrunchPage is the Crunch Page's selection and what it has read.
+	CrunchPage CrunchPageState
 	// AgentAttention are the Attention requests this Pane raised for waiting agents and has not cleared.
 	AgentAttention []RaisedAttention
 	// agentWrites are the Issues this Pane has raises or clears of an agent's request out for (see agentWrite).

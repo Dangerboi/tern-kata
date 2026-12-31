@@ -58,7 +58,6 @@ func TestCrunchRefusesABadCommandLineWithItsUsage(t *testing.T) {
 		{"--label"}, {"--label", "--all"}, {"--label="}, {"--limit="}, {"--limit", "0"}, {"--limit", "1.5"}, {"--limit", "-1"},
 		{"--parallel", "none"}, {"--priority", "P5"}, {"--priority", "high"}, {"--priority", "-1"}, {"--all=yes"},
 		{"--all", "--priority", "P1"}, {"--tab", "--background"}, {"--split"},
-		{"--pr"}, {"--merge"}, {"--full-agents"},
 		{"stop", "--label", "x"}, {"pause", "--tab"}, {"status", "--all"}, {"--json"}, {"--as", "bob"},
 	} {
 		_, err := PlanLaunch(append([]string{"crunch"}, args...), peerEnv(nil), "test")
@@ -71,9 +70,26 @@ func TestCrunchRefusesABadCommandLineWithItsUsage(t *testing.T) {
 			t.Errorf("%v: %q does not show the usage once", args, err)
 		}
 	}
-	for _, args := range [][]string{{"--pr"}, {"--merge"}, {"--full-agents"}} {
-		if _, err := PlanLaunch(append([]string{"crunch"}, args...), peerEnv(nil), "test"); err == nil || !strings.Contains(err.Error(), "not available yet") {
-			t.Errorf("%v: %v", args, err)
+}
+
+func TestCrunchFullAgentsFlag(t *testing.T) {
+	if plan := crunchPlanOf(t, nil, "--full-agents"); !plan.Crunch.Flags.FullAgents {
+		t.Errorf("flags %+v", plan.Crunch.Flags)
+	}
+}
+
+// --merge takes --pr with it, so naming both is naming --merge.
+func TestCrunchPullRequestFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args      []string
+		pr, merge bool
+	}{{nil, false, false}, {[]string{"--pr"}, true, false}, {[]string{"--merge"}, true, true}, {[]string{"--pr", "--merge"}, true, true}} {
+		plan, err := PlanLaunch(append([]string{"crunch"}, tc.args...), peerEnv(nil), "test")
+		if err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		if got := plan.Crunch.Flags; got.PR != tc.pr || got.Merge != tc.merge {
+			t.Errorf("%v: pr %v, merge %v", tc.args, got.PR, got.Merge)
 		}
 	}
 }
@@ -170,6 +186,23 @@ func TestCrunchStartsARunInATabAndSaysWhatHappensToFinishedWork(t *testing.T) {
 	}
 }
 
+func TestCrunchSaysWhatARunWithPullRequestsDoesWithFinishedWork(t *testing.T) {
+	for _, c := range []struct {
+		flags    model.CrunchFlags
+		mayMerge bool
+		want     string
+	}{
+		{model.CrunchFlags{PR: true}, false, "which you merge"},
+		{model.CrunchFlags{PR: true, Merge: true}, false, "which you merge"},
+		{model.CrunchFlags{PR: true, Merge: true}, true, "merges it once its checks pass"},
+	} {
+		got := crunchFinishedWork(model.CrunchRun{Flags: c.flags, MayMerge: c.mayMerge})
+		if !strings.Contains(got, c.want) || strings.Contains(got, "pushes nothing") {
+			t.Errorf("%+v, may merge %v: %q", c.flags, c.mayMerge, got)
+		}
+	}
+}
+
 func TestCrunchResumesAPausedRunWithItsOwnFlags(t *testing.T) {
 	f := newCrunchFake()
 	f.runs[3] = crunchRun(model.CrunchPaused)
@@ -196,6 +229,9 @@ func TestCrunchBesideARunSendsNothing(t *testing.T) {
 		{model.CrunchPaused, []string{"--label", "x"}, true, "crunch stop"},
 		{model.CrunchRunning, nil, false, "already running in demo, on demo#r1; its lead is in block 7"},
 		{model.CrunchRunning, []string{"--verify"}, true, "crunch stop"},
+		{model.CrunchPaused, []string{"--pr"}, true, "crunch stop"},
+		{model.CrunchPaused, []string{"--merge"}, true, "crunch stop"},
+		{model.CrunchPaused, []string{"--full-agents"}, true, "crunch stop"},
 		{model.CrunchStopping, nil, true, "is stopping"},
 	} {
 		f := newCrunchFake()

@@ -133,8 +133,8 @@ var (
 	boardAndDetail = []Mode{ModeBoard, ModeLane, ModeDetail}
 	listModes      = []Mode{ModeList, ModeLane}
 	laneModes      = []Mode{ModeBoard, ModeLane}
-	menuModes      = []Mode{ModeList, ModeBoard, ModeJobs, ModeRuns, ModeAttention}
-	projectModes   = []Mode{ModeCollections, ModeList, ModeBoard, ModeLane, ModeDetail, ModeJobs, ModeJobInspector, ModeRuns, ModeRunInspector, ModeWorkflows, ModeAttention, ModeCredentials, ModeFederation, ModeDaemons, ModeConfig}
+	menuModes      = []Mode{ModeList, ModeBoard, ModeJobs, ModeRuns, ModeAttention, ModeCrunchPage}
+	projectModes   = []Mode{ModeCollections, ModeList, ModeBoard, ModeLane, ModeDetail, ModeJobs, ModeJobInspector, ModeRuns, ModeRunInspector, ModeWorkflows, ModeAttention, ModeCredentials, ModeFederation, ModeDaemons, ModeConfig, ModeCrunchPage}
 	jobsModes      = []Mode{ModeJobs, ModeJobInspector}
 	runsModes      = []Mode{ModeRuns, ModeRunInspector}
 	searching      = []Mode{ModeSearch, ModeSearchResults}

@@ -244,7 +244,7 @@ generated: { by: omp/claude-opus-5-6, at: 2026-12-31T11:41:24Z }
 
 **Crunch card**: The **Popup card** `Shift+Z` opens on the Issues Page of a Project. With no **Crunch run** it holds the options, a preview and where the **Lead** opens; with one it shows the run's state and Issues and pauses, continues or stops it. _Avoid_: run card.
 
-**Lead**: The interactive omp agent of a **Crunch run**, on the run's own Issue. It prepares each Issue, asks the person the **Crunch questions** and briefs a subagent for each started Issue. It accepts every **Issue** that was closed with `crunch-lead finish` before the run ends. It changes the run only through `tern-kata crunch-lead`, which works only in its session (`TERN_KATA_CRUNCH`). _Avoid_: coordinator (a **Team**'s), manager.
+**Lead**: The interactive agent of a **Crunch run**, on the run's own Issue. It prepares each Issue, asks the person the **Crunch questions** and briefs a subagent for each started Issue. It accepts every **Issue** that was closed with `crunch-lead finish` before the run ends. It changes the run only through `tern-kata crunch-lead`, which works only in its session (`TERN_KATA_CRUNCH`). _Avoid_: coordinator (a **Team**'s), manager.
 
 **Crunch question**: A decision only the person can take, which the **Lead** saves as a comment on its Issue and asks in a form with the others. Until it is answered, its Issue, those that Issue blocks and those held for it do not start. It is asked at most twice; without an answer it is over for that run. _Avoid_: Attention request.
 

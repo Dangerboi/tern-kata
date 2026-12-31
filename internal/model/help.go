@@ -227,6 +227,7 @@ const (
 	sheetWorkflows
 	sheetRuns
 	sheetAttention
+	sheetCrunch
 	sheetLettered
 )
 
@@ -235,7 +236,7 @@ const SheetEverywhere = "Everywhere"
 
 // sheetTitles are the group titles the help sheet shows, in the order of the sheetGroup constants. The view reads "Cards" and
 // "Filter and search" for the card lines it adds itself.
-var sheetTitles = [...]string{SheetEverywhere, "Issue list", "Issue detail", "Children", "Cards", "Filter and search", "Menu", "Board", "Jobs", "Workflows", "Runs", "Attention", "More Pages"}
+var sheetTitles = [...]string{SheetEverywhere, "Issue list", "Issue detail", "Children", "Cards", "Filter and search", "Menu", "Board", "Jobs", "Workflows", "Runs", "Attention", "Crunch", "More Pages"}
 
 // sheetLine places an entry's keys on one line of the help sheet. Rank orders the lines of a group; entries that
 // share a group and text share the line, their keys in rank order.
@@ -270,6 +271,7 @@ var pageHelpModes = map[Page][]Mode{
 		ModeFederationPreview, ModeFederationAdopt, ModeFederationName, ModeFederationRecovery},
 	PageDaemons: {ModeDaemons},
 	PageConfig:  {ModeConfig},
+	PageCrunch:  {ModeCrunchPage, ModeCrunchAnswer},
 }
 
 type helpListing struct {

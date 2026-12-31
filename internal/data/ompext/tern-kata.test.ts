@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -556,6 +556,15 @@ describe("a child's coordinator", () => {
     h.children[0].push(eventLine(60, "issue.commented", REF, true, { ...comment, teammate: "omp-lead-1" }));
     await flush();
     expect(h.delivered).toEqual([`New comment on ${REF} from your coordinator ${COORDINATOR}: use the second approach (c:${comment.comment_uid})`]);
+  });
+
+  test("a coordinator that replaced the one it was started by is asked for and heard", async () => {
+    const h = coordinated({ currentCoordinator: async () => "dangerboi/omp-lead-2" });
+    h.follower.start();
+    await flush();
+    h.children[0].push(eventLine(70, "issue.commented", REF, true, { ...comment, teammate: "omp-lead-2" }));
+    await flush();
+    expect(h.delivered).toEqual([`New comment on ${REF} from your coordinator dangerboi/omp-lead-2: use the second approach (c:${comment.comment_uid})`]);
   });
 
   test("a coordinator's comment is cut to 3 lines and 400 characters", async () => {
@@ -1323,7 +1332,7 @@ describe("a Crunch's lead", () => {
   const main: Ctx = { agent: { kind: "main" }, cwd: "/repo" };
   const sub: Ctx = { agent: { kind: "sub" }, cwd: "/repo" };
 
-  function wire(environment: Record<string, string | undefined> = env, options: { bus?: boolean; exec?: () => Promise<Result> } = {}) {
+  function wire(environment: Record<string, string | undefined> = env, options: { bus?: boolean; asksInChat?: boolean; exec?: () => Promise<Result> } = {}) {
     const handlers = new Map<string, (event: unknown, ctx: Ctx) => void>();
     const listeners = new Set<(data: unknown) => void>();
     const runs: Array<{ argv: string[]; cwd: string | undefined; timeoutMs: number }> = [];
@@ -1353,6 +1362,7 @@ describe("a Crunch's lead", () => {
               },
             },
       logger: { warn: (message) => void warnings.push(message) },
+      asksInChat: options.asksInChat,
     };
     createExtension(environment, io)(pi);
     const emit = (event: string, payload: unknown = {}, ctx: Ctx = main) => handlers.get(event)?.(payload, ctx);
@@ -1460,6 +1470,101 @@ describe("a Crunch's lead", () => {
     expect(w.runs).toEqual([]);
   });
 
+  describe("the activity of its subagents", () => {
+    // A clock the test moves, and the one timer the extension arms on the session.
+    function timed() {
+      const w = wire();
+      let now = 1_000_000;
+      let timer: { fn: () => void; at: number } | undefined;
+      const clock = spyOn(Date, "now").mockImplementation(() => now);
+      const ctx = {
+        ...main,
+        setTimeout: (fn: () => void, ms: number) => (timer = { fn, at: now + ms }),
+        clearTimer: () => void (timer = undefined),
+      };
+      w.emit("session_start", {}, ctx);
+      const advance = (ms: number) => {
+        const end = now + ms;
+        while (timer && timer.at <= end) {
+          const due = timer;
+          timer = undefined;
+          now = due.at;
+          due.fn();
+        }
+        now = end;
+      };
+      const reports = () => w.runs.map((r) => r.argv.slice(2).join(" "));
+      return { ...w, advance, reports, armed: () => timer !== undefined, restore: () => clock.mockRestore() };
+    }
+    const call = (type: "start" | "end", toolCallId: string) => ({ type: `tool_execution_${type}`, toolCallId });
+
+    test("is reported at most once a minute for each agent, and only for the run's agents", () => {
+      const w = timed();
+      w.child("Crunch-ab12", { type: "message_update" });
+      w.child("Crunch-ab12", { type: "message_end" });
+      w.child("Crunch-cd34-2", { type: "turn_start" });
+      w.child("Scout", { type: "message_update" });
+      w.child("Crunch-ab12", { type: "auto_retry_start" });
+      w.advance(59_000);
+      w.child("Crunch-ab12", { type: "message_update" });
+      expect(w.reports()).toEqual(["activity --agent Crunch-ab12", "activity --agent Crunch-cd34-2"]);
+      w.advance(1_000);
+      w.child("Crunch-ab12.Scout", { type: "message_update" });
+      expect(w.reports().at(-1)).toBe("activity --agent Crunch-ab12");
+      expect(w.runs).toHaveLength(3);
+      w.restore();
+    });
+
+    test("says every minute that a tool call of 40 minutes is still running, until it ends", () => {
+      const w = timed();
+      w.child("Crunch-ab12", call("start", "a"));
+      w.advance(40 * 60_000);
+      expect(w.reports()).toEqual(["activity --agent Crunch-ab12", ...Array<string>(40).fill("activity --agent Crunch-ab12 --running")]);
+      w.child("Crunch-ab12", call("end", "a"));
+      expect(w.armed()).toBe(false);
+      w.advance(10 * 60_000);
+      expect(w.runs).toHaveLength(41);
+      w.restore();
+    });
+
+    test("a run that ends to wait for background work stays running until the next turn", () => {
+      const w = timed();
+      w.child("Crunch-ab12", { type: "agent_end", messages: [], willContinue: true, awaitingAsyncWork: true });
+      w.advance(60_000);
+      w.advance(60_000);
+      expect(w.reports()).toContain("activity --agent Crunch-ab12 --running");
+      w.child("Crunch-ab12", { type: "turn_start" });
+      expect(w.armed()).toBe(false);
+      w.restore();
+    });
+
+    // A dev server left running in the background never ends, so the wait for it must: else the agent is never stuck.
+    test("a run that waits for background work stops counting as at work after an hour", () => {
+      const w = timed();
+      w.child("Crunch-ab12", { type: "agent_end", messages: [], willContinue: true, awaitingAsyncWork: true });
+      w.advance(59 * 60_000);
+      const before = w.reports().length;
+      w.advance(60_000);
+      expect(w.reports().length).toBe(before);
+      w.advance(60 * 60_000);
+      expect(w.reports().length).toBe(before);
+      expect(before).toBeGreaterThan(50);
+      expect(w.armed()).toBe(false);
+      w.restore();
+    });
+
+    test("a run that ends closes its tool calls, and so does the session's shutdown", () => {
+      const w = timed();
+      w.child("Crunch-ab12", call("start", "a"));
+      w.child("Crunch-ab12", { type: "agent_end", messages: [] });
+      expect(w.armed()).toBe(false);
+      w.child("Crunch-ab12", call("start", "b"));
+      w.emit("session_shutdown");
+      expect(w.armed()).toBe(false);
+      w.restore();
+    });
+  });
+
   test("switching the session listens once, and shutdown stops listening", () => {
     const w = wire();
     w.emit("session_start");
@@ -1467,6 +1572,16 @@ describe("a Crunch's lead", () => {
     expect(w.listeners.size).toBe(1);
     w.emit("session_shutdown");
     expect(w.listeners.size).toBe(0);
+  });
+
+  // A lead that asks in its chat has asked only when its turn ended normally.
+  test("the run is told how each of the lead's turns ended", () => {
+    const w = wire(env, { asksInChat: true });
+    w.emit("session_start");
+    for (const stopReason of ["stop", "aborted", "error"]) w.emit("agent_end", { messages: [{ role: "assistant", stopReason }] });
+    w.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }], willContinue: true });
+    const told = w.runs.map((r) => r.argv.slice(2)).filter((argv) => argv[0] === "turn-over");
+    expect(told).toEqual([["turn-over"], ["turn-over", "--cut"], ["turn-over", "--cut"]]);
   });
 
   test("an omp without pi.events still reports the lead's errors and state", async () => {
@@ -1486,7 +1601,7 @@ describe("a Crunch's lead", () => {
     await flush();
     expect(w.runs).toEqual([{ argv: ["/opt/tern-kata", "crunch-lead", "state"], cwd: "/repo", timeoutMs: 30_000 }]);
     expect(w.sent).toEqual([
-      { text: "The conversation was compacted. See which of your subagents still run before you start anything. Here is where the Crunch you lead stands:\n\nheld: demo#abcd", options: { deliverAs: "aside" } },
+      { text: "The conversation was compacted. Before you start anything, see which agents of yours still run. Here is where the Crunch you lead stands:\n\nheld: demo#abcd", options: { deliverAs: "aside" } },
     ]);
   });
 
@@ -1524,6 +1639,30 @@ describe("a Crunch's lead", () => {
       await flush();
       expect(w.sent).toEqual([]);
     }
+  });
+
+  test("a full agent reports its provider errors and its subagents' under its name, and reads no state", () => {
+    const w = wire({ TERN_KATA_CRUNCH_WORKER: "run-uid:Crunch-ab12", TERN_KATA_BIN: "/opt/tern-kata" });
+    w.emit("session_start");
+    w.emit("agent_end", failed(401, "no"), sub);
+    w.emit("agent_end", failed(429, "quota"));
+    w.child("Look", failed(404, "no model"));
+    w.emit("session_compact");
+    expect(w.runs.filter((r) => r.argv[2] === "provider-error").map((r) => r.argv)).toEqual([
+      report("429", "quota", "--agent", "Crunch-ab12"),
+      report("404", "no model", "--agent", "Crunch-ab12.Look"),
+    ]);
+    expect(w.runs.some((r) => r.argv[2] === "state")).toBe(false);
+  });
+
+  test("a full agent's own work is reported as its activity", () => {
+    const w = wire({ TERN_KATA_CRUNCH_WORKER: "run-uid:Crunch-ab12", TERN_KATA_BIN: "/opt/tern-kata" });
+    w.emit("session_start");
+    w.emit("message_end", {}, sub);
+    expect(w.runs).toEqual([]);
+    w.emit("message_end");
+    expect(w.runs.map((r) => r.argv)).toEqual([["/opt/tern-kata", "crunch-lead", "activity", "--agent", "Crunch-ab12"]]);
+    w.emit("session_shutdown");
   });
 
   test("a session without both variables does none of it", async () => {

@@ -223,11 +223,27 @@ type StartAgent struct {
 	RemoteBranches []string
 	// Lead marks the agent as the lead of a Crunch run, started on the run's Issue; nil for every other agent.
 	Lead *CrunchLead
+	// Worker marks the agent as the one a Crunch run with full agents starts for an Issue, in the worktree the run made for it;
+	// nil for every other agent.
+	Worker *CrunchWorker
+}
+
+// CrunchWorker is what the worker of a Crunch run's Issue is started with.
+type CrunchWorker struct {
+	// RunUID is the run it works for, and Name the name the run knows it by.
+	RunUID, Name string
+	// Brief is what the lead wrote for it, Lines the run's fixed lines for the Issue.
+	Brief, Lines string
+	// LeadAddress is where it reports, "" when the lead has none.
+	LeadAddress string
+	Worktree    worktree.Result
 }
 
 // CrunchLead names the run an agent leads by the uid of the run's Issue.
 type CrunchLead struct {
 	RunUID string
+	// PR and Merge are the run's flags, which change the rules the lead is given.
+	PR, Merge bool
 }
 
 func (StartAgent) cmd() {}

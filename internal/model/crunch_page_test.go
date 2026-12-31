@@ -1,0 +1,324 @@
+package model_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Dangerboi/tern-kata/internal/model"
+)
+
+func crunchAsking() model.CrunchRun {
+	run := crunchRun(model.CrunchRunning,
+		model.CrunchIssue{UID: "a", Ref: "work#a", Stage: model.CrunchPrepared, HeldFor: []string{"Q2"}},
+		model.CrunchIssue{UID: "b", Ref: "work#b", Stage: model.CrunchPrepared, HeldFor: []string{"Q2"}})
+	run.Actor = "dana"
+	run.Questions = []model.CrunchQuestion{
+		{ID: "Q1", IssueUID: "c", IssueRef: "work#c", Text: "Left or right?", Options: []string{"Left", "Right"}, Recommendation: "Right", State: model.CrunchWaiting},
+		{ID: "Q2", IssueUID: "d", IssueRef: "work#d", Text: "Fast or slow?", Options: []string{"Fast", "Slow"}, State: model.CrunchWaiting},
+		{ID: "Q3", IssueUID: "e", IssueRef: "work#e", Text: "Done already", State: model.CrunchAnswered},
+	}
+	return run
+}
+
+func onCrunchPage(t *testing.T, run model.CrunchRun) model.Model {
+	t.Helper()
+	m := crunchPane(t)
+	m.CrunchRuns = []model.CrunchRun{run}
+	m, _ = press(m, "7")
+	if m.Page != model.PageCrunch {
+		t.Fatalf("page %v", m.Page)
+	}
+	return m
+}
+
+func hasCrunchEntry(m model.Model) (bar, menu bool) {
+	bar = slices.ContainsFunc(m.PageBar(), func(e model.PageBarEntry) bool { return e.ID == "crunch" })
+	m, _ = press(m, "escape")
+	menu = slices.ContainsFunc(m.PickerEntries(), func(e model.PickerEntry) bool { return e.Kind == model.EntryLettered && e.Page == model.PageCrunch })
+	return bar, menu
+}
+
+func TestTheCrunchPageExistsOnlyWhileARunOfTheShownProjectDoes(t *testing.T) {
+	m := crunchPane(t)
+	m.Collections = []model.Collection{m.Collection}
+	other := crunchAsking()
+	other.ProjectID = 8
+	for name, runs := range map[string][]model.CrunchRun{"no run": nil, "another Project's run": {other}} {
+		m.CrunchRuns = runs
+		if bar, menu := hasCrunchEntry(m); bar || menu {
+			t.Errorf("%s: in the Page bar %v, in the Menu %v", name, bar, menu)
+		}
+		if after, _ := press(m, "7"); after.Page == model.PageCrunch {
+			t.Errorf("%s: 7 opened the Page", name)
+		}
+	}
+	m.CrunchRuns = []model.CrunchRun{crunchRun(model.CrunchPaused)}
+	if bar, menu := hasCrunchEntry(m); !bar || !menu {
+		t.Errorf("paused run: in the Page bar %v, in the Menu %v", bar, menu)
+	}
+
+	m = onCrunchPage(t, crunchAsking())
+	m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{}})
+	if m.Page != model.PageIssues || !strings.Contains(m.Notice, "ended") {
+		t.Errorf("after the run ended: page %v, notice %q", m.Page, m.Notice)
+	}
+}
+
+func TestCrunchQuestionsThatHoldUpMostComeFirst(t *testing.T) {
+	m := onCrunchPage(t, crunchAsking())
+	ids := func() (out []string) {
+		for _, q := range m.CrunchQuestions() {
+			out = append(out, q.ID)
+		}
+		return out
+	}
+	if got := ids(); !slices.Equal(got, []string{"Q2", "Q1"}) {
+		t.Fatalf("from the record: %v", got)
+	}
+	m, _ = model.Update(m, model.CrunchLoaded{Connection: m.Connection, Runs: m.CrunchRuns,
+		Outlooks: map[string]model.CrunchOutlook{"r": {Holds: map[string][]string{"Q1": {"work#c", "work#x", "work#y", "work#z"}}}}})
+	if got := ids(); !slices.Equal(got, []string{"Q1", "Q2"}) {
+		t.Errorf("with what Kata says they hold up: %v", got)
+	}
+}
+
+func TestEachCrunchAnswerAsksTheGatewayOnce(t *testing.T) {
+	for name, tt := range map[string]struct {
+		keys     []string
+		kind     model.CrunchAnswerKind
+		id, text string
+	}{
+		"the highlighted choice": {[]string{"j", "enter"}, model.CrunchAnswerText, "Q1", "Right"},
+		"another choice":         {[]string{"right", "enter"}, model.CrunchAnswerText, "Q2", "Slow"},
+		"put off":                {[]string{"p"}, model.CrunchAnswerPutOff, "Q2", ""},
+		"all recommendations":    {[]string{"a"}, model.CrunchAnswerRecommend, "", ""},
+		"own words":              {[]string{"o", "n", "o", "enter"}, model.CrunchAnswerText, "Q2", "no"},
+	} {
+		m := onCrunchPage(t, crunchAsking())
+		var cmds []model.Cmd
+		for _, chord := range tt.keys {
+			m, cmds = model.Update(m, model.KeyMsg{Chord: chord, Text: map[bool]string{true: chord}[len(chord) == 1]})
+		}
+		got, ok := agentCmd[model.AnswerCrunch](cmds)
+		if !ok || got.Kind != tt.kind || got.QuestionID != tt.id || got.Text != tt.text || got.RunUID != "r" || got.Actor != "dana" {
+			t.Errorf("%s: %#v", name, cmds)
+			continue
+		}
+		if _, again := press(m, "p"); len(again) != 0 {
+			t.Errorf("%s: a second answer was sent: %#v", name, again)
+		}
+	}
+}
+
+func TestAReadOnlyPaneAndAnotherActorSeeTheCrunchPageButCannotAnswer(t *testing.T) {
+	theirs := crunchAsking()
+	theirs.Actor = "sam"
+	readOnlyPage := onCrunchPage(t, crunchAsking())
+	readOnlyPage.ReadOnly = true
+	for name, tt := range map[string]struct {
+		m    model.Model
+		want string
+	}{"read-only": {readOnlyPage, model.ReadOnlyRefusal}, "another actor": {onCrunchPage(t, theirs), "sam"}} {
+		for _, chord := range []string{"enter", "o", "p", "a"} {
+			after, cmds := press(tt.m, chord)
+			if len(cmds) != 0 || !strings.Contains(after.Notice, tt.want) || after.CrunchPage.Own.Open {
+				t.Errorf("%s, %s: notice %q, cmds %#v", name, chord, after.Notice, cmds)
+			}
+		}
+	}
+}
+
+func TestARefusedCrunchAnswerRedrawsAndOneFromTheOldDaemonIsDropped(t *testing.T) {
+	m, _ := press(onCrunchPage(t, crunchAsking()), "p")
+	now := crunchAsking()
+	now.Questions = now.Questions[:1]
+	refusal := model.CrunchSettled{Connection: m.Connection, QuestionID: "Q2", Runs: []model.CrunchRun{now}, Err: &model.CrunchMoveError{Reason: "Question Q2 is answered already: Slow"}}
+	after, _ := model.Update(m, refusal)
+	if !strings.Contains(after.Notice, "answered already: Slow") || len(after.CrunchQuestions()) != 1 {
+		t.Errorf("notice %q, questions %d", after.Notice, len(after.CrunchQuestions()))
+	}
+	switched, ask := switchDaemon(t, m)
+	switched, _ = model.Update(switched, model.DaemonSwitched{Request: ask.Request, Name: "other", Daemon: model.Daemon{Name: "other", UID: "uidB"}})
+	// Nothing of it is applied; the Notice says what was not done.
+	if late, cmds := model.Update(switched, refusal); !strings.Contains(late.Notice, "question Q2") || len(cmds) != 0 {
+		t.Errorf("an answer of the daemon left behind: notice %q, cmds %#v", late.Notice, cmds)
+	}
+}
+
+func writing(m model.Model, text string) model.Model {
+	m, _ = press(m, "o")
+	for _, r := range text {
+		m, _ = model.Update(m, model.KeyMsg{Chord: string(r), Text: string(r)})
+	}
+	return m
+}
+
+func sent(t *testing.T, cmds []model.Cmd) model.AnswerCrunch {
+	t.Helper()
+	got, ok := agentCmd[model.AnswerCrunch](cmds)
+	if !ok {
+		t.Fatalf("nothing was sent: %#v", cmds)
+	}
+	return got
+}
+
+func TestTheCrunchCursorStaysOnItsQuestion(t *testing.T) {
+	m := onCrunchPage(t, crunchAsking())
+	m, _ = model.Update(m, model.CrunchLoaded{Connection: m.Connection, Runs: m.CrunchRuns,
+		Outlooks: map[string]model.CrunchOutlook{"r": {Holds: map[string][]string{"Q1": {"work#c", "work#x", "work#y", "work#z"}}}}})
+	m, _ = press(m, "right")
+	_, cmds := press(m, "enter")
+	if got := sent(t, cmds); got.QuestionID != "Q2" || got.Text != "Slow" {
+		t.Errorf("after the list reordered: %#v", got)
+	}
+
+	// Q2 is answered elsewhere while its choice 2 is highlighted.
+	now := crunchAsking()
+	now.Questions[1].State = model.CrunchAnswered
+	m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{now}})
+	m, _ = model.Update(m, model.CrunchLoaded{Connection: m.Connection, Runs: []model.CrunchRun{now}})
+	for _, chord := range []string{"enter", "p", "o"} {
+		after, cmds := press(m, chord)
+		if len(cmds) != 0 || after.CrunchPage.Own.Open || !strings.Contains(after.Notice, "no question is selected") {
+			t.Errorf("%s with the question gone: notice %q, cmds %#v", chord, after.Notice, cmds)
+		}
+	}
+	_, cmds = press(m, "j", "enter")
+	if got := sent(t, cmds); got.QuestionID != "Q1" || got.Text != "Right" {
+		t.Errorf("after moving: %#v", got)
+	}
+}
+
+func TestTakeAllCrunchSendsTheQuestionsShown(t *testing.T) {
+	_, cmds := press(onCrunchPage(t, crunchAsking()), "a")
+	if got := sent(t, cmds); !slices.Equal(got.IDs, []string{"Q1"}) {
+		t.Errorf("ids %v", got.IDs)
+	}
+}
+
+func TestAFailedCrunchAnswerKeepsWhatWasWritten(t *testing.T) {
+	m := writing(onCrunchPage(t, crunchAsking()), "mine")
+	m, cmds := press(m, "enter")
+	sent(t, cmds)
+	if m, cmds = press(m, "escape"); !m.CrunchPage.Own.Open || len(cmds) != 0 {
+		t.Fatalf("while sending: card %+v", m.CrunchPage.Own)
+	}
+	failed, _ := model.Update(m, model.CrunchSettled{Connection: m.Connection, Runs: m.CrunchRuns, QuestionID: "Q2", Err: &model.CrunchMoveError{Reason: "the daemon is gone"}})
+	if own := failed.CrunchPage.Own; !own.Open || own.Text != "mine" || own.Err == nil {
+		t.Errorf("after a refusal: %+v", own)
+	}
+	landed, _ := model.Update(m, model.CrunchSettled{Connection: m.Connection, Runs: m.CrunchRuns, IDs: []string{"Q2"}})
+	if landed.CrunchPage.Own.Open {
+		t.Error("the card stayed after the answer landed")
+	}
+}
+
+func TestAWrittenCrunchAnswerOutlivesItsRun(t *testing.T) {
+	m := writing(onCrunchPage(t, crunchAsking()), "mine")
+	m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{}})
+	if own := m.CrunchPage.Own; m.Page != model.PageCrunch || !own.Open || own.Text != "mine" || own.Err == nil {
+		t.Fatalf("page %v, card %+v", m.Page, own)
+	}
+	m, cmds := press(m, "enter")
+	if len(cmds) != 0 || m.CrunchPage.Own.Text != "mine" {
+		t.Errorf("send into an ended run: %#v, %+v", cmds, m.CrunchPage.Own)
+	}
+	if m, _ = press(m, "escape"); m.Page != model.PageIssues {
+		t.Errorf("after closing the card: page %v", m.Page)
+	}
+}
+
+func TestADaemonSwitchNamesAWrittenCrunchAnswer(t *testing.T) {
+	m, ask := switchDaemon(t, onCrunchPage(t, crunchAsking()))
+	// The switch is still out.
+	m, _ = press(m, "7")
+	m = writing(m, "mine")
+	if !m.CrunchPage.Own.Open {
+		t.Fatalf("no card: %v %q", m.Page, m.Notice)
+	}
+	switched := model.DaemonSwitched{Request: ask.Request, Name: "other", Daemon: model.Daemon{Name: "other", UID: "uidB"}}
+	after, _ := model.Update(m, switched)
+	if !strings.Contains(after.Notice, "the answer to question Q2") {
+		t.Errorf("unsent: notice %q", after.Notice)
+	}
+
+	m, _ = press(m, "enter")
+	m, _ = model.Update(m, switched)
+	late, _ := model.Update(m, model.CrunchSettled{Connection: m.Connection - 1, QuestionID: "Q2", Err: &model.CrunchMoveError{Reason: "refused"}})
+	if !strings.Contains(late.Notice, "question Q2") || !strings.Contains(late.Notice, "failed") {
+		t.Errorf("refused after the switch: notice %q", late.Notice)
+	}
+}
+
+func TestACrunchReadSaysARunEndedAndAnOvertakenOneIsDropped(t *testing.T) {
+	m := onCrunchPage(t, crunchAsking())
+	ended, _ := model.Update(m, model.CrunchLoaded{Connection: m.Connection, Runs: []model.CrunchRun{}})
+	if !strings.Contains(ended.Notice, "ended") {
+		t.Errorf("notice %q", ended.Notice)
+	}
+
+	// The read that is out started before the answer was written.
+	old := m.CrunchRuns
+	m, _ = press(m, "enter")
+	now := crunchAsking()
+	now.Questions[1].State = model.CrunchAnswered
+	m, _ = model.Update(m, model.CrunchSettled{Connection: m.Connection, Runs: []model.CrunchRun{now}, IDs: []string{"Q2"}})
+	m, cmds := model.Update(m, model.CrunchLoaded{Connection: m.Connection, Runs: old})
+	if n := len(m.CrunchQuestions()); n != 1 {
+		t.Errorf("%d questions after the older read", n)
+	}
+	if _, again := agentCmd[model.LoadCrunch](cmds); !again {
+		t.Errorf("nothing read again: %#v", cmds)
+	}
+}
+
+func TestTheCrunchPageSaysADesignWaitsAndOpensReadOnlyWithoutAnActor(t *testing.T) {
+	run := crunchRun(model.CrunchRunning, model.CrunchIssue{UID: "a", Ref: "work#a", Stage: model.CrunchPrepared, DesignCheck: "c"})
+	m := onCrunchPage(t, run)
+	if !slices.ContainsFunc(m.CrunchStateRows(), func(r model.CrunchRow) bool { return r.Detail == "its design waits to be checked" }) {
+		t.Errorf("rows %+v", m.CrunchStateRows())
+	}
+	m = crunchPane(t)
+	m.Actor, m.ReadOnly = "", true
+	_, cmds := press(m, "w")
+	if _, ok := agentCmd[model.LoadCrunch](cmds); !ok {
+		t.Errorf("no read without an actor: %#v", cmds)
+	}
+}
+
+func TestPuttingACrunchQuestionOffIsNotAskingIt(t *testing.T) {
+	ask := func(run model.CrunchRun, working bool) []string {
+		issue := model.CrunchIssue{UID: "w", Ref: "work#w", Stage: model.CrunchWorking}
+		if working {
+			run.Issues = append(slices.Clone(run.Issues), issue)
+		}
+		var open []model.CrunchCandidate
+		if working {
+			open = append(open, model.CrunchCandidate{UID: "w", Ref: "work#w"})
+		}
+		for _, uid := range []string{"a", "b", "c", "d"} {
+			priority := 1
+			open = append(open, model.CrunchCandidate{UID: uid, Ref: "work#" + uid, Ready: true, Priority: &priority})
+		}
+		return model.PlanCrunch(run, open).Ask
+	}
+	run := crunchAsking()
+	run.Questions = run.Questions[:2]
+	run.Issues = append(run.Issues, model.CrunchIssue{UID: "c", Ref: "work#c", Stage: model.CrunchPrepared},
+		model.CrunchIssue{UID: "d", Ref: "work#d", Stage: model.CrunchPrepared})
+	if err := run.PutOffQuestion("Q1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(run, true); !slices.Equal(got, []string{"Q2"}) {
+		t.Errorf("the first round: %v", got)
+	}
+	// The form that was open while it was put off counts once, also when nothing else could start.
+	run.FormShown([]string{"Q1"}, true)
+	if q := run.Question("Q1"); q.State != model.CrunchWaiting || q.Asked != 1 {
+		t.Errorf("after one form: %+v", q)
+	}
+	if got := ask(run, false); !slices.Contains(got, "Q1") {
+		t.Errorf("at the end: %v", got)
+	}
+}

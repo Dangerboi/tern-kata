@@ -147,6 +147,8 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{DriveTeams{}, false},
 		{SetTeamPaused{}, false},
 		{StartCrunch{}, false},
+		{AnswerCrunch{}, false},
+		{LoadCrunch{}, false},
 		{SetCrunchState{}, false},
 		{PreviewCrunch{}, false},
 		{DriveCrunch{}, false},

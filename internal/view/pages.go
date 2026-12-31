@@ -37,7 +37,7 @@ const (
 // Lettered Pages show only while current and need no icon.
 var pageIcons = map[string]ui.IconName{
 	"issues": ui.IconInbox, "jobs": ui.IconTimer, "runs": ui.IconPlay,
-	"workflows": ui.IconBranch, "board": ui.IconColumns, "attention": ui.IconBell,
+	"workflows": ui.IconBranch, "board": ui.IconColumns, "attention": ui.IconBell, "crunch": ui.IconPlay,
 }
 
 const iconCols = 2

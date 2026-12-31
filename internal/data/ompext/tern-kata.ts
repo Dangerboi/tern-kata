@@ -5,8 +5,9 @@
 // errors to `crunch-lead` and tells the lead the Crunch's state again after a compaction.
 
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { asRecord, createFollower, READ_LIMIT_MS, optionalText, readConfig, type Config, type Follower, type Spawned } from "./follow.ts";
+import { asRecord, createActivity, createFollower, READ_LIMIT_MS, optionalText, readConfig, type Config, type Follower, type Spawned } from "./follow.ts";
 
+export { ACTIVITY_MS, createActivity } from "./follow.ts";
 export type { Spawned };
 
 interface ExtensionContext {
@@ -22,13 +23,15 @@ const SESSION_EVENTS = ["session_start", "session_switch", "session_branch"] as 
 
 export interface ExtensionApi {
   on(
-    event: (typeof SESSION_EVENTS)[number] | "agent_start" | "agent_end" | "session_compact" | "session_shutdown",
+    event: (typeof SESSION_EVENTS)[number] | (typeof WORKER_EVENTS)[number] | "agent_start" | "agent_end" | "session_compact" | "session_shutdown",
     handler: (event: unknown, ctx: ExtensionContext) => void,
   ): void;
   sendUserMessage(text: string, options: { deliverAs: "aside" }): Promise<unknown> | void;
   /** omp's extension event bus, where the parent session hears its subagents' events; older omps have none. */
   events?: { on(channel: string, handler: (data: unknown) => void): unknown };
   logger?: { warn(message: string, context?: Record<string, unknown>): void };
+  /** The agent has no question tool, so a Crunch's lead asks in its chat: pi's. */
+  asksInChat?: boolean;
 }
 
 /** kata's rule for the session id of an agent other than claude and codex (its internal/transcript). */
@@ -210,14 +213,35 @@ function deliver(pi: ExtensionApi, text: string): void {
   }
 }
 
-/** What a Crunch's lead does about omp's events. `bin` is this tern-kata (TERN_KATA_BIN). Only the main session calls it. */
-function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
+/** The events of its own session that a Crunch's full agent reports its activity from. */
+const WORKER_EVENTS = [
+  "turn_start",
+  "turn_end",
+  "message_start",
+  "message_update",
+  "message_end",
+  "tool_execution_start",
+  "tool_execution_update",
+  "tool_execution_end",
+] as const;
+
+/**
+ * What a Crunch's lead does about omp's events, and, with `worker` (its name in the run), what the agent a run started for an
+ * Issue does: that one reports its own provider errors and activity and those of its subagents under its name, and reads no
+ * state. `bin` is this tern-kata (TERN_KATA_BIN). Only the main session calls it.
+ */
+function createLead(pi: ExtensionApi, io: KataIo, bin: string, worker = "") {
   let cwd: string | undefined;
   // Moves on when the conversation is replaced or ends, so a state read for the one before is not sent into the next.
   let conversation = 0;
   let unsubscribe: unknown;
   // Whose error was reported since its turn started: "" for the lead, else a subagent's id.
   const reported = new Set<string>();
+  let context: ExtensionContext | undefined;
+  const activity = createActivity(
+    (name, running) => void crunchLead("activity", running ? ["--agent", name, "--running"] : ["--agent", name]),
+    () => context,
+  );
 
   async function crunchLead(command: string, args: string[] = []): Promise<string | undefined> {
     let failure: string;
@@ -237,7 +261,8 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
     if (!failed || reported.has(agent)) return;
     reported.add(agent);
     const args = ["--status", String(failed.status), "--message", failed.message];
-    if (agent !== "") args.push("--agent", agent);
+    const who = worker && agent ? `${worker}.${agent}` : agent || worker;
+    if (who !== "") args.push("--agent", who);
     void report(args);
   }
 
@@ -247,18 +272,34 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
     }
   }
 
+  // A lead that asks in its chat has asked once its turn ends normally: an end that stopped, was aborted or failed is not one.
+  function turnOver(event: unknown): void {
+    const end = asRecord(event);
+    if (!end || end.willContinue === true || !Array.isArray(end.messages)) return;
+    const last = asRecord(end.messages.findLast((m) => asRecord(m)?.role === "assistant"));
+    void crunchLead("turn-over", last?.stopReason === "stop" ? [] : ["--cut"]);
+  }
+
   function onSubagent(data: unknown): void {
     const payload = asRecord(data);
     const id = payload?.id;
     if (typeof id !== "string" || id === "") return;
     if (asRecord(payload?.event)?.type === "agent_start") reported.delete(id);
     else if (asRecord(payload?.event)?.type === "agent_end") ended(id, payload?.event);
+    // The run's subagents carry the names `start` gave them; the others are not looked at for progress.
+    if (worker) activity.observe(`${worker}.${id}`, payload?.event);
+    else if (/^crunch-/i.test(id)) activity.observe(id, payload?.event);
   }
 
   return {
+    /** Who leads the run now, as a worker's report of activity answers; undefined when it cannot be read. */
+    async coordinator(): Promise<string | undefined> {
+      return (await crunchLead("activity", ["--agent", worker]))?.trim() || undefined;
+    },
     /** The main session started, or its conversation was replaced. */
     session(c: ExtensionContext): void {
       cwd = c.cwd;
+      context = c;
       conversation++;
       reported.clear();
       // Subscribed here and not at load: a subagent loads the extension too, and must not report a second time.
@@ -270,6 +311,14 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
     turnEnded(event: unknown, c: ExtensionContext): void {
       cwd = c.cwd;
       ended("", event);
+      if (worker) activity.observe(worker, { ...asRecord(event), type: "agent_end" });
+      else if (pi.asksInChat) turnOver(event);
+    },
+    /** A worker's own session did something. */
+    observed(type: string, event: unknown, c: ExtensionContext): void {
+      cwd = c.cwd;
+      context = c;
+      activity.observe(worker, { ...asRecord(event), type });
     },
     async compacted(c: ExtensionContext): Promise<void> {
       cwd = c.cwd;
@@ -279,7 +328,7 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
       deliver(
         pi,
         state
-          ? `The conversation was compacted. See which of your subagents still run before you start anything. Here is where the Crunch you lead stands:\n\n${state}`
+          ? `The conversation was compacted. Before you start anything, see which agents of yours still run. Here is where the Crunch you lead stands:\n\n${state}`
           : "The conversation was compacted and the Crunch's state could not be read: run `tern-kata crunch-lead state` yourself.",
       );
     },
@@ -287,6 +336,7 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
       conversation++;
       if (typeof unsubscribe === "function") unsubscribe();
       unsubscribe = undefined;
+      activity.stop();
     },
   };
 }
@@ -300,6 +350,10 @@ export function createExtension(
     const config = readConfig(env);
     const bin = (env.TERN_KATA_BIN ?? "").trim();
     const lead = (env.TERN_KATA_CRUNCH ?? "").trim() !== "" && bin !== "" ? createLead(pi, io, bin) : undefined;
+    // `<run uid>:<name>`, set for the agent a run with full agents started on an Issue.
+    const workerName = (env.TERN_KATA_CRUNCH_WORKER ?? "").split(":")[1]?.trim() ?? "";
+    const worker = !lead && workerName !== "" && bin !== "" ? createLead(pi, io, bin, workerName) : undefined;
+    const crunch = lead ?? worker;
     // A reopened agent's command line has lost its @<prompt> word; the wrapper names the file instead (ompext.PromptFileEnv).
     const promptFile = promptFileFromArgv(argv) ?? optionalText(env[PROMPT_FILE_ENV]);
     let ctx: ExtensionContext = {};
@@ -308,6 +362,7 @@ export function createExtension(
     function build(c: Config): Follower {
       return createFollower({
         ...c,
+        currentCoordinator: worker ? () => worker.coordinator() : undefined,
         spawn: (args) => io.spawn(args, ctx.cwd),
         run: (args) => io.run(args, ctx.cwd),
         now: () => Date.now(),
@@ -340,7 +395,7 @@ export function createExtension(
         if (c.agent?.kind === "sub") return;
         exportTranscriptSession(env, c);
         writeSession(c);
-        lead?.session(c);
+        crunch?.session(c);
         if (name !== "session_start" || !config) return;
         ctx = c;
         follower ??= build(config);
@@ -350,19 +405,28 @@ export function createExtension(
     pi.on("agent_start", (_event, c) => {
       if (c.agent?.kind === "sub") return;
       writeSession(c);
-      lead?.turnStarted();
+      crunch?.turnStarted();
     });
     pi.on("session_shutdown", () => {
       follower?.stop();
-      lead?.shutdown();
+      crunch?.shutdown();
     });
-    if (lead) {
+    if (crunch) {
       pi.on("agent_end", (event, c) => {
-        if (c.agent?.kind !== "sub") lead.turnEnded(event, c);
+        if (c.agent?.kind !== "sub") crunch.turnEnded(event, c);
       });
+    }
+    if (lead) {
       pi.on("session_compact", (_event, c) => {
         if (c.agent?.kind !== "sub") void lead.compacted(c);
       });
+    }
+    if (worker) {
+      for (const type of WORKER_EVENTS) {
+        pi.on(type, (event, c) => {
+          if (c.agent?.kind !== "sub") worker.observed(type, event, c);
+        });
+      }
     }
   };
 }

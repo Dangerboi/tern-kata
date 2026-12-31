@@ -24,6 +24,8 @@ type AgentMessaging struct {
 	Coordinating bool
 	// CrunchRun is the Issue uid of the Crunch run the agent leads, "" for every other agent. It needs no address.
 	CrunchRun string
+	// CrunchWorker is `<run uid>:<name>` for the worker a Crunch run started on an Issue, "" for every other agent.
+	CrunchWorker string
 	// Env is the NAME=value pairs the agent's program needs in its environment. It needs no address.
 	Env []string
 }

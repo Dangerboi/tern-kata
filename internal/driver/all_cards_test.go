@@ -18,6 +18,9 @@ func cardOpeners() map[model.Card]func(*testing.T) driver.State {
 		model.CardCreate: popupOpener("Create"),
 		model.CardDraft:  popupOpener("Draft editor"),
 		model.CardCrunch: crunchCardOpen,
+		model.CardCrunchAnswer: func(t *testing.T) driver.State {
+			return step(t, crunchPageOpen(t, model.CrunchQuestion{ID: "Q1", IssueRef: "work#c", Text: "Which way?", State: model.CrunchWaiting}), key("o")).State
+		},
 		model.CardField:  popupOpener("single-field form"),
 		model.CardClose:  popupOpener("Close"),
 		model.CardDates:  popupOpener("Dates"),

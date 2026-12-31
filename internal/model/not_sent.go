@@ -292,6 +292,9 @@ func (m Model) typedWork() []string {
 	add(m.TokenForm.Open && !m.TokenForm.Saving && !m.TokenForm.Done && strings.TrimSpace(m.TokenForm.Values.Name) != "", "a token")
 	add(m.ProjectForm.Open && !m.ProjectForm.Saving && m.typedSinceOpen(CardProject, m.ProjectForm.Name), "a Project name")
 	add(m.Crunch.Open && m.Crunch.Values != crunchDefaults, "a Crunch run's options")
+	// A send that is out was handed off: its failure is named when it arrives.
+	own := m.CrunchPage.Own
+	add(own.Open && !m.CrunchPage.Sending && strings.TrimSpace(own.Text) != "", "the answer to question "+own.ID)
 	return work
 }
 
@@ -407,6 +410,8 @@ func outcomeOf(msg Msg) (connection int, how outcome, err error, ok bool) {
 		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case AttachmentUnlinked:
 		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
+	case CrunchSettled:
+		return msg.Connection, outcomeFor(false, msg.Err, false, false), msg.Err, true
 	case DatesResultMsg:
 		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, msg.Record.Unknown, false), msg.Err, true
 	case IssueDeleted:
@@ -548,6 +553,11 @@ func phraseOf(m Model, msg Msg) (string, bool) {
 		return "the request to cancel a run", true
 	case RunReaped:
 		return "marking a run unknown", true
+	case CrunchSettled:
+		if msg.QuestionID == "" {
+			return "taking the Crunch recommendations", true
+		}
+		return "the answer to question " + msg.QuestionID, true
 	case AgentRecordForgotten:
 		return "forgetting the agent on " + msg.Host, true
 	case AgentHandedOff:

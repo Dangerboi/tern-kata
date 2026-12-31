@@ -107,12 +107,21 @@ func CrunchFlagsText(flags CrunchFlags) string {
 	if flags.Verify {
 		lines = append(lines, "Each Issue's work is confirmed by a second agent before it closes.")
 	}
+	switch {
+	case flags.Merge:
+		lines = append(lines, "Each finished branch is pushed with a pull request, which the run merges once its checks and reviews allow.")
+	case flags.PR:
+		lines = append(lines, "Each finished branch is pushed with a pull request, which you merge.")
+	}
+	if flags.FullAgents {
+		lines = append(lines, "Each Issue is worked by an agent in a terminal of its own, not by a subagent of the lead.")
+	}
 	return "A Crunch run over this Project.\n\n" + strings.Join(lines, "\n")
 }
 
 // CrunchSummary is what the run did, for its Issue when it ends.
 func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
-	var closed, handed, needs, skipped, blocked, left, unaccepted []string
+	var closed, parked, handed, needs, skipped, blocked, left, unaccepted []string
 	for _, t := range run.Unaccepted() {
 		unaccepted = append(unaccepted, oneLine(t.Ref+" "+t.Title))
 	}
@@ -125,6 +134,14 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		switch t.Stage {
 		case CrunchClosed:
 			closed = append(closed, line)
+		case CrunchParked:
+			if t.PR != nil {
+				line += ": " + oneLine(t.PR.URL)
+				if t.PR.Note != "" {
+					line += " (" + oneLine(t.PR.Note) + ")"
+				}
+			}
+			parked = append(parked, line)
 		case CrunchHanded:
 			if t.Finished {
 				if t.Branch != "" {
@@ -192,6 +209,7 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		lines []string
 	}{
 		{"Closed", closed},
+		{"Pull requests for you to merge", parked},
 		{"Closed without the lead having accepted the report", unaccepted},
 		{"Handed over, finished and waiting to be merged", handed},
 		{"Needs you", needs},
@@ -209,8 +227,17 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 			fmt.Fprintf(&b, "- %s\n", line)
 		}
 	}
-	if len(closed)+len(handed)+len(needs)+len(unanswered)+len(blocked)+len(unstarted)+len(skipped)+len(left) == 0 {
+	if len(closed)+len(parked)+len(handed)+len(needs)+len(unanswered)+len(blocked)+len(unstarted)+len(skipped)+len(left) == 0 {
 		b.WriteString("\nThere was nothing to work on.\n")
+	}
+	var terminals []string
+	for _, t := range run.Issues {
+		if run.Flags.FullAgents && t.Block != "" {
+			terminals = append(terminals, fmt.Sprintf("%s (block %s)", t.Ref, t.Block))
+		}
+	}
+	if len(terminals) > 0 {
+		fmt.Fprintf(&b, "\nThe run closes no agent's terminal. Close those still open when you are done with them: %s.\n", strings.Join(terminals, ", "))
 	}
 	return b.String()
 }
