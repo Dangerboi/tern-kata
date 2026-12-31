@@ -99,6 +99,35 @@ func daemonStated(e model.AgentEntry) bool {
 	return false
 }
 
+// daemonStates is the state of every running pane, in every open window: Tern shows one window's sessions to each ask, as it
+// does `tern ls` (windowListings). A window that does not answer fails the whole ask.
+func (g *Gateway) daemonStates(ctx context.Context) (map[string]model.AgentStateWord, error) {
+	keys, err := g.ternWindowKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	asks := [][]string{statesArgs}
+	if keys != nil {
+		asks = asks[:0]
+		for _, key := range keys {
+			asks = append(asks, append(slices.Clone(statesArgs), "--window", key))
+		}
+	}
+	now := map[string]model.AgentStateWord{}
+	for _, args := range asks {
+		out, err := tailStates(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		for line := range bytes.Lines(out) {
+			if block, state, ok := statusLine(line); ok {
+				now[block] = state
+			}
+		}
+	}
+	return now, nil
+}
+
 // agentStates is each agent's state for a process that hears no relay: what the latest relay saved beside the agents file,
 // and over it, for the agents no relay covers, what the daemon says now. A Tern that does not answer leaves the saved ones.
 func (g *Gateway) agentStates(ctx context.Context, agentsFile string, entries []model.AgentEntry) ([]model.AgentState, error) {
@@ -106,15 +135,9 @@ func (g *Gateway) agentStates(ctx context.Context, agentsFile string, entries []
 	if err != nil || !slices.ContainsFunc(entries, daemonStated) {
 		return states, err
 	}
-	out, err := tailStates(ctx, statesArgs)
+	now, err := g.daemonStates(ctx)
 	if err != nil {
 		return states, nil
-	}
-	now := map[string]model.AgentStateWord{}
-	for line := range bytes.Lines(out) {
-		if block, state, ok := statusLine(line); ok {
-			now[block] = state
-		}
 	}
 	var exited map[string]bool
 	listed := false

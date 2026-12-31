@@ -81,8 +81,28 @@ func TestAgentStatesWithNoRelayComeFromTheDaemonForTheProgramsNoWindowCovers(t *
 	}
 }
 
+func TestAgentStatesAskEveryWindow(t *testing.T) {
+	g, dirs := agentGateway(t)
+	ternScript(g, map[string]func() ([]byte, error){
+		"inspect --json": ternOut(`{"clients":[{"kind":"window","window":""},{"kind":"remote","window":"w2"}]}`),
+	})
+	putAgents(t, filepath.Join(dirs.State, AgentsFile), model.AgentEntry{Block: "1", Program: program.Claude}, model.AgentEntry{Block: "2", Program: program.Pi})
+	old := tailStates
+	t.Cleanup(func() { tailStates = old })
+	tailStates = func(_ context.Context, args []string) ([]byte, error) {
+		if args[len(args)-1] == "w2" {
+			return []byte(`{"event":"status_changed","pane":2,"state":"waiting_input"}`), nil
+		}
+		return []byte(`{"event":"status_changed","pane":1,"state":"working"}`), nil
+	}
+	if got := stateOf(t, g); got != "1=working 2=waiting_input" {
+		t.Fatalf("states %q", got)
+	}
+}
+
 func TestAgentStatesKeepWhatWasSavedWhenTheDaemonSaysNothing(t *testing.T) {
 	g, dirs := agentGateway(t)
+	ternScript(g, nil)
 	putAgents(t, filepath.Join(dirs.State, AgentsFile), model.AgentEntry{Block: "1", Program: program.Claude})
 	if r := as[model.AgentStatesSaved](t, run(t, g, model.SaveAgentStates{States: []model.AgentState{{Block: "1", State: model.AgentWorking}}})); r.Err != nil {
 		t.Fatal(r.Err)
