@@ -277,6 +277,12 @@ function release($: EngineInterface, id: string): void {
   if (holding.size === 0 || (form && ![...holding.values()].includes(true))) sayHolding($);
 }
 
+function releaseAll($: EngineInterface): void {
+  if (holding.size === 0) return;
+  holding.clear();
+  sayHolding($);
+}
+
 // The run drops a wait it hears nothing of, so it is said again each minute the lead holds.
 function sayWhileHeld($: EngineInterface, hold: number): void {
   $.clock.after(HOLD_SAY_MS, () => {
@@ -404,7 +410,10 @@ export const register: Register = (on) => {
     if (e.reason !== "clear" && e.reason !== "resume") {
       follower?.stop();
       crunch?.activity.stop();
-    } else forgetOpen($);
+    } else {
+      forgetOpen($);
+      releaseAll($);
+    }
     return next(e);
   });
   // A row of the main conversation that is not the model's and carries a submitted text is that message arriving. A call's
@@ -515,10 +524,7 @@ export const register: Register = (on) => {
     observe(e.agentId, { type: "agent_end", awaitingAsyncWork: e.agentId === undefined && background });
     if (e.agentId === undefined) {
       completed = true;
-      if (holding.size > 0) {
-        holding.clear();
-        sayHolding($);
-      }
+      releaseAll($);
       forgetOpen($);
       resendUnseen($);
       flush($);

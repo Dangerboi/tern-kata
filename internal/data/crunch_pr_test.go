@@ -501,12 +501,24 @@ func TestADependentOfASquashedCrunchIssueWaitsForThePull(t *testing.T) {
 				}
 			})
 			run := f.record()
-			f.gh.view = map[string]any{"state": "MERGED", "headRefOid": sha, "baseRefName": f.base, "mergeCommit": map[string]string{"oid": squash}}
-			f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
-			shown, err := f.client.crunchShow(f.ctx, uid)
+			f.gh.view = map[string]any{"state": "MERGED", "headRefOid": sha, "baseRefName": f.base}
+			candidates, err := f.gateway.crunchIssues(f.ctx, run)
 			f.must(err)
-			if shown.Issue.Status != "closed" {
-				t.Fatalf("the merged Issue is %s", shown.Issue.Status)
+			c := &crunchCall{g: f.gateway, ctx: f.ctx, file: f.file, run: run}
+			_, err = c.closeMerged(candidates[slices.IndexFunc(candidates, func(c model.CrunchCandidate) bool { return c.UID == uid }):][:1])
+			f.must(err)
+			status := func() string {
+				shown, err := f.client.crunchShow(f.ctx, uid)
+				f.must(err)
+				return shown.Issue.Status
+			}
+			if status() != "open" {
+				t.Fatal("closed before its merge commit was named")
+			}
+			f.gh.view["mergeCommit"], f.gateway.prSeen.seen = map[string]string{"oid": squash}, nil
+			f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+			if status() != "closed" {
+				t.Fatalf("the merged Issue is %s", status())
 			}
 
 			f.gh.loggedOut, f.gateway.prSeen.seen = true, nil
@@ -526,6 +538,39 @@ func TestADependentOfASquashedCrunchIssueWaitsForThePull(t *testing.T) {
 				t.Fatal("pulled, and still waiting")
 			}
 		})
+	}
+}
+
+// An Issue whose pull request the person squashed, pulled and closed by hand: only the pull request says that its work is there.
+func TestNothingWaitsForASquashedCrunchIssueThatWasPulled(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{})
+	git(t, f.repo, "checkout", "-q", "-b", "earlier")
+	git(t, f.repo, "commit", "-q", "--allow-empty", "-m", "work")
+	sha := gitOutput(t, f.repo, "rev-parse", "HEAD")
+	git(t, f.repo, "checkout", "-q", f.base)
+	git(t, f.repo, "commit", "-q", "--allow-empty", "-m", "squashed")
+	squash := gitOutput(t, f.repo, "rev-parse", "HEAD")
+	git(t, f.repo, "push", "-q", "origin", f.base)
+
+	parent, child, dependent := f.add("parent"), f.add("child"), f.add("dependent")
+	for to, kind := range map[string]g.CreateLinkRequestBodyType{parent: g.CreateLinkRequestBodyTypeParent, dependent: g.CreateLinkRequestBodyTypeBlocks} {
+		_, err := f.client.CreateLinkWithResponse(f.ctx, &g.CreateLinkRequestOptions{
+			PathParams: &g.CreateLinkPath{ProjectID: f.record().ProjectID, Ref: child},
+			Body:       &g.CreateLinkBody{Actor: new("tester"), Type: kind, ToRef: to}})
+		f.must(err)
+	}
+	f.must(f.client.patchCrunch(f.ctx, child, "tester", map[string]any{
+		crunchFinishedKey:  CrunchMark{Commit: sha, Branch: "earlier", At: f.gateway.now()},
+		model.WorkPRURLKey: "https://github.com/o/r/pull/3",
+	}))
+	f.must(f.client.CloseCrunchIssue(f.ctx, child, "tester", []model.CloseEvidence{{Kind: model.EvidenceCommit, Value: sha}}))
+	f.gh.view = map[string]any{"state": "MERGED", "headRefOid": sha, "baseRefName": f.base, "mergeCommit": map[string]string{"oid": squash}}
+	issues, err := f.gateway.crunchIssues(f.ctx, f.record())
+	f.must(err)
+	for _, c := range issues {
+		if len(c.UnmergedChildren)+len(c.Unmerged) != 0 {
+			t.Errorf("%s waits for %v %v", c.Title, c.UnmergedChildren, c.Unmerged)
+		}
 	}
 }
 

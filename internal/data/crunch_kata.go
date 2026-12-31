@@ -55,9 +55,36 @@ type CrunchMark struct {
 // crunchBlocker is a closed blocker that carries a finished mark, with the commit that may not be merged yet and the pull request
 // it has, if any.
 type crunchBlocker struct {
-	Ref, Commit, PRURL string
+	UID, Ref, Commit, PRURL string
 	// Checkout is where the commit was made, which for a blocker of another Project is another repository.
 	Checkout string
+}
+
+// readPullRequests fills in the pull request of each of closed whose commit is not merged in checkout: after a squash or a rebase
+// only that says whether the work is there.
+func (c *Client) readPullRequests(ctx context.Context, checkout string, closed map[string][]crunchBlocker) error {
+	urls := map[string]string{}
+	for _, blockers := range closed {
+		for i := range blockers {
+			b := &blockers[i]
+			if b.PRURL != "" || crunchMerged(ctx, checkout, b.Commit) {
+				continue
+			}
+			url, read := urls[b.UID]
+			if !read {
+				shown, err := c.crunchShow(ctx, b.UID)
+				if _, gone := errors.AsType[errNoSuchIssue](err); err != nil && !gone {
+					return err
+				}
+				if err == nil {
+					url, _ = shown.Issue.Metadata[model.WorkPRURLKey].(string)
+				}
+				urls[b.UID] = url
+			}
+			b.PRURL = url
+		}
+	}
+	return nil
 }
 
 // CrunchClaim is an Issue's latest claim comment that was ruled on or replaces one; Confirmation is nil unless kata counts it as
@@ -170,7 +197,8 @@ func (c *Client) crunchCandidates(ctx context.Context, projectID int64, teams []
 }
 
 // crunchClosedBlockers maps each of open to its blockers, and to its children, that are closed as done and carry a finished mark.
-// The Project's own are read in one list, however many there are; another Project's blockers one by one.
+// The Project's own are read in one list, however many there are, which leaves their pull requests out (readPullRequests);
+// another Project's blockers one by one.
 func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open []g.IssueOut) (held, children map[string][]crunchBlocker, err error) {
 	// own are the closed blockers of this Project, others those of another one.
 	own, others := map[string]bool{}, map[string]bool{}
@@ -195,7 +223,7 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 	keep := func(uid, ref string, reason *string, metadata map[string]any) {
 		if mark := crunchMark(metadata); mark != nil && derefString(reason) == string(model.ReasonDone) {
 			url, _ := metadata[model.WorkPRURLKey].(string)
-			marked[uid] = crunchBlocker{Ref: ref, Commit: mark.Commit, PRURL: url, Checkout: mark.Checkout}
+			marked[uid] = crunchBlocker{UID: uid, Ref: ref, Commit: mark.Commit, PRURL: url, Checkout: mark.Checkout}
 		}
 	}
 	if len(open) > 0 {
@@ -216,7 +244,7 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 				if issue.Parent != nil && parents[issue.Parent.UID] && derefString(issue.ClosedReason) == string(model.ReasonDone) {
 					if mark := crunchMark(issue.Metadata); mark != nil {
 						children[issue.Parent.UID] = append(children[issue.Parent.UID],
-							crunchBlocker{Ref: issue.QualifiedID, Commit: mark.Commit, Checkout: mark.Checkout})
+							crunchBlocker{UID: issue.UID, Ref: issue.QualifiedID, Commit: mark.Commit, Checkout: mark.Checkout})
 					}
 				}
 			}

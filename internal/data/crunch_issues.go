@@ -38,6 +38,9 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 		if blockers, children, err = c.crunchClosedBlockers(ctx, run.ProjectID, open); err != nil {
 			return err
 		}
+		if err := errors.Join(c.readPullRequests(ctx, run.Checkout, blockers), c.readPullRequests(ctx, run.Checkout, children)); err != nil {
+			return err
+		}
 		for _, candidate := range found {
 			if !candidate.Finished {
 				continue
@@ -230,10 +233,12 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 		case t.Stage == model.CrunchClosed && g.crunchInStart(ctx, run, t.Commit, prURL):
 			merged[t.UID] = t.Commit
 		case t.Stage == model.CrunchHanded && t.Finished && (crunchMerged(ctx, run.Checkout, t.Commit) || g.crunchPRMerged(ctx, run, prURL, t.Commit)):
-			handed[t.UID] = t.Commit
 			if !crunchMerged(ctx, run.Checkout, t.Commit) {
-				squashed[t.UID] = g.lookUpCrunchPR(ctx, run, prURL, t.Commit).commit
+				if squashed[t.UID] = g.lookUpCrunchPR(ctx, run, prURL, t.Commit).commit; squashed[t.UID] == "" {
+					continue // GitHub has yet to name the merge commit
+				}
 			}
+			handed[t.UID] = t.Commit
 			if !g.crunchInStart(ctx, run, t.Commit, prURL) {
 				kept[t.UID] = t.Commit
 			}

@@ -456,7 +456,7 @@ test("a Crunch lead says when a question form is among the calls that hold its t
 });
 
 // Claude Code runs the tool only once the form is answered; a form the person dismisses is never run at all.
-for (const answer of ["answered", "dismissed"]) {
+for (const answer of ["answered", "dismissed", "cleared away"]) {
   test(`a Crunch lead's turn is held from the moment its question form opens until it is ${answer}`, async () => {
     const s = await crunchSession("");
     const waits = () => s.calls.filter((c) => c.startsWith("waiting"));
@@ -466,7 +466,8 @@ for (const answer of ["answered", "dismissed"]) {
     await settle();
     expect(waits()).toEqual(["waiting --form", "waiting --form"]);
     if (answer === "answered") await s.fire("tool.run", call);
-    await s.fire("session.append", { message: { type: "user", content: [{ type: "tool_result", tool_use_id: "q" }] } });
+    if (answer === "cleared away") await s.fire("session.end", { reason: "clear" });
+    else await s.fire("session.append", { message: { type: "user", content: [{ type: "tool_result", tool_use_id: "q" }] } });
     expect(waits()).toEqual(["waiting --form", "waiting --form", "waiting --over"]);
   });
 }

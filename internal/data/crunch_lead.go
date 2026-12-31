@@ -1002,7 +1002,8 @@ func (c *crunchCall) closeMerged(issues []model.CrunchCandidate) ([]string, erro
 			squash := ""
 			if !crunchMerged(ctx, c.run.Checkout, state.Mark.Commit) {
 				pr := c.g.lookUpCrunchPR(ctx, c.run, state.PRURL, state.Mark.Commit)
-				if !pr.merged {
+				// Closed before GitHub names the merge commit, its mark could never tell what to wait for.
+				if !pr.merged || pr.commit == "" {
 					return nil
 				}
 				squash = pr.commit
