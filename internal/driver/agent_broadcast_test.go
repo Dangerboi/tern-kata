@@ -8,6 +8,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/program"
+	"github.com/Dangerboi/tern-kata/internal/view"
 	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
@@ -131,6 +132,10 @@ func TestEveryProgramTakesABroadcastAndTheCardSaysCodexWaits(t *testing.T) {
 		if target.Skipped != "" {
 			t.Errorf("%s skipped: %s", target.Address, target.Skipped)
 		}
+	}
+	swept := step(t, s, view.DecodeAction("", string(model.WrapUpSweepAction), ""))
+	if got := sentMessages(swept.Cmds); len(got) != len(agents) {
+		t.Errorf("the sweep wrote to %v, want each of the %d agents", got, len(agents))
 	}
 	open := step(t, s, tern.Key{Name: "s", Shift: true})
 	if len(agents) == 3 {
