@@ -472,6 +472,63 @@ func TestCrunchCountsASquashedPullRequestOfAnEarlierRunAsMerged(t *testing.T) {
 	}
 }
 
+// The person squashes the pull request an earlier run left, and has not pulled: `next` closes its Issue, and what depends on it
+// waits for the pull, with nothing more asked of GitHub.
+func TestADependentOfASquashedCrunchIssueWaitsForThePull(t *testing.T) {
+	for name, flags := range map[string]model.CrunchFlags{"plain": {}, "--pr": {PR: true}} {
+		t.Run(name, func(t *testing.T) {
+			f := newPRFixture(t, model.CrunchFlags{})
+			git(t, f.repo, "checkout", "-q", "-b", "earlier")
+			git(t, f.repo, "commit", "-q", "--allow-empty", "-m", "work")
+			sha := gitOutput(t, f.repo, "rev-parse", "HEAD")
+			git(t, f.repo, "checkout", "-q", "-b", "squash", f.base)
+			git(t, f.repo, "commit", "-q", "--allow-empty", "-m", "squashed")
+			squash := gitOutput(t, f.repo, "rev-parse", "HEAD")
+			git(t, f.repo, "checkout", "-q", f.base)
+
+			uid, dependent := f.add("earlier work"), f.add("dependent")
+			_, err := f.client.CreateLinkWithResponse(f.ctx, &g.CreateLinkRequestOptions{
+				PathParams: &g.CreateLinkPath{ProjectID: f.record().ProjectID, Ref: uid},
+				Body:       &g.CreateLinkBody{Actor: new("tester"), Type: g.CreateLinkRequestBodyTypeBlocks, ToRef: dependent}})
+			f.must(err)
+			f.must(f.client.patchCrunch(f.ctx, uid, "tester", map[string]any{
+				crunchFinishedKey:  CrunchMark{Commit: sha, Branch: "earlier", At: f.gateway.now()},
+				model.WorkPRURLKey: "https://github.com/o/r/pull/3", model.WorkPRStateKey: "open",
+			}))
+			f.change(func(r *model.CrunchRun) {
+				if r.Flags = flags; !flags.PR {
+					r.MergeRepo, r.BaseRemote, r.BaseBranch = "", "", ""
+				}
+			})
+			run := f.record()
+			f.gh.view = map[string]any{"state": "MERGED", "headRefOid": sha, "baseRefName": f.base, "mergeCommit": map[string]string{"oid": squash}}
+			f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+			shown, err := f.client.crunchShow(f.ctx, uid)
+			f.must(err)
+			if shown.Issue.Status != "closed" {
+				t.Fatalf("the merged Issue is %s", shown.Issue.Status)
+			}
+
+			f.gh.loggedOut, f.gateway.prSeen.seen = true, nil
+			waits := func() bool {
+				t.Helper()
+				issues, err := f.gateway.crunchIssues(f.ctx, run)
+				f.must(err)
+				return len(issues[slices.IndexFunc(issues, func(c model.CrunchCandidate) bool { return c.UID == dependent })].Unmerged) > 0
+			}
+			if !waits() {
+				t.Fatal("started without the work it depends on")
+			}
+			git(t, f.repo, "push", "-q", "origin", "squash:"+f.base)
+			git(t, f.repo, "fetch", "-q", "origin")
+			git(t, f.repo, "merge", "-q", "--ff-only", squash)
+			if waits() {
+				t.Fatal("pulled, and still waiting")
+			}
+		})
+	}
+}
+
 func TestPreparingACrunchPRRunRefusesWhatCannotOpenOne(t *testing.T) {
 	f := newCrunchFixture(t)
 	base := gitOutput(t, f.repo, "symbolic-ref", "--short", "HEAD")

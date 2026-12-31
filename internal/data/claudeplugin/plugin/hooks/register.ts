@@ -240,10 +240,9 @@ async function reportError($: EngineInterface, agentId: string | undefined, stat
 
 // A lead takes no message and runs no command while a call of its own holds its turn: the question form, or a wait for a
 // subagent. The run counts no silence meanwhile. A lead's calls only; reports go out in the order they were made.
-let holding = 0;
+// They are kept by call id, true for the question form: the run treats a wait for the person apart from one for a subagent.
+const holding = new Map<string, boolean>();
 let holds = 0;
-// The question forms among the held calls: the run treats a wait for the person apart from one for a subagent.
-let forms = 0;
 const HOLD_SAY_MS = 60_000;
 let reports: Promise<unknown> = Promise.resolve();
 // Background work that will wake a turn which has ended, as the last Stop named it, and whether that turn completed.
@@ -255,18 +254,34 @@ function holdsTurn(tool: string, input: unknown): boolean {
   return (tool === "Agent" || tool === "Task") && (input as { run_in_background?: boolean } | null)?.run_in_background !== true;
 }
 
-function sayHolding($: EngineInterface, over: boolean): void {
+function sayHolding($: EngineInterface): void {
   if (!crunch) return;
   const bin = crunch.bin;
-  const args = over ? ["--over"] : forms > 0 ? ["--form"] : [];
+  const args = holding.size === 0 ? ["--over"] : [...holding.values()].includes(true) ? ["--form"] : [];
   reports = reports.then(() => crunchLead($, bin, "waiting", args));
+}
+
+function hold($: EngineInterface, id: string, tool: string, input: unknown): void {
+  if (!crunch || crunch.worker !== "" || holding.has(id) || !holdsTurn(tool, input)) return;
+  const form = tool === "AskUserQuestion";
+  const first = holding.size === 0;
+  const news = first || (form && ![...holding.values()].includes(true));
+  holding.set(id, form);
+  if (news) sayHolding($);
+  if (first) sayWhileHeld($, ++holds);
+}
+
+function release($: EngineInterface, id: string): void {
+  const form = holding.get(id);
+  if (!holding.delete(id)) return;
+  if (holding.size === 0 || (form && ![...holding.values()].includes(true))) sayHolding($);
 }
 
 // The run drops a wait it hears nothing of, so it is said again each minute the lead holds.
 function sayWhileHeld($: EngineInterface, hold: number): void {
   $.clock.after(HOLD_SAY_MS, () => {
-    if (holding === 0 || hold !== holds) return;
-    sayHolding($, false);
+    if (holding.size === 0 || hold !== holds) return;
+    sayHolding($);
     sayWhileHeld($, hold);
   });
 }
@@ -405,6 +420,7 @@ export const register: Register = (on) => {
       const call = calls.get(id);
       if (call) answered($, call.tool, call.input, id);
       calls.delete(id);
+      release($, id);
     }
     if (messages.length > 0 && e.agentId === undefined && e.message.type !== "assistant") {
       seen(content.map((block) => (block.type === "text" ? text(block.text) : "")));
@@ -418,6 +434,8 @@ export const register: Register = (on) => {
   });
   on("classic.PreToolUse", { tool: "AskUserQuestion" }, ($, e, next) => {
     waitingFor($, "AskUserQuestion", e);
+    // tool.run comes only once the form is answered.
+    if (e.agent_id === undefined) hold($, text(e.tool_use_id), "AskUserQuestion", e);
     return next(e);
   });
   on("classic.PermissionRequest", ($, e, next) => {
@@ -434,21 +452,12 @@ export const register: Register = (on) => {
   on("tool.run", async ($, e, next) => {
     if (e.tool !== "AskUserQuestion") answered($, e.tool, e, e.tool_use_id);
     observe(e.agentId, { type: "tool_execution_start", toolCallId: e.tool_use_id });
-    const held = crunch !== undefined && crunch.worker === "" && e.agentId === undefined && holdsTurn(e.tool, e);
-    const form = held && e.tool === "AskUserQuestion";
-    if (form) forms++;
-    if (held && holding++ === 0) {
-      sayHolding($, false);
-      sayWhileHeld($, ++holds);
-    } else if (form && forms === 1) sayHolding($, false);
+    if (e.agentId === undefined) hold($, text(e.tool_use_id), e.tool, e);
     try {
       return await next(e);
     } finally {
       observe(e.agentId, { type: "tool_execution_end", toolCallId: e.tool_use_id });
-      // A turn that was cut short has already said the wait is over.
-      const closed = form && forms > 0 && --forms === 0;
-      if (held && holding > 0 && --holding === 0) sayHolding($, true);
-      else if (closed && holding > 0) sayHolding($, false);
+      if (e.agentId === undefined) release($, text(e.tool_use_id));
     }
   });
   on("classic.PermissionDenied", ($, e, next) => {
@@ -506,9 +515,9 @@ export const register: Register = (on) => {
     observe(e.agentId, { type: "agent_end", awaitingAsyncWork: e.agentId === undefined && background });
     if (e.agentId === undefined) {
       completed = true;
-      if (holding > 0) {
-        holding = forms = 0;
-        sayHolding($, true);
+      if (holding.size > 0) {
+        holding.clear();
+        sayHolding($);
       }
       forgetOpen($);
       resendUnseen($);

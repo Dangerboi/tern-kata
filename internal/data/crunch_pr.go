@@ -626,7 +626,7 @@ func (g *Gateway) lookUpCrunchPR(ctx context.Context, run model.CrunchRun, prURL
 		return failed(err)
 	}
 	merged := pr.State == "MERGED" && (base == "" || pr.Base == base)
-	if merged && pr.Head != commit {
+	if merged && pr.Head != commit && pr.MergeCommit != commit {
 		// The branch may have gone on since: the merge has the commit when the head it merged does.
 		behind, err := g.ghBehindBy(ctx, run.Checkout, repo, commit, pr.Head)
 		if err != nil {

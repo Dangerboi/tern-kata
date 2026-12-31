@@ -730,7 +730,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		}
 		again := fmt.Sprintf("`%s start %s --again`", crunchLeadCmd, t.Ref)
 		if t.Closer == "" {
-			again = fmt.Sprintf("`%s start %s --again --closes agent|run`", crunchLeadCmd, t.Ref)
+			again = fmt.Sprintf("`%s start %s --again --closes <agent or run>`", crunchLeadCmd, t.Ref)
 		}
 		switch {
 		case t.AwaitsPR() && !refusedNews:
@@ -896,7 +896,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		}
 		number("%s", start)
 		for _, issue := range plan.Start {
-			flags, note, task := " --closes agent|run", "", brief
+			flags, note, task := " --closes <agent or run>", "", brief
 			if t := c.run.Issue(issue.UID); t != nil && t.Stage == model.CrunchAside {
 				flags, note = "", " (goes on in the worktree it has)"
 				if _, runs := agents[issue.UID]; runs {
@@ -999,11 +999,15 @@ func (c *crunchCall) closeMerged(issues []model.CrunchCandidate) ([]string, erro
 			if state.Mark == nil {
 				return nil
 			}
-			inBase := crunchMerged(ctx, c.run.Checkout, state.Mark.Commit)
-			if !inBase && !c.g.crunchPRMerged(ctx, c.run, state.PRURL, state.Mark.Commit) {
-				return nil
+			squash := ""
+			if !crunchMerged(ctx, c.run.Checkout, state.Mark.Commit) {
+				pr := c.g.lookUpCrunchPR(ctx, c.run, state.PRURL, state.Mark.Commit)
+				if !pr.merged {
+					return nil
+				}
+				squash = pr.commit
 			}
-			done, err := k.closeMergedCrunchIssue(ctx, issue.UID, c.run.Actor, c.run.Claimant(), state.Mark.Commit, inBase, c.g.now())
+			done, err := k.closeMergedCrunchIssue(ctx, issue.UID, c.run.Actor, c.run.Claimant(), state.Mark.Commit, squash, c.g.now())
 			switch {
 			case err != nil && (ctx.Err() != nil || DaemonUnreachable(err) || unreachable(err)):
 				return err

@@ -455,6 +455,22 @@ test("a Crunch lead says when a question form is among the calls that hold its t
   expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting", "waiting --form", "waiting", "waiting --over"]);
 });
 
+// Claude Code runs the tool only once the form is answered; a form the person dismisses is never run at all.
+for (const answer of ["answered", "dismissed"]) {
+  test(`a Crunch lead's turn is held from the moment its question form opens until it is ${answer}`, async () => {
+    const s = await crunchSession("");
+    const waits = () => s.calls.filter((c) => c.startsWith("waiting"));
+    const call = { tool: "AskUserQuestion", tool_use_id: "q", questions: [] };
+    await s.fire("classic.PreToolUse", call);
+    for (const tick of s.timers.splice(0)) tick();
+    await settle();
+    expect(waits()).toEqual(["waiting --form", "waiting --form"]);
+    if (answer === "answered") await s.fire("tool.run", call);
+    await s.fire("session.append", { message: { type: "user", content: [{ type: "tool_result", tool_use_id: "q" }] } });
+    expect(waits()).toEqual(["waiting --form", "waiting --form", "waiting --over"]);
+  });
+}
+
 test("a Crunch agent that ends its turn for a background command stays at work", async () => {
   const real = Date.now;
   let now = real();

@@ -119,7 +119,7 @@ func CrunchLeadPrompt(cmd model.StartAgent, sender string, messageFrom []string,
 	if cmd.Lead.PR {
 		writeCrunchPRRules(&b, cmd.Lead.Merge)
 	} else {
-		fmt.Fprintf(&b, "- `%s start <ref> --closes agent|run`, only for what `next` lists. Use `--closes run` when the repository's rules, or your own, do not count a local commit as done, such as when a PR or a merge is needed; else `agent`. Decide this before the start: do not reopen an Issue the run closed for that reason.\n", crunchLeadCmd)
+		fmt.Fprintf(&b, "- `%s start <ref> --closes <agent or run>`, only for what `next` lists. Use `--closes run` when the repository's rules, or your own, do not count a local commit as done, such as when a PR or a merge is needed; else `agent`. Decide this before the start: do not reopen an Issue the run closed for that reason.\n", crunchLeadCmd)
 	}
 	b.WriteString("- Before a start, hold the design against what the run has changed since it was written. Adapt a small difference; one that undoes a decision is a question for the person.\n")
 	if subagents {

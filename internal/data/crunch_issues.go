@@ -219,7 +219,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 
 	// merged are closed entries whose commit no longer holds dependents up, handed finished work that is now to be closed, and
 	// kept the commits of those of them that the checked-out branch still lacks.
-	merged, handed, kept := map[string]string{}, map[string]string{}, map[string]string{}
+	merged, handed, kept, squashed := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
 	for _, t := range run.Issues {
 		var prURL string
 		if t.PR != nil {
@@ -231,6 +231,9 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 			merged[t.UID] = t.Commit
 		case t.Stage == model.CrunchHanded && t.Finished && (crunchMerged(ctx, run.Checkout, t.Commit) || g.crunchPRMerged(ctx, run, prURL, t.Commit)):
 			handed[t.UID] = t.Commit
+			if !crunchMerged(ctx, run.Checkout, t.Commit) {
+				squashed[t.UID] = g.lookUpCrunchPR(ctx, run, prURL, t.Commit).commit
+			}
 			if !g.crunchInStart(ctx, run, t.Commit, prURL) {
 				kept[t.UID] = t.Commit
 			}
@@ -240,7 +243,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 	if len(handed) > 0 {
 		if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 			for uid, commit := range handed {
-				done, err := c.closeMergedCrunchIssue(ctx, uid, run.Actor, run.Claimant(), commit, crunchMerged(ctx, run.Checkout, commit), g.now())
+				done, err := c.closeMergedCrunchIssue(ctx, uid, run.Actor, run.Claimant(), commit, squashed[uid], g.now())
 				// A close kata refuses (it wants a confirmation, say) leaves the Issue with the person; only silence is an error.
 				if err != nil && (ctx.Err() != nil || DaemonUnreachable(err) || unreachable(err)) {
 					return err
@@ -443,10 +446,11 @@ func (c *Client) openCrunchUIDs(ctx context.Context, projectID int64) (map[strin
 }
 
 // closeMergedCrunchIssue closes uid, whose finished work is merged, with commit as evidence, and takes off what handed it over:
-// needs-review and the attention signal. The finished mark stays, as closed, so that a checkout that lacks the commit still knows
-// to wait for it. done is false, with nothing written, while the Issue is another actor's, the person has asked for changes, or
+// needs-review and the attention signal. The finished mark stays, as closed, so that a checkout that lacks the work still knows
+// to wait for it. squash is what GitHub made of commit when a squash or a rebase left commit itself out of the base, and the mark
+// names that from then on. done is false, with nothing written, while the Issue is another actor's, the person has asked for changes, or
 // it was closed as something else. Calling it again is harmless.
-func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, claimant, commit string, inBase bool, at time.Time) (done bool, err error) {
+func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, claimant, commit, squash string, at time.Time) (done bool, err error) {
 	shown, err := c.crunchShow(ctx, uid)
 	if _, gone := errors.AsType[errNoSuchIssue](err); gone {
 		return false, nil
@@ -472,12 +476,8 @@ func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, claiman
 	if url, _ := shown.Issue.Metadata[model.WorkPRURLKey].(string); url != "" {
 		patch[model.WorkPRStateKey] = "merged"
 	}
-	switch {
-	// A squash or a rebase leaves the commit out of the base for good, so a mark on it would hold its dependents for ever.
-	case !inBase:
-		patch[crunchFinishedKey] = nil
-	case mark != nil && !mark.Closed:
-		mark.Closed, mark.At = true, at
+	if mark != nil && (!mark.Closed || squash != "" && mark.Commit != squash) {
+		mark.Closed, mark.At, mark.Commit = true, at, cmp.Or(squash, mark.Commit)
 		patch[crunchFinishedKey] = mark
 	}
 	if err := c.patchCrunch(ctx, uid, actor, patch); err != nil {
