@@ -546,7 +546,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 				return q.IssueUID == issue.UID && q.State == model.CrunchAnswered
 			})
 		}) {
-			start = "Start these together, one background subagent each. One whose answer leaves nothing to change is not started: close it with `kata close` and the evidence that shows it. For the others, run the command, then brief the subagent with what it prints:"
+			start = "Start these together, one background subagent each. One whose answer leaves nothing to change, with nothing committed for it, is not started: close it with `kata close <ref> --audit-no-change --evidence \"no-change-audit:<what you checked>\" -m \"<40 characters or more>\"`, not `--done`, which wants a commit once work on it began. For the others, run the command, then brief the subagent with what it prints:"
 		}
 		number(start)
 		for _, issue := range plan.Start {

@@ -11,6 +11,7 @@ import (
 
 	kataclient "go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
+	gen "go.kenn.io/kata/pkg/client/generated"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -750,5 +751,30 @@ func TestCrunchClaimsAsTheLeadSoThatItsSubagentsCanTakeTheClaim(t *testing.T) {
 	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFail, Ref: ref, Reason: "tests", Text: "they fail"})
 	if owner, teammate := holder(); owner != "" || teammate != nil {
 		t.Errorf("released Issue is held by %q, teammate %v", owner, teammate)
+	}
+}
+
+// An answer can leave work that was set aside with nothing to change. A close as done would be refused for want of a commit, so
+// `next` has the lead close it as needing no change.
+func TestACrunchAnswerThatLeavesNothingToChangeClosesTheWorkSetAside(t *testing.T) {
+	f := newLeadFixture(t, model.CrunchFlags{})
+	uid, ref, _ := f.started("One", model.CrunchAgentCloses)
+	// Keeps the run going past the close.
+	f.prepared("Two", "b.txt")
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadQuestion, Ref: ref, Question: model.CrunchQuestion{Text: "Still wanted?"}})
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadAnswer, QuestionID: "Q1", Text: "No, it works already."})
+	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "--audit-no-change") {
+		t.Fatalf("next: %s", text)
+	}
+	shown, err := f.client.crunchShow(f.ctx, uid)
+	f.must(err)
+	body := closeBody(model.CloseIssueCmd{Actor: "tester", Reason: model.ReasonAuditNoChange, Message: "Nothing to change: it works already, as the person said.",
+		Evidence: []model.CloseEvidence{{Kind: model.EvidenceAudit, Value: "ran the program"}}})
+	_, err = f.client.CloseIssueWithResponse(kataclient.WithTeammate(f.ctx, "lead-1"), &gen.CloseIssueRequestOptions{
+		PathParams: &gen.CloseIssuePath{ProjectID: shown.Issue.ProjectID, Ref: uid}, Body: &body})
+	f.must(err)
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+	if got := f.entry(uid); got.Stage != model.CrunchClosed {
+		t.Fatalf("entry %+v", got)
 	}
 }
