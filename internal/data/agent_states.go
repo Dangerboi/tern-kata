@@ -108,7 +108,8 @@ func daemonStated(e model.AgentEntry) bool {
 }
 
 // daemonStates is the daemon's word of the running blocks of those entries, asking the windows that hold one at the same time:
-// Tern shows one window's sessions to each ask, as it does `tern ls` (windowListings). failed says a window gave no answer.
+// every tern command is said to work on one window's sessions (windowListings), though Tern 1.0.7 prints every window's panes to
+// each `tern events`. failed says a window gave no answer.
 func daemonStates(ctx context.Context, listings []windowListing, entries []model.AgentEntry) (said map[string]daemonWord, failed bool) {
 	// With other windows open, the first listing repeats one of theirs, which names its window.
 	if len(listings) > 1 {

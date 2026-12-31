@@ -12,6 +12,7 @@ local promptfile = require("./promptfile")
 
 local M = {}
 
+-- It names no window: Tern 1.0.7 prints every window's panes to each subscription.
 M.ARGV = {"tern", "events", "--filter", "status_changed,pane_exited,pane_closed,pane_hibernated"}
 
 -- The programs whose state the daemon is asked for. Another program keeps what Tern says of it, or the unknown state.
