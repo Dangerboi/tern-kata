@@ -375,3 +375,64 @@ test("a call whose run names no id closes one of two same permission requests, n
   await s.fire("classic.PostToolUse", { ...asks, tool_use_id: "b" });
   expect(s.state.question).toBeUndefined();
 });
+
+async function crunchSession(worker: string) {
+  const copy = mkdtempSync(join(tmpdir(), "claude-crunch-"));
+  cpSync(join(dir, "register.ts"), join(copy, "register.ts"));
+  cpSync(join(dir, "follow.ts"), join(copy, "follow.ts"));
+  const { register } = await import(join(copy, "register.ts"));
+  const hooks = new Map<string, (...args: unknown[]) => unknown>();
+  register((event: string, ...rest: unknown[]) => hooks.set(event, rest.at(-1) as (...args: unknown[]) => unknown), {});
+  const env: Record<string, string> = {
+    TERN_KATA_BIN: "/bin/tk",
+    ...(worker === "" ? { TERN_KATA_CRUNCH: "r1" } : { TERN_KATA_CRUNCH_WORKER: `r1:${worker}` }),
+  };
+  const calls: string[] = [];
+  const timers: Array<() => void> = [];
+  const $ = {
+    env: { get: async (name: string) => env[name] },
+    session: { cwd: async () => "/work" },
+    clock: { now: async () => 0, after: (_ms: number, fn: () => void) => (timers.push(fn), { cancel() {} }) },
+    process: {
+      run: async (argv: string[]) => {
+        calls.push(argv.slice(2).join(" "));
+        return { exitCode: 0, stdout: "" };
+      },
+    },
+  };
+  const fire = async (event: string, e: unknown) => {
+    const hook = hooks.get(event);
+    if (!hook) throw new Error(`no hook ${event}`);
+    await hook($, e, async () => ({}));
+    await settle();
+  };
+  await fire("session.start", {});
+  return { calls, fire, timers };
+}
+
+test("a Crunch lead says when its turn is held by the question form or a subagent it waits for", async () => {
+  const s = await crunchSession("");
+  await s.fire("tool.run", { tool: "Agent", tool_use_id: "a", run_in_background: true });
+  await s.fire("tool.run", { tool: "AskUserQuestion", tool_use_id: "q", questions: [] });
+  await s.fire("tool.run", { tool: "Agent", tool_use_id: "b" });
+  expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting", "waiting --over", "waiting", "waiting --over"]);
+});
+
+test("a Crunch agent that ends its turn for a background command stays at work", async () => {
+  const real = Date.now;
+  let now = real();
+  Date.now = () => now;
+  try {
+    const s = await crunchSession("Crunch-ab12");
+    await s.fire("turn.start", {});
+    await s.fire("classic.Stop", { background_tasks: [{ id: "b1", type: "shell", status: "running" }] });
+    await s.fire("turn.complete", {});
+    s.calls.length = 0;
+    now += 120_000;
+    for (const tick of s.timers.splice(0)) tick();
+    await settle();
+    expect(s.calls).toContain("activity --agent Crunch-ab12 --running");
+  } finally {
+    Date.now = real;
+  }
+});

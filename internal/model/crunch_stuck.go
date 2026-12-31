@@ -70,17 +70,89 @@ func (t *CrunchIssue) progress() *CrunchProgress {
 // ForgetLooks makes the next look take a new mark: after a pause, and for work that goes on with another agent.
 func (t *CrunchIssue) ForgetLooks() {
 	if p := t.Progress; p != nil {
-		p.Mark, p.Still, p.LookedAt, p.Running, p.Reported = "", 0, nil, nil, false
+		p.Mark, p.Still, p.LookedAt, p.Running, p.Report = "", 0, nil, nil, ""
 	}
 }
 
-// Stuck reports whether the last looks found no progress. An agent that has reported is not stuck: it is done, or waits for the
-// lead or the person.
-func (t *CrunchIssue) Stuck() bool { return t.Quiet() && !t.Progress.Reported }
+// CrunchWork is what goes on with the work on an Issue. The looks, `next`, the nudge and a stop all ask Work.
+type CrunchWork int
 
-// Quiet reports whether the agent has reported, or the last looks found no progress: a run whose lead is gone waits no longer.
-func (t *CrunchIssue) Quiet() bool {
-	return t.Progress != nil && (t.Progress.Reported || t.Progress.Still >= crunchStill)
+const (
+	// CrunchAtRest: no agent is to be at work on it, as it is not started, over, set aside, finished and waiting for `pr`, or
+	// waiting for its merge.
+	CrunchAtRest CrunchWork = iota
+	CrunchWorked
+	// CrunchReported: an agent's comment says that the lead has something to read, which it was not told of yet.
+	CrunchReported
+	// CrunchMended: the lead was told to put its pull request right.
+	CrunchMended
+	// CrunchStuck: two looks in a row found no progress.
+	CrunchStuck
+)
+
+func (r *CrunchRun) Work(t *CrunchIssue) CrunchWork {
+	switch {
+	case t.Stage == CrunchClaiming:
+		return CrunchWorked
+	case t.Stage == CrunchWorking && !t.AwaitsPR(), r.Mending(t):
+	default:
+		return CrunchAtRest
+	}
+	p := t.Progress
+	switch {
+	case p != nil && p.Report != "" && p.Report != p.Told:
+		return CrunchReported
+	case p != nil && p.Still >= crunchStill:
+		return CrunchStuck
+	case t.Stage == CrunchMerging:
+		return CrunchMended
+	}
+	return CrunchWorked
+}
+
+// AwaitsPR reports whether `finish` took the work and only the lead's `pr` is to come, through however long a gate that takes.
+func (t *CrunchIssue) AwaitsPR() bool { return t.Stage == CrunchWorking && t.Commit != "" }
+
+// Mending reports whether the lead was told to put this head of the pull request right, and no open question stops the work.
+func (r *CrunchRun) Mending(t *CrunchIssue) bool {
+	return t.Stage == CrunchMerging && t.Progress != nil && t.PR != nil && t.Progress.Mend != "" && t.Progress.Mend == t.PR.Head &&
+		crunchMend(*t) != "" && r.OpenQuestion(*t) == nil
+}
+
+// Quiet reports whether nothing more is to be expected of the agent: a run whose lead is gone waits no longer.
+func (r *CrunchRun) Quiet(t *CrunchIssue) bool {
+	return r.Work(t) == CrunchAtRest || t.Progress != nil && t.Progress.Still >= crunchStill
+}
+
+// ReportTold records that the lead was told of the report, so that the looks count again: a report is no proof of a living agent.
+func (t *CrunchIssue) ReportTold() {
+	if p := t.Progress; p != nil && p.Report != "" && p.Told != p.Report {
+		p.Told, p.Still = p.Report, 0
+	}
+}
+
+// MendTold records that the lead led from leadBlock was told to put the pull request right, from when its agent is looked at.
+func (t *CrunchIssue) MendTold(leadBlock string) {
+	if t.Stage != CrunchMerging || t.PR == nil {
+		return
+	}
+	p := t.progress()
+	if p.Mend != t.PR.Head || p.MendLead != leadBlock {
+		t.ForgetLooks()
+		p.Mend, p.MendLead = t.PR.Head, leadBlock
+	}
+}
+
+// LeftBehind reports whether the agent at work on t was a subagent of an earlier lead, which stopped with it.
+func (r *CrunchRun) LeftBehind(t *CrunchIssue) bool {
+	if r.Flags.FullAgents {
+		return false
+	}
+	lead := t.LeadBlock
+	if t.Stage == CrunchMerging && t.Progress != nil {
+		lead = t.Progress.MendLead
+	}
+	return lead != "" && lead != r.LeadBlock
 }
 
 // Recovered reports whether the one recovery of the Issue's agent was used.
@@ -88,7 +160,7 @@ func (t *CrunchIssue) Recovered() bool { return t.Progress != nil && t.Progress.
 
 // Recover uses up the one recovery of a stuck agent and starts the looks again.
 func (r *CrunchRun) Recover(uid string) error {
-	t, err := r.entry(uid, "recovered", CrunchWorking)
+	t, err := r.entry(uid, "recovered", CrunchWorking, CrunchMerging)
 	if err != nil {
 		return err
 	}
@@ -100,11 +172,11 @@ func (r *CrunchRun) Recover(uid string) error {
 	return nil
 }
 
-// AgentIssue is the Issue being worked whose agent is named agent, nil for none. The lead names an agent after its Issue
+// AgentIssue is the Issue being worked or mended whose agent is named agent, nil for none. The lead names an agent after its Issue
 // (`Crunch-<id>`); omp, and a second try, put a number after a name that is taken, and a subagent's own subagent is
 // `<name>.<its name>`.
 func (r *CrunchRun) AgentIssue(agent string) *CrunchIssue {
-	if t := r.NamedIssue(agent); t != nil && t.Stage == CrunchWorking {
+	if t := r.NamedIssue(agent); t != nil && (t.Stage == CrunchWorking || r.Mending(t)) {
 		return t
 	}
 	return nil
@@ -136,7 +208,7 @@ func (r *CrunchRun) stuckIssues() []CrunchLeft {
 	var stuck []CrunchLeft
 	for i := range r.Issues {
 		t := &r.Issues[i]
-		if t.Stage != CrunchWorking || !r.Flags.FullAgents && t.LeadBlock != "" && t.LeadBlock != r.LeadBlock || !t.Stuck() {
+		if r.Work(t) != CrunchStuck || r.LeftBehind(t) {
 			continue
 		}
 		why := "no commit, file change, comment or activity in the last two checks"

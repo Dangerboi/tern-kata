@@ -28,9 +28,19 @@ type crunchWords struct {
 	seen string
 	// write reaches a running subagent and stop ends it; %s is its name.
 	write, stop string
-	// ask says how to put several questions to the person, and what counts as no answer.
-	ask string
+	// ask says in the lead's rules how to put several questions to the person and what counts as no answer; step says it
+	// in `next`, after "Ask the person ".
+	ask, step string
+	// anew is added where a later subagent is started for an Issue.
+	anew string
 }
+
+// The sentences of a question tool's form that omp and Claude Code share.
+const (
+	crunchFormClosed = "A form that timed out or was dismissed is no answer"
+	crunchAfterForm  = "When it closes, run `%[1]s answer <id> --text T` for each question the person answered (`--recommended` in place of --text when they accept the recommendation), and then `%[1]s asked` once."
+	crunchAfterChat  = "Once they have answered, run `%[1]s answer <id> --text T` for each question the person answered (`--recommended` in place of --text when they accept the recommendation), and then `%[1]s asked` once."
+)
 
 var crunchWordsOf = map[program.Program]crunchWords{
 	program.Omp: {
@@ -38,14 +48,16 @@ var crunchWordsOf = map[program.Program]crunchWords{
 		seen:  "`history://%s`",
 		write: "write `agent://%s`",
 		stop:  "Stop its subagent %s",
-		ask:   "in one `ask` form for all of them: the first choice accepts all recommendations, nothing is preselected (no `checked` or `selected`, since a form that times out sends what is preselected, which would answer for the person) and no field is required. A form that timed out or was dismissed is no answer",
+		ask:   "in one `ask` form for all of them: the first choice accepts all recommendations, nothing is preselected (no `checked` or `selected`, since a form that times out sends what is preselected), no field is required. " + crunchFormClosed,
+		step:  "in one `ask` form for all of these. Make the first choice one that accepts all recommendations, preselect nothing (no `checked` or `selected`: a form that times out sends what is preselected, which would answer for the person) and require no field. " + crunchFormClosed + ". " + crunchAfterForm,
 	},
 	program.Claude: {
 		spawn: "with the Agent tool, `run_in_background` true and the name `start` says as its `description`",
 		seen:  "your running background agents, among them the one described %s",
 		write: "SendMessage to the agent described %s",
 		stop:  "Stop the background agent described %s",
-		ask:   "with the AskUserQuestion tool, at most four a call: give each question its id and text and its options, the recommended one first and marked so. A dismissed question is no answer",
+		ask:   "with the AskUserQuestion tool, at most four a call: give each question its id and text and its options, the recommended one first and marked so. " + crunchFormClosed,
+		step:  "all of these, with the AskUserQuestion tool, at most four a call: give each question its id and text and its options, the recommended one first and marked so. " + crunchFormClosed + ". " + crunchAfterForm,
 	},
 	program.Codex: {
 		spawn: "with `spawn_agent`, whose `task_name` is the name `start` says in lower case with `_` for each `-` (`Crunch-ab12` becomes `crunch_ab12`)",
@@ -53,9 +65,11 @@ var crunchWordsOf = map[program.Program]crunchWords{
 		write: "`send_message` or `followup_task` to the one named after %s",
 		stop:  "Interrupt the subagent named after %s",
 		ask:   crunchChatAsk,
+		step:  "all of these, " + crunchChatAsk + ". " + crunchAfterChat,
+		anew:  "Codex refuses a task name that is still in use: give a later subagent of an Issue the same name ending in `_2`, `_3` and so on, never other words.",
 	},
 	// pi has no subagents, so only its questions are its own.
-	program.Pi: {ask: crunchChatAsk},
+	program.Pi: {ask: crunchChatAsk, step: "all of these, " + crunchChatAsk + ". " + crunchAfterChat},
 }
 
 const crunchChatAsk = "in your answer here, all of them, numbered with their ids, each with its options and the recommendation, saying that `all recommended` accepts every recommendation. Then end your turn and wait; never answer one yourself. If you are told there is work while they are unanswered, do not ask them again"
@@ -95,7 +109,11 @@ func CrunchLeadPrompt(cmd model.StartAgent, sender string, messageFrom []string,
 	b.WriteString("# Questions\n\n")
 	b.WriteString("- Only the person decides: what something should do, a design with real alternatives, anything that cannot be undone. Closing an Issue as `wontfix` is always a question.\n")
 	fmt.Fprintf(&b, "- Save each with `%s question <ref> --file Q.json` (`text`, `findings`, `options`, `recommendation`); `--replaces <id>` when a new one takes an old one's place. Name the questions whose answer could change another Issue with `--hold` or `%s hold <ref> --for <ids>`.\n", crunchLeadCmd, crunchLeadCmd)
-	fmt.Fprintf(&b, "- Ask when `next` says to, %s. Once the person has answered, run `%s answer <id> --text T` (or `--recommended`) for each question answered, and `%s asked` once.\n\n", words.ask, crunchLeadCmd, crunchLeadCmd)
+	after := "Once the person has answered, run"
+	if agent.Abilities().Has(program.AsksQuestions) {
+		after = "Then run"
+	}
+	fmt.Fprintf(&b, "- Ask when `next` says to, %s. %s `%s answer <id> --text T` (or `--recommended`) for each question answered, and `%s asked` once.\n\n", words.ask, after, crunchLeadCmd, crunchLeadCmd)
 
 	b.WriteString("# Working an Issue\n\n")
 	if cmd.Lead.PR {
@@ -106,6 +124,9 @@ func CrunchLeadPrompt(cmd model.StartAgent, sender string, messageFrom []string,
 	b.WriteString("- Before a start, hold the design against what the run has changed since it was written. Adapt a small difference; one that undoes a decision is a question for the person.\n")
 	if subagents {
 		fmt.Fprintf(&b, "- One background subagent for each started Issue, the whole wave together, %s. Its task carries the Issue's full ref and the lines `start` prints.\n", words.spawn)
+		if words.anew != "" {
+			b.WriteString("- " + words.anew + "\n")
+		}
 	}
 	fmt.Fprintf(&b, "- In a run with full agents (`%s state` says so), start no subagent for an Issue: write its task to a file and give it to `start` with `--brief-file`. The run starts an agent in a terminal of its own, which reports by a comment on the Issue and a message to you; write to it with `tern-kata message`.\n", crunchLeadCmd)
 	if subagents {

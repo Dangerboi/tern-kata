@@ -80,3 +80,15 @@ func TestCrunchNotesSayWhatALeadWorksWithout(t *testing.T) {
 		}
 	}
 }
+
+// A full agent opens where nobody looks, so the start says it may wait at a trust question.
+func TestCrunchStartWarnsOfATrustQuestion(t *testing.T) {
+	for p, has := range map[Program]bool{Omp: false, Claude: true, Pi: true, Codex: true} {
+		if got := TrustNote(p); (got != "") != has {
+			t.Errorf("TrustNote(%s) = %q", p, got)
+		}
+	}
+	if got := TrustNote(Codex); !strings.Contains(got, "every new worktree") {
+		t.Errorf("Codex: %q", got)
+	}
+}

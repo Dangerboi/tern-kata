@@ -130,7 +130,7 @@ func crunchRefusal(settings AgentSettings, actor string, flags model.CrunchFlags
 	if reason := agent.Missing(program.OwnSubagents); reason != "" {
 		switch {
 		case !flags.FullAgents:
-			return reason + " Start it with `tern-kata crunch --full-agents`."
+			return reason + " Start it with `tern-kata crunch --full-agents`; a paused run keeps its flags, so change the agent command back to go on with it, or end it with `tern-kata crunch stop` first."
 		case flags.Verify:
 			return reason + " `--verify` has a second subagent check each design, so it is not offered."
 		}
@@ -327,6 +327,9 @@ func (g *Gateway) startCrunchLead(ctx context.Context, cmd model.StartCrunch, pa
 		return run, model.AgentEntry{}, "", closeStartError("Crunch lead", entry.Block, "the run could not be recorded", err, cmp.Or(stateErr, closeErr))
 	}
 	note := joinNotes(started.Note, strings.Join(program.CrunchNotes(lead), " "))
+	if saved.Flags.FullAgents {
+		note = joinNotes(note, program.TrustNote(lead))
+	}
 	if started.Problem != "" {
 		note = joinNotes(note, "The lead started, but "+started.Problem+".")
 	}
@@ -402,6 +405,7 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 				r.PastTeammates = append(r.PastTeammates, r.LeadTeammate)
 			}
 			r.LeadBlock, r.LeadAddress, r.LeadTeammate, r.LeadStarting = "", "", "", &now
+			r.LeadWaits = false
 		}
 		return nil
 	})
@@ -504,6 +508,12 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 		err = fmt.Errorf("There is no Crunch run on %s.", cmd.IssueRef)
 	}
 	if err == nil {
+		// A merge whose call is out cannot be held back any more, and the answer says so.
+		for _, t := range run.Issues {
+			if t.PR != nil && crunchCallOut(t.PR, g.now()) {
+				out.Merging = append(out.Merging, t.Ref)
+			}
+		}
 		g.publishCrunchState(ctx, run)
 		if cmd.Stop && !crunchBusy(run) {
 			if out.Summary, out.Ended, err = g.endCrunch(ctx, run.IssueUID, crunchEnd{holdUntold: true}); err != nil {

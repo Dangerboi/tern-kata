@@ -278,6 +278,16 @@ type CrunchPR struct {
 	Moved     bool       `json:"moved,omitempty"`
 	Waits     string     `json:"waits,omitempty"`
 	MergingAt *time.Time `json:"merging_at,omitempty"`
+	// ClaimID tells the claim of MergingAt from a later one. CalledAt is set once the merge call under that claim is let out:
+	// from then on the run can no longer be held back from merging it.
+	ClaimID  string     `json:"claim_id,omitempty"`
+	CalledAt *time.Time `json:"called_at,omitempty"`
+	// BlockedSince is since when GitHub's rules have blocked the merge with nothing running; DeniedSince since when GitHub has
+	// refused to let the run read it. Unwatched says that the run is through with a pull request whose Issue it handed over or
+	// skipped.
+	BlockedSince *time.Time `json:"blocked_since,omitempty"`
+	DeniedSince  *time.Time `json:"denied_since,omitempty"`
+	Unwatched    bool       `json:"unwatched,omitempty"`
 }
 
 // CrunchProgress is what the drive last saw of the work on an Issue. Mark changes with every sign of work; Still counts the looks in a
@@ -289,14 +299,20 @@ type CrunchProgress struct {
 	ActiveAt  *time.Time `json:"active_at,omitempty"`
 	Running   *time.Time `json:"running,omitempty"`
 	Recovered bool       `json:"recovered,omitempty"`
-	// Reported says that at the latest look an agent's comment was the Issue's last: it is done, or waits to be told.
-	Reported bool `json:"reported,omitempty"`
+	// Report is the agent's comment that was the Issue's last at the latest look, "" for none; Told the last one the lead was told of.
+	Report string `json:"report,omitempty"`
+	Told   string `json:"told,omitempty"`
+	// Mend is the head of the pull request the lead was last told to put right, and MendLead the block of that lead.
+	Mend     string `json:"mend,omitempty"`
+	MendLead string `json:"mend_lead,omitempty"`
 }
 
 // CrunchOutage is a row of failed calls: when the first and the latest of them failed.
 type CrunchOutage struct {
 	Since  time.Time `json:"since"`
 	Latest time.Time `json:"latest"`
+	// UID is the Issue whose pull request could not be read: only reading that one again ends the row.
+	UID string `json:"uid,omitempty"`
 }
 
 // CrunchRaise is an Attention request the run raised on an Issue with a waiting question: the address it went to and the sender the
@@ -356,8 +372,15 @@ type CrunchRun struct {
 	UnsentWhy   string     `json:"unsent_why,omitempty"`
 	// Unheard says, on a stopping run, why its lead counts as silent; "" while it does not.
 	Unheard string `json:"unheard,omitempty"`
-	// LeadSessions are the omp sessions `crunch-lead` was run in: kata-plugin names the one that delegated a claim.
+	// LeadSessions are the sessions of its program that `crunch-lead` was run in: kata-plugin names the one that delegated a
+	// claim.
 	LeadSessions []string `json:"lead_sessions,omitempty"`
+	// LeadWaits is what the lead's program says of it: it waits inside a turn, for a question form or for its subagents, and
+	// runs no command until that ends, so it does not count as silent meanwhile.
+	LeadWaits bool `json:"lead_waits,omitempty"`
+	// WakeAgents says that a provider error reached an agent of its own while the run was paused for another reason, so the
+	// agents are told to go on once it runs.
+	WakeAgents bool `json:"wake_agents,omitempty"`
 
 	Issues    []CrunchIssue    `json:"issues,omitempty"`
 	Questions []CrunchQuestion `json:"questions,omitempty"`
@@ -530,6 +553,9 @@ type CrunchPlan struct {
 	Stuck []CrunchLeft `json:"stuck,omitempty"`
 	// Merging are the Issues whose pull request the run is still to merge.
 	Merging []string `json:"merging,omitempty"`
+	// AskLast says that nothing is worked and no merge is to come while Ask is put to the person: an unanswered question
+	// that was in an earlier form is then over for this run.
+	AskLast bool `json:"ask_last,omitempty"`
 	// Unaccepted are the closed Issues whose report the lead has not accepted.
 	Unaccepted []string `json:"unaccepted,omitempty"`
 	// Done says that nothing is being worked, nothing is left to prepare, ask, start or close, and every close is accepted.

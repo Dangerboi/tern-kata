@@ -67,6 +67,11 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 	for i := range candidates {
 		if uid := candidates[i].UID; commits[uid] != "" {
 			candidates[i].Merged = merged(commits[uid], pulls[uid])
+			if c := &candidates[i]; !run.Flags.PR && !c.Merged && c.PRURL != "" && !c.ChangesAsked {
+				if err := g.lookUpCrunchPR(ctx, run, pulls[uid], commits[uid]).err; err != nil {
+					c.Unreadable = "has an open pull request, and `gh` cannot tell whether it is merged: " + model.Reason(err)
+				}
+			}
 			candidates[i].Unpulled = candidates[i].Merged && !g.crunchInStart(ctx, run, commits[uid], pulls[uid])
 		}
 		for _, blocker := range blockers[candidates[i].UID] {
@@ -97,7 +102,12 @@ func (g *Gateway) crunchHasCode(ctx context.Context, run model.CrunchRun, closed
 // without the commit.
 func (g *Gateway) crunchInStart(ctx context.Context, run model.CrunchRun, commit, prURL string) bool {
 	if !run.Flags.PR {
-		return crunchInBase(ctx, run.Checkout, commit)
+		if crunchInBase(ctx, run.Checkout, commit) {
+			return true
+		}
+		// A squash or a rebase of its pull request: the person has the work once they have pulled what GitHub made of it.
+		pr := g.lookUpCrunchPR(ctx, run, prURL, commit)
+		return pr.merged && pr.commit != "" && crunchInBase(ctx, run.Checkout, pr.commit)
 	}
 	if g.crunchPRMerged(ctx, run, prURL, commit) {
 		return true
@@ -181,7 +191,7 @@ func crunchDefaultBranch(ctx context.Context, dir string, remotes []string) stri
 // crunchBusy says an Issue of the run is being worked, which keeps it from ending. One set aside waits for an answer and is not.
 func crunchBusy(run model.CrunchRun) bool {
 	return slices.ContainsFunc(run.Issues, func(t model.CrunchIssue) bool {
-		return t.Stage == model.CrunchClaiming || t.Stage == model.CrunchWorking
+		return t.Stage == model.CrunchClaiming || t.Stage == model.CrunchWorking || run.Mending(&t) && !run.LeftBehind(&t)
 	})
 }
 

@@ -82,6 +82,20 @@ func CrunchNotes(p Program) []string {
 	return notes
 }
 
+// TrustNote warns that a full agent of program p, which the run opens in the background in a worktree just made, may first
+// ask whether the folder is trusted; "" for omp.
+func TrustNote(p Program) string {
+	name := map[Program]string{Claude: "Claude Code", Pi: "pi", Codex: "Codex"}[p]
+	if name == "" {
+		return ""
+	}
+	note := name + " may ask on its first start in a folder whether you trust it: an agent of the run then waits in its terminal until you answer."
+	if p == Codex {
+		note += " It asks for every new worktree."
+	}
+	return note
+}
+
 // Has reports whether a holds every ability in want.
 func (a Abilities) Has(want Abilities) bool { return a&want == want }
 

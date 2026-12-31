@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 const (
@@ -207,7 +208,7 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 	now := g.now()
 	switch {
 	case !alive:
-	case run.ToldAt != nil && now.Sub(*run.ToldAt) >= crunchLeadPatience:
+	case run.ToldAt != nil && !run.LeadWaits && now.Sub(*run.ToldAt) >= crunchLeadPatience:
 		pause, unheard = model.CrunchPauseLeadSilent, "It ran no command for 30 minutes after a message reached it."
 	case run.State == model.CrunchStopping:
 		// What a failed message left there; see nudgeCrunchLead.
@@ -220,6 +221,14 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 	case model.CrunchRunning:
 		if unheard != "" {
 			return g.pauseUnheardLead(path, run, pause, unheard, out)
+		}
+		if run.WakeAgents {
+			if _, err := UpdateCrunchRun(path, uid, func(r *model.CrunchRun) error { r.WakeAgents = false; return nil }); err != nil {
+				return err
+			}
+			if note := g.wakeCrunchAgents(ctx, workspace, run); note != "" {
+				out.Lines = append(out.Lines, note)
+			}
 		}
 		merged, err := g.mergeCrunch(ctx, run)
 		if err != nil {
@@ -238,6 +247,14 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 	}
 	// A lead that is there finishes what is being worked and accepts each close. Only one that is gone loses what it works on:
 	// a silent one may still have subagents at work.
+	if run.State == model.CrunchStopping {
+		// Nothing is merged any more, and what the person merged or closed is still taken as that.
+		looked, err := g.mergeCrunch(ctx, run)
+		if err != nil {
+			return g.crunchOutage(ctx, path, uid, err, out)
+		}
+		run = looked
+	}
 	worked := crunchBusy(run)
 	var how crunchEnd
 	switch {
@@ -250,8 +267,16 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 		}
 		// Nobody finishes what a living agent reported, and nobody is told of one that stopped: neither is waited for.
 		for _, t := range run.Issues {
-			if run.Flags.FullAgents && t.Stage == model.CrunchWorking && t.Quiet() {
+			if run.Flags.FullAgents && t.Stage == model.CrunchWorking && run.Quiet(&t) {
 				if err := g.letGoCrunch(ctx, uid, t.UID, reason, ""); err != nil {
+					return g.crunchOutage(ctx, path, uid, err, out)
+				}
+			}
+		}
+		// A mend nobody is at work on any more is not waited for either.
+		for _, t := range run.Issues {
+			if _, runs := crunchAgentAt(entries, exited, t); run.Mending(&t) && (!run.Flags.FullAgents || !runs || run.Quiet(&t)) {
+				if err := g.parkCrunchPR(ctx, path, run, t, "the run was stopped and its lead is gone while it was being mended", ""); err != nil {
 					return g.crunchOutage(ctx, path, uid, err, out)
 				}
 			}
@@ -379,12 +404,12 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 		if (t.Stage == model.CrunchAside || t.Stage == model.CrunchPrepared || t.Stage == model.CrunchMerging) && refusal != "" {
 			idle = append(idle, refusal)
 		}
+		reported = reported || run.Work(&t) == model.CrunchReported || t.AwaitsPR()
 		if t.Stage != model.CrunchWorking && t.Stage != model.CrunchClaiming {
 			continue
 		}
 		working = true
 		started := t.StartSign == nil || crunchAged(now, *t.StartSign, model.TeamPendingMaxAge)
-		reported = reported || t.Progress != nil && t.Progress.Reported
 		if t.Stage == model.CrunchWorking && started {
 			switch {
 			case refusal != "":
@@ -394,8 +419,14 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 			}
 		}
 	}
+	// A question asked in the chat stays there until something changes: nothing closes it, and it is not asked again.
+	asks := len(plan.Ask)
+	if !run.Program().Abilities().Has(program.AsksQuestions) && run.Asking != nil &&
+		!slices.ContainsFunc(plan.Ask, func(id string) bool { return !slices.Contains(run.Asking.IDs, id) }) {
+		asks = 0
+	}
 	// With everything done, only the lead's `next` ends the run.
-	actionable := run.State == model.CrunchRunning && (plan.Done || len(plan.Prepare)+len(plan.Start)+len(plan.Ask)+len(plan.Close)+len(plan.Check)+len(plan.Mend) > 0)
+	actionable := run.State == model.CrunchRunning && (plan.Done || len(plan.Prepare)+len(plan.Start)+asks+len(plan.Close)+len(plan.Check)+len(plan.Mend) > 0)
 	if !actionable && len(idle)+len(plan.Stuck)+len(gone) == 0 && !(working && crunchAged(now, changed, crunchNudgeAgain)) {
 		// With nothing to say, an earlier failed message is not being retried.
 		if run.UnsentSince == nil {
@@ -452,7 +483,7 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 			if r.UnsentSince != nil {
 				r.UnsentSince, r.UnsentWhy, r.Unheard = nil, "", ""
 			}
-			if !waits && (r.ToldAt == nil || r.ToldAt.After(now)) {
+			if !waits && !r.LeadWaits && (r.ToldAt == nil || r.ToldAt.After(now)) {
 				r.ToldAt = &now
 			}
 			return nil
@@ -579,6 +610,8 @@ func (g *Gateway) letGoCrunch(ctx context.Context, runUID, uid, reason, question
 
 	var message string
 	switch {
+	case t.AwaitsPR() && question == "" && worked:
+		message = fmt.Sprintf("The Crunch run stopped before it opened the pull request of the finished commit %s: %s.", t.Commit, reason)
 	case question != "":
 		message = "The Crunch run's question was not answered: " + oneLine(question)
 	case worked:
@@ -662,11 +695,15 @@ func (g *Gateway) letGoUnanswered(ctx context.Context, path, uid string) error {
 				return err
 			}
 		}
+		// Work that waits for its merge is parked on its pull request at the end, not skipped.
+		if t := run.Issue(q.IssueUID); t != nil && t.Stage == model.CrunchMerging {
+			continue
+		}
 		if err := g.letGoCrunch(ctx, uid, q.IssueUID, unanswered, q.Text); err != nil {
 			return err
 		}
 		for _, t := range run.Issues {
-			if t.UID == q.IssueUID || t.Stage.Ended() || !slices.Contains(t.HeldFor, q.ID) {
+			if t.UID == q.IssueUID || t.Stage.Ended() || t.Stage == model.CrunchMerging || !slices.Contains(t.HeldFor, q.ID) {
 				continue
 			}
 			if err := g.letGoCrunch(ctx, uid, t.UID, unanswered, ""); err != nil {
@@ -816,7 +853,7 @@ func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.Cru
 				closedUnstarted = append(closedUnstarted, model.CrunchIssue{UID: o.UID, Ref: o.Ref, Title: o.Title, Stage: model.CrunchClosed})
 			}
 		}
-		return c.handBackReopened(ctx, &run)
+		return c.handBackReopened(ctx, &run, func(t model.CrunchIssue) string { return g.crunchAgentNamed(ctx, run, t) })
 	}); err != nil {
 		return "", err
 	}
@@ -853,7 +890,7 @@ func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.Cru
 
 // handBackReopened hands to the person each Issue the run lists as closed and that is open again, so that the summary does not call
 // it closed and no claim of the run stays on it. An Issue another actor took is left as it is.
-func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun) error {
+func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun, agentLeft func(model.CrunchIssue) string) error {
 	for i := 0; i < len(run.Issues); i++ {
 		t := &run.Issues[i]
 		if t.Stage != model.CrunchClosed {
@@ -882,6 +919,7 @@ func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun) err
 		if t.Branch != "" {
 			reason = fmt.Sprintf("It was reopened after the run closed it; its work is on the branch %s.", t.Branch)
 		}
+		reason += agentLeft(*t)
 		// The run let its claim go with the close, so one under no name is the person's.
 		if crunchTheirs(*run, *t, state) {
 			t.Stage, t.Reason, t.Finished, t.Owed = model.CrunchPassed, "it was reopened, and somebody else has it", false, ""

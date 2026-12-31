@@ -48,6 +48,14 @@ type fakeGH struct {
 	accepts  bool
 	compared func(*fakeGHPR)
 	base     string // the repository's default branch, main unless set
+	// tip is the commit a merged pull request names as its merge commit, unless it has its own; noCommit has it name none.
+	tip      string
+	noCommit bool
+	// contents are the files GitHub has, by "ref:path"; baseChecks is how many check runs the base's latest commit has.
+	contents   map[string]string
+	baseChecks int
+	// viewErr is what `pr view` of that number says instead of answering.
+	viewErr map[int]string
 }
 
 func (f *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -81,8 +89,11 @@ func (f *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error
 		view := map[string]any{"number": n, "state": pr.State, "headRefOid": pr.Head, "baseRefName": cmp.Or(pr.Base, "main"),
 			"mergeable": pr.Mergeable, "reviewDecision": pr.Review, "statusCheckRollup": rollup, "reviews": reviews,
 			"mergeStateStatus": cmp.Or(pr.MergeState, "CLEAN")}
-		if pr.MergeCommit != "" {
-			view["mergeCommit"] = map[string]string{"oid": pr.MergeCommit}
+		if said := f.viewErr[n]; said != "" {
+			return nil, errors.New(said)
+		}
+		if commit := cmp.Or(pr.MergeCommit, f.tip); commit != "" && pr.State == "MERGED" && !f.noCommit {
+			view["mergeCommit"] = map[string]string{"oid": commit}
 		}
 		return out(view)
 	case "pr merge":
@@ -107,6 +118,22 @@ func (f *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error
 			f.merged()
 		}
 		return nil, nil
+	}
+	if _, rest, ok := strings.Cut(last, "/contents/"); ok {
+		file, ref, _ := strings.Cut(rest, "?ref=")
+		ref, _ = url.QueryUnescape(ref)
+		content, has := f.contents[ref+":"+file]
+		if !has {
+			return nil, errors.New("gh api: Not Found (HTTP 404)")
+		}
+		return []byte(content), nil
+	}
+	if strings.HasSuffix(last, "/check-runs?per_page=1") || strings.HasSuffix(last, "/status?per_page=1") {
+		total := 0
+		if strings.HasSuffix(last, "/check-runs?per_page=1") {
+			total = f.baseChecks
+		}
+		return out(map[string]int{"total_count": total})
 	}
 	if _, rest, ok := strings.Cut(args[len(args)-1], "/actions/runs?"); ok {
 		query, _ := url.ParseQuery(rest)
@@ -172,6 +199,7 @@ func newMergeHost(t *testing.T) *mergeHost {
 	gitOutput(t, origin, "init", "-q", "--bare", "-b", "main")
 	gitOutput(t, checkout, "remote", "add", "origin", origin)
 	gitOutput(t, checkout, "push", "-q", "origin", "main")
+	h.gh.tip = gitOutput(t, checkout, "rev-parse", "HEAD")
 	h.gateway.gh = h.gh.run
 	h.edit(func(r *model.CrunchRun) error {
 		r.Flags.PR, r.Flags.Merge, r.MayMerge = true, true, true

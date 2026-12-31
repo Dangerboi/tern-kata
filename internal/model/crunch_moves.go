@@ -109,7 +109,7 @@ func (t *CrunchIssue) holdFor(ids []string) {
 
 // Hold records that the answers to the questions could affect the Issue too.
 func (r *CrunchRun) Hold(uid string, questions []string) error {
-	t, err := r.entry(uid, "held for a question", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside)
+	t, err := r.entry(uid, "held for a question", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside, CrunchMerging)
 	if err != nil {
 		return err
 	}
@@ -233,10 +233,20 @@ func (r *CrunchRun) Claim(uid string) error {
 
 // answerable refuses to start an Issue while a question about it, or one it is held for, has no answer.
 func (r *CrunchRun) answerable(t *CrunchIssue) error {
-	for _, q := range r.Questions {
+	if q := r.OpenQuestion(*t); q != nil {
+		return refused("%s waits for the answer to question %s.", t.Ref, q.ID)
+	}
+	return nil
+}
+
+// OpenQuestion is a question about the Issue, or one it is held for, that has no answer, nil without one. While there is one
+// the Issue is neither started nor merged.
+func (r *CrunchRun) OpenQuestion(t CrunchIssue) *CrunchQuestion {
+	for i := range r.Questions {
+		q := &r.Questions[i]
 		open := q.State == CrunchWaiting || q.State == CrunchUnanswered
 		if open && (q.IssueUID == t.UID || slices.Contains(t.HeldFor, q.ID)) {
-			return refused("%s waits for the answer to question %s.", t.Ref, q.ID)
+			return q
 		}
 	}
 	return nil
@@ -313,7 +323,7 @@ func (r *CrunchRun) Reopen(uid, why string, closed time.Time) error {
 		return nil
 	// The pull request that was through with the close takes no more commits.
 	case CrunchClosed:
-		t.PR, t.Reason = nil, ""
+		t.PR, t.Reason, t.Commit = nil, "", ""
 	}
 	t.Stage, t.EndedAt, t.Owed = CrunchWorking, nil, ""
 	if slices.ContainsFunc(r.Questions, func(q CrunchQuestion) bool {
@@ -511,14 +521,14 @@ func (r *CrunchRun) HandOver(uid, reason, commit string, finished bool, now time
 	return nil
 }
 
-// CloseMerged records that work handed over as finished, or waiting on its pull request, has been merged and its Issue closed as
+// CloseMerged records that work handed over as finished, or in a pull request, has been merged and its Issue closed as
 // done. The entry keeps no commit, which on a closed Issue says it still waits for the merge.
 func (r *CrunchRun) CloseMerged(uid string, now time.Time) error {
-	t, err := r.entry(uid, "closed as merged", CrunchHanded, CrunchMerging, CrunchParked)
+	t, err := r.entry(uid, "closed as merged", CrunchHanded, CrunchSkipped, CrunchMerging, CrunchParked)
 	if err != nil {
 		return err
 	}
-	if t.Stage == CrunchHanded && !t.Finished {
+	if (t.Stage == CrunchHanded || t.Stage == CrunchSkipped) && !t.Finished && t.PR == nil {
 		return refused("%s was not handed over as finished, so it cannot be closed as merged.", t.Ref)
 	}
 	t.end(CrunchClosed, now)
@@ -647,7 +657,7 @@ func (r *CrunchRun) forgetUnheard() {
 
 // Heard records a command of the lead. A pause for its silence lifts with it, as nothing else was wrong.
 func (r *CrunchRun) Heard(now time.Time) {
-	r.LeadSeen = &now
+	r.LeadSeen, r.LeadWaits = &now, false
 	r.forgetUnheard()
 	if r.State == CrunchPaused && r.Pause == CrunchPauseLeadSilent {
 		r.State, r.Pause, r.PauseNote = CrunchRunning, "", ""

@@ -25,7 +25,7 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 	var due []model.CrunchIssue
 	for _, t := range run.Issues {
 		// An agent with a terminal of its own goes on when its lead is replaced; a subagent does not.
-		if t.Stage == model.CrunchWorking && t.Worktree != "" && (run.Flags.FullAgents || !crunchInherited(run, t)) && t.LookDue(now) {
+		if run.Work(&t) != model.CrunchAtRest && t.Stage != model.CrunchClaiming && t.Worktree != "" && !run.LeftBehind(&t) && t.LookDue(now) {
 			due = append(due, t)
 		}
 	}
@@ -33,7 +33,7 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 		return run, nil
 	}
 	work := make(map[string]string, len(due))
-	reported := make(map[string]bool, len(due))
+	reported := make(map[string]string, len(due))
 	if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 		for _, t := range due {
 			tree, err := crunchWorkMark(ctx, t)
@@ -46,7 +46,9 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 			}
 			if n := len(shown.Comments); n > 0 {
 				tree += " " + shown.Comments[n-1].UID
-				reported[t.UID] = crunchReport(run, t, shown.Comments[n-1])
+				if last := shown.Comments[n-1]; crunchReport(run, t, last) {
+					reported[t.UID] = last.UID
+				}
 			}
 			work[t.UID] = tree
 		}
@@ -62,11 +64,11 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 		for _, was := range due {
 			t, mark := r.Issue(was.UID), work[was.UID]
 			// Another drive's look, and work that moved on meanwhile, are left as they are.
-			if mark == "" || r.State == model.CrunchPaused || t == nil || t.Stage != model.CrunchWorking || t.Worktree != was.Worktree || !t.LookDue(now) {
+			if mark == "" || r.State == model.CrunchPaused || t == nil || t.Stage != was.Stage || t.Worktree != was.Worktree || !t.LookDue(now) {
 				continue
 			}
 			t.Look(mark, now)
-			t.Progress.Reported = reported[was.UID]
+			t.Progress.Report = reported[was.UID]
 			changed = true
 		}
 		if !changed {
@@ -83,11 +85,18 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 	return saved, nil
 }
 
-// crunchReport says whether a comment is one the Issue's agent wrote: made since the work began, under a teammate that is
-// none of the lead's, the confirmer's and the run's own. A person's comment names none.
+// crunchReport says whether a comment is one the Issue's agent wrote: made since the work began, under the name of an agent of
+// its own in a run with full agents, else under a teammate that is none of a lead's, the confirmer's and the run's own. A
+// person's comment names none.
 func crunchReport(run model.CrunchRun, t model.CrunchIssue, comment g.CommentOut) bool {
 	by := commentTeammate(comment)
-	return by != "" && by != crunchTeammate && by != run.LeadTeammate && by != t.Confirmer && t.StartedAt != nil && !comment.CreatedAt.Before(*t.StartedAt)
+	if by == "" || t.StartedAt == nil || comment.CreatedAt.Before(*t.StartedAt) {
+		return false
+	}
+	if run.Flags.FullAgents {
+		return slices.Contains(t.Teammates, by)
+	}
+	return by != crunchTeammate && by != run.LeadTeammate && !slices.Contains(run.PastTeammates, by) && by != t.Confirmer
 }
 
 // crunchWorkMark stands for what the worktree of t shows: its branch's head and each changed file with its time and size.
@@ -154,13 +163,17 @@ func (c *crunchCall) recover() (string, error) {
 		return "", err
 	}
 	switch {
-	case t.Stage != model.CrunchWorking || t.Worktree == "":
+	case t.Stage != model.CrunchWorking && !c.run.Mending(&t) || t.Worktree == "" || t.AwaitsPR():
 		return "", fmt.Errorf("%s is %s with no agent at work, so there is nothing to recover", t.Ref, t.Stage)
-	case !c.run.Flags.FullAgents && crunchInherited(c.run, t):
-		return "", fmt.Errorf("the agent on %s stopped with the earlier lead: run `%s start %s`", t.Ref, crunchLeadCmd, t.Ref)
+	case c.run.LeftBehind(&t):
+		again := ""
+		if t.Stage == model.CrunchMerging {
+			again = " --again"
+		}
+		return "", fmt.Errorf("the agent on %s stopped with the earlier lead: run `%s start %s%s`", t.Ref, crunchLeadCmd, t.Ref, again)
 	case c.run.State == model.CrunchPaused:
 		return "", fmt.Errorf("the run is paused, so it starts nothing; recover %s after it is resumed", t.Ref)
-	case !t.Stuck():
+	case c.run.Work(&t) != model.CrunchStuck:
 		return "", fmt.Errorf("%s shows progress, or its agent has reported, so it is not stuck: its one recovery is kept", t.Ref)
 	case t.Recovered():
 		return "", fmt.Errorf("%s had its one recovery: stop its agent and run `%s hand-over %s --message \"<why>\"`", t.Ref, crunchLeadCmd, t.Ref)
@@ -171,11 +184,20 @@ func (c *crunchCall) recover() (string, error) {
 			return "", err
 		}
 	}
+	if e, ok := running[t.UID]; ok {
+		if held := c.g.crunchHeldAtStart(c.ctx, e); held != "" {
+			return "", fmt.Errorf("%s is not stuck: %s. Its one recovery is kept", t.Ref, held)
+		}
+	}
 	if err := c.update(func(r *model.CrunchRun) error { return r.Recover(t.UID) }); err != nil {
 		return "", err
 	}
 	if c.run.Flags.FullAgents {
-		anew := fmt.Sprintf("`%s start %s --brief-file F`, which goes on from the commits and changes in its worktree", crunchLeadCmd, t.Ref)
+		again := ""
+		if t.Stage == model.CrunchMerging {
+			again = " --again"
+		}
+		anew := fmt.Sprintf("`%s start %s%s --brief-file F`, which goes on from the commits and changes in its worktree", crunchLeadCmd, t.Ref, again)
 		if e, ok := running[t.UID]; ok {
 			return fmt.Sprintf("This is the one recovery of %s. Tell its agent to go on (%s). If it does not answer, ask the person to close its terminal; once it is gone, run %s.\n",
 				t.Ref, crunchAgentWhere(e), anew), nil
@@ -193,6 +215,9 @@ func (c *crunchCall) recover() (string, error) {
 	verify := c.run.Flags.Verify || state.VerifyRequired != nil && *state.VerifyRequired
 	_, brief, _ := strings.Cut(crunchBrief(c.run, t, t.Worktree, verify, t.Reopened), "\n")
 	words := crunchWordsFor(c.run)
+	if words.anew != "" {
+		brief = words.anew + "\n\n" + brief
+	}
 	return fmt.Sprintf("This is the one recovery of %s. If "+words.seen+" shows its subagent alive, tell it to go on ("+words.write+"). "+
 		"If it is gone or does not answer, stop it and start a new background subagent in the same worktree, which goes on from the commits and changes there:\n\n%s",
 		t.Ref, t.Agent, t.Agent, brief), nil
@@ -236,6 +261,11 @@ func (c *crunchCall) stuckAgentsStep(stuck []model.CrunchLeft, number func(strin
 		where := "see its terminal"
 		if e, ok := running[s.UID]; ok {
 			where = crunchAgentWhere(e)
+			if held := c.g.crunchHeldAtStart(c.ctx, e); held != "" {
+				fmt.Fprintf(b, "   - %s: %s, %s. Ask the person to answer it in that terminal. No recovery is used up; if they will not, have them close it, then run `%s hand-over %s --message \"<why>\"`.\n",
+					t.Ref, held, where, crunchLeadCmd, t.Ref)
+				continue
+			}
 		}
 		if t.Recovered() {
 			fmt.Fprintf(b, "   - %s: %s. Tell its agent to stop (%s), then `%s hand-over %s --message \"<why>\"`; its branch %s is kept.\n",
@@ -254,7 +284,7 @@ func crunchAgentsCheck(run model.CrunchRun) string {
 	}
 	var here []string
 	for _, t := range run.Issues {
-		if t.Stage == model.CrunchWorking && t.Worktree != "" && !crunchInherited(run, t) {
+		if t.Stage == model.CrunchWorking && t.Worktree != "" && !t.AwaitsPR() && !crunchInherited(run, t) {
 			here = append(here, t.Agent)
 		}
 	}

@@ -191,8 +191,13 @@ func crunchKnownCloser(run model.CrunchRun, t model.CrunchIssue, state CrunchIss
 // session and the subagent, and the teammate is the name the plugin gives that subagent, which is the subagent's own, lower-cased,
 // with a suffix. A session mark alone may be left over from before another session took the Issue over.
 func crunchDelegated(run model.CrunchRun, state CrunchIssueState) bool {
-	i := strings.LastIndex(state.Teammate, "-")
-	return i > 0 && run.OwnSession(state.Session) && strings.HasPrefix(crunchTeammateOf(state.Subagent), strings.ToLower(state.Teammate[:i]))
+	return run.OwnSession(state.Session) && crunchMadeOf(state.Teammate, state.Subagent)
+}
+
+// crunchMadeOf says whether teammate is the name kata-plugin makes for the subagent called subagent.
+func crunchMadeOf(teammate, subagent string) bool {
+	i := strings.LastIndex(teammate, "-")
+	return i > 0 && strings.HasPrefix(crunchTeammateOf(subagent), strings.ToLower(teammate[:i]))
 }
 
 // crunchOutsideTeammate matches what kata-plugin does not keep of a subagent's id in its teammate name.
@@ -212,9 +217,10 @@ func crunchTheirs(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueSta
 
 // crunchForeign says whether the Issue is claimed by a session that is not the run's: another actor, or the run's actor under a
 // teammate that is neither a lead of the run nor the Issue's subagent, on a claim no lead of the run delegated to it. Such a claim is
-// left alone. It answers this for every reader of a claim or a close.
+// left alone. It answers this for every reader of a claim or a close. While an agent of its own is being launched its name is not
+// known, so no teammate of the run's actor counts as another session then.
 func crunchForeign(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
-	return state.Owner != "" && (state.Owner != run.Claimant() || !run.OwnTeammate(t, state.Teammate) && !crunchDelegated(run, state))
+	return state.Owner != "" && (state.Owner != run.Claimant() || !t.Launching && !run.OwnTeammate(t, state.Teammate) && !crunchDelegated(run, state))
 }
 
 // crunchNotOurs says whether the claim on an Issue with a pull request is not the run's: as crunchForeign while the run holds

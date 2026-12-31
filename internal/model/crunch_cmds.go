@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // StartCrunch asks the gateway to start a run in the Project, or to resume its paused one: the run Issue and the record, then the
 // lead where Placement says. Resuming keeps the flags the run was started with; a lead still there is kept, and Placement counts only
@@ -49,8 +52,18 @@ type CrunchStateSet struct {
 	Stop     bool
 	Ended    bool
 	Summary  string
-	Runs     []CrunchRun
-	Err      error
+	// Merging are the Issues whose merge was already under way, which the pause or stop does not hold back.
+	Merging []string
+	Runs    []CrunchRun
+	Err     error
+}
+
+// MergeUnderWay says that in words, "" when no merge was under way.
+func (s CrunchStateSet) MergeUnderWay() string {
+	if len(s.Merging) == 0 {
+		return ""
+	}
+	return " A merge of " + strings.Join(s.Merging, ", ") + " was already under way and still happens."
 }
 
 func (CrunchStateSet) msg() {}
@@ -117,6 +130,8 @@ const (
 	CrunchLeadPR            CrunchLeadVerb = "pr"
 	CrunchLeadRecover       CrunchLeadVerb = "recover"
 	CrunchLeadActivity      CrunchLeadVerb = "activity"
+	// CrunchLeadWaiting is the lead's program saying that the lead waits inside a turn, or with Over that it no longer does.
+	CrunchLeadWaiting CrunchLeadVerb = "waiting"
 )
 
 // CrunchLeadCall asks the gateway to do what the lead of the run RunUID asked. Only the fields its verb takes are set.
@@ -149,6 +164,8 @@ type CrunchLeadCall struct {
 	Worker string
 	// Running says that a tool call of the agent has been going on for a while.
 	Running bool
+	// Over says that the wait a `waiting` reported has ended.
+	Over bool
 	// Again redoes a `start` of an Issue being worked; JSON says the answer is read as data, which carries no words.
 	Again, JSON bool
 }

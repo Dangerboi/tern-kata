@@ -22,6 +22,8 @@ type Crunch struct {
 
 	since time.Time
 	files map[string]*rolloutSeen
+	// waits is what the run was last told of the lead waiting inside a turn.
+	waits bool
 }
 
 // rolloutSeen is what was last read of one session file and reported of it.
@@ -30,7 +32,31 @@ type rolloutSeen struct {
 	name, agent   string
 	written, sent time.Time
 	pending       bool
-	failed        string
+	// failed is the turn whose error was reported or given up on; tries counts the reports of the turn trying.
+	failed, trying string
+	tries          int
+}
+
+// reportTries is how often the report of one turn's error is tried: a run that has ended refuses it for good.
+const reportTries = 3
+
+// earlierRun is how long before the watch's first look a turn may have failed and still be this Codex's.
+const earlierRun = 10 * time.Second
+
+// sayWaits tells the run when the lead starts or stops waiting inside a turn. A report that fails is made again at the
+// next write of its session file.
+func (c *Crunch) sayWaits(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error), waits bool) {
+	// A mark an earlier Codex left goes with the lead's next command.
+	if c.waits == waits {
+		return
+	}
+	args := []string{"crunch-lead", "waiting"}
+	if !waits {
+		args = append(args, "--over")
+	}
+	if _, err := run(ctx, c.Bin, args...); err == nil {
+		c.waits = waits
+	}
 }
 
 // activityEvery is how often one agent's activity is reported at most, and how long a tool call lasts before it is reported as
@@ -49,11 +75,11 @@ func (c *Crunch) look(ctx context.Context, run func(ctx context.Context, name st
 	for _, rollout := range open {
 		seen := c.files[rollout]
 		if seen == nil {
-			name, known := c.nameOf(rollout, rollout == main)
+			name, agent, known := c.nameOf(rollout, rollout == main)
 			if !known {
 				continue
 			}
-			seen = &rolloutSeen{name: name, agent: name}
+			seen = &rolloutSeen{name: name, agent: agent}
 			c.files[rollout] = seen
 		}
 		info, err := os.Stat(rollout)
@@ -61,22 +87,31 @@ func (c *Crunch) look(ctx context.Context, run func(ctx context.Context, name st
 			continue
 		}
 		written := info.ModTime()
-		changed := !written.Equal(seen.written)
-		if changed {
-			seen.written, seen.pending = written, toolPending(rollout)
-			if turn, err := LastTurn(rollout); err == nil && turn.Message != "" && turn.ID != seen.failed && written.After(c.since) {
+		if !written.Equal(seen.written) {
+			calls := openCalls(rollout)
+			seen.written, seen.pending = written, len(calls) > 0
+			if c.Worker == "" && rollout == main {
+				c.sayWaits(ctx, run, waitsInTurn(calls))
+			}
+			// A turn that failed before this watch began is an earlier run's, also when the file was written since.
+			if turn, err := LastTurn(rollout); err == nil && turn.Message != "" && turn.ID != seen.failed && written.After(c.since) &&
+				(turn.At.IsZero() || turn.At.After(c.since.Add(-earlierRun))) {
 				args := []string{"crunch-lead", "provider-error", "--status", strconv.Itoa(turn.Status), "--message", turn.Message}
 				if seen.agent != "" {
 					args = append(args, "--agent", seen.agent)
 				}
-				if _, err := run(ctx, c.Bin, args...); err == nil {
+				if turn.ID != seen.trying {
+					seen.trying, seen.tries = turn.ID, 0
+				}
+				seen.tries++
+				if _, err := run(ctx, c.Bin, args...); err == nil || seen.tries >= reportTries {
 					seen.failed = turn.ID
 				} else {
 					seen.written = time.Time{}
 				}
 			}
 		}
-		running := seen.pending && now.Sub(written) >= activityEvery
+		running := seen.pending && written.After(c.since) && now.Sub(written) >= activityEvery
 		// A write before this watch is an earlier run's.
 		if seen.name == "" || !running && !(written.After(seen.sent) && written.After(c.since)) || now.Sub(seen.sent) < activityEvery {
 			continue
@@ -93,21 +128,22 @@ func (c *Crunch) look(ctx context.Context, run func(ctx context.Context, name st
 	return lead
 }
 
-// nameOf is who the session file at rollout is reported as, and whether it is one to look at. A lead's subagents are told by
-// the task name their spawn gave them, `crunch_<id>` for `Crunch-<id>`; its own conversation has no name. known is false for a
+// nameOf is who the session file at rollout is reported as, whose its errors are, and whether it is one to look at. A
+// lead's subagents for Issues are told by the task name their spawn gave them, `crunch_<id>` for `Crunch-<id>`; its others,
+// which explore and check, report only errors, under their task name. Its own conversation has no name. known is false for a
 // file whose first line is not there yet.
-func (c *Crunch) nameOf(rollout string, main bool) (name string, known bool) {
+func (c *Crunch) nameOf(rollout string, main bool) (name, agent string, known bool) {
 	if main {
-		return c.Worker, true
+		return c.Worker, c.Worker, true
 	}
 	f, err := os.Open(rollout)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	defer f.Close()
 	line, err := bufio.NewReader(f).ReadBytes('\n')
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	var meta struct {
 		Payload struct {
@@ -116,7 +152,7 @@ func (c *Crunch) nameOf(rollout string, main bool) (name string, known bool) {
 		} `json:"payload"`
 	}
 	if json.Unmarshal(line, &meta) != nil {
-		return "", false
+		return "", "", false
 	}
 	var source struct {
 		Subagent struct {
@@ -127,15 +163,16 @@ func (c *Crunch) nameOf(rollout string, main bool) (name string, known bool) {
 	}
 	// Another conversation, such as one the agent's shell started or one left with /new, is not the run's.
 	if json.Unmarshal(meta.Payload.Source, &source) != nil || source.Subagent.Spawn.Path == "" {
-		return "", false
+		return "", "", false
 	}
 	task := path.Base(source.Subagent.Spawn.Path)
 	if c.Worker != "" {
-		return c.Worker + "." + task, true
+		return c.Worker + "." + task, c.Worker + "." + task, true
 	}
 	id, ok := strings.CutPrefix(task, "crunch_")
 	if !ok {
-		return "", false
+		return "", task, true
 	}
-	return "Crunch-" + strings.ReplaceAll(id, "_", "-"), true
+	name = "Crunch-" + strings.ReplaceAll(id, "_", "-")
+	return name, name, true
 }

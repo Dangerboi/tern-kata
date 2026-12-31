@@ -661,6 +661,7 @@ Usage:
   tern-kata crunch-lead provider-error --status <n> --message <text> [--agent <name>]
   tern-kata crunch-lead recover <ref>
   tern-kata crunch-lead activity --agent <name> [--running]
+  tern-kata crunch-lead waiting [--over]
   tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]
   tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json] [--as <actor>]
   tern-kata stop <ref|block> [--hand-off] [--json] [--as <actor>]

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -146,17 +147,74 @@ func TestAnAgentsIDFindsItsIssue(t *testing.T) {
 	}
 }
 
-func TestOnlyAWorkedIssueWithNoReportIsStuck(t *testing.T) {
+func TestOnlyAnIssueAnAgentIsToWorkOnIsStuck(t *testing.T) {
 	still := func() *CrunchProgress { return &CrunchProgress{Still: crunchStill} }
-	reported := still()
-	reported.Reported = true
-	run := CrunchRun{State: CrunchRunning, Flags: CrunchFlags{FullAgents: true}, Issues: []CrunchIssue{
+	unread, told, mending := still(), still(), still()
+	unread.Report = "c1"
+	told.Report, told.Told = "c1", "c1"
+	mending.Mend, mending.MendLead = "abc", "7"
+	behind := func() *CrunchPR { return &CrunchPR{Head: "abc", Behind: true} }
+	run := &CrunchRun{State: CrunchRunning, LeadBlock: "7", Issues: []CrunchIssue{
 		{UID: "quiet", Stage: CrunchWorking, Progress: still()},
-		{UID: "done", Stage: CrunchWorking, Progress: reported},
-		{UID: "asked", Stage: CrunchAside, Progress: still()},
-		{UID: "merging", Stage: CrunchMerging, Progress: still()},
+		{UID: "unread", Stage: CrunchWorking, Progress: unread},
+		{UID: "told", Stage: CrunchWorking, Progress: told},
+		{UID: "finished", Stage: CrunchWorking, Commit: "abc", Progress: still()},
+		{UID: "mending", Stage: CrunchMerging, Commit: "abc", PR: behind(), Progress: mending},
+		{UID: "no mend told", Stage: CrunchMerging, Commit: "abc", PR: behind(), Progress: still()},
+		{UID: "aside", Stage: CrunchAside, Progress: still()},
 	}}
-	if stuck := run.stuckIssues(); len(stuck) != 1 || stuck[0].UID != "quiet" {
-		t.Errorf("stuck %+v", stuck)
+	var stuck []string
+	for _, s := range run.stuckIssues() {
+		stuck = append(stuck, s.UID)
+	}
+	if !slices.Equal(stuck, []string{"quiet", "told", "mending"}) {
+		t.Errorf("stuck %q", stuck)
+	}
+}
+
+func TestAReportStopsTheStuckRuleOnlyUntilTheLeadIsTold(t *testing.T) {
+	run, issue := stuckRun()
+	at := time.Unix(1_000_000, 0)
+	issue.Progress = &CrunchProgress{Report: "c1"}
+	for look := range 3 {
+		issue.Look("same", at.Add(time.Duration(look)*CrunchLookEvery))
+	}
+	if stuckNow(run) != 0 || !run.Quiet(issue) {
+		t.Fatal("an unread report was called stuck, or a silent agent is still waited for")
+	}
+	issue.ReportTold()
+	if stuckNow(run) != 0 {
+		t.Fatal("told and stuck at once: the looks did not start again")
+	}
+	for look := 3; look < 5; look++ {
+		issue.Look("same", at.Add(time.Duration(look)*CrunchLookEvery))
+	}
+	if stuckNow(run) != 1 {
+		t.Fatal("a report kept a hung agent from being stuck for good")
+	}
+}
+
+func TestAMendIsRecoveredLikeFirstWork(t *testing.T) {
+	run, issue := stuckRun()
+	issue.Stage, issue.Commit, issue.PR = CrunchMerging, "abc", &CrunchPR{Head: "abc", Failing: []string{"test"}}
+	issue.MendTold(run.LeadBlock)
+	if run.AgentIssue("Crunch-ab12") == nil {
+		t.Fatal("the activity of the agent that mends is dropped")
+	}
+	issue.Progress.Still = crunchStill
+	if err := run.Recover("u1"); err != nil {
+		t.Fatal(err)
+	}
+	// An open question stops the work, so nothing is looked at.
+	run.Questions = []CrunchQuestion{{ID: "Q1", IssueUID: "u1", State: CrunchWaiting}}
+	if issue = &run.Issues[0]; run.Work(issue) != CrunchAtRest {
+		t.Fatal("work beside an open question", run.Work(issue))
+	}
+	run.Questions = nil
+	// A push ends the mend.
+	issue = &run.Issues[0]
+	issue.PR.Head, issue.PR.Failing = "def", nil
+	if run.Work(issue) != CrunchAtRest {
+		t.Fatal("work", run.Work(issue))
 	}
 }

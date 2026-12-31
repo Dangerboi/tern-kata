@@ -55,7 +55,16 @@ func TestDecideCrunchMergeHoldsForEachConditionAlone(t *testing.T) {
 		{"green not long enough", func(f *CrunchPRFacts) { f.GreenFor = 59 * time.Second }, CrunchMergeWait},
 		{"workflow still queued", func(f *CrunchPRFacts) { f.Running = []string{"release"} }, CrunchMergeWait},
 		{"blocked while something runs", func(f *CrunchPRFacts) { f.MergeState, f.Running = "BLOCKED", []string{"ci"} }, CrunchMergeWait},
-		{"blocked with nothing running", func(f *CrunchPRFacts) { f.MergeState = "BLOCKED" }, CrunchMergePark},
+		{"blocked for a moment", func(f *CrunchPRFacts) { f.MergeState = "BLOCKED" }, CrunchMergeWait},
+		{"blocked for ten minutes", func(f *CrunchPRFacts) { f.MergeState, f.BlockedFor = "BLOCKED", 10*time.Minute }, CrunchMergePark},
+		{"question open", func(f *CrunchPRFacts) { f.Question = "Q1" }, CrunchMergeWait},
+		{"package settings changed", func(f *CrunchPRFacts) { f.Packages = []string{"package.json"} }, CrunchMergePark},
+		{"no check though others have them", func(f *CrunchPRFacts) {
+			f.Checks, f.Known, f.Green, f.SincePush, f.ChecksElsewhere = nil, nil, []string{}, 3*time.Minute, true
+		}, CrunchMergeWait},
+		{"no check for ten minutes though others have them", func(f *CrunchPRFacts) {
+			f.Checks, f.Known, f.Green, f.SincePush, f.ChecksElsewhere = nil, nil, []string{}, 10*time.Minute, true
+		}, CrunchMergePark},
 		{"GitHub sees a check that does not pass", func(f *CrunchPRFacts) { f.MergeState = "UNSTABLE" }, CrunchMergeWait},
 		{"merge state unknown", func(f *CrunchPRFacts) { f.MergeState = "UNKNOWN" }, CrunchMergeWait},
 		{"merge queue", func(f *CrunchPRFacts) { f.Queue = true }, CrunchMergePark},
@@ -81,13 +90,25 @@ func TestCrunchSensitiveFiles(t *testing.T) {
 		".cirrus.yml", ".semaphore/semaphore.yml", ".gitlab/ci/build.yml", ".travis.yaml", ".drone.yaml", "action.yml", "release.ts", "tools/publish.js",
 		"scripts/release", "scripts/release/run", ".changeset/config.json", "releases.luau", ".envrc", ".yarnrc.yml", "pip.conf", ".huskyrc.js",
 		".github/dependabot.yml",
+		"hooks/pre-push", ".hooks/x", "scripts/git-hooks/commit-msg", "tools/pre-commit", "internal/data/claudeplugin/plugin/hooks/hooks.json",
+		"plugin/hooks.json", ".ci/build", "ci/run.sh", "scripts/ci.sh", "release.toml", ".release-it.json", "cmd/release/main.go",
 	}
-	if got := CrunchSensitiveFiles(sensitive); !slices.Equal(got, sensitive) {
+	if got := CrunchSensitiveFiles(sensitive, ""); !slices.Equal(got, sensitive) {
 		t.Errorf("sensitive: %v", got)
 	}
-	plain := []string{"main.go", "internal/data/credentials.go", "docs/release-notes.md", "README.md", ".github/ISSUE_TEMPLATE/bug.md", "environment.ts"}
-	if got := CrunchSensitiveFiles(plain); len(got) != 0 {
+	plain := []string{"main.go", "internal/data/credentials.go", "docs/release-notes.md", "README.md", ".github/ISSUE_TEMPLATE/bug.md", "environment.ts", "package.json"}
+	if got := CrunchSensitiveFiles(plain, ""); len(got) != 0 {
 		t.Errorf("plain files counted: %v", got)
+	}
+}
+
+func TestCrunchSensitiveFilesTakesTheFolderGitRunsHooksFrom(t *testing.T) {
+	paths := []string{"tools/shims/deploy", "tools/shimsx", "main.go"}
+	if got := CrunchSensitiveFiles(paths, "Tools/shims"); !slices.Equal(got, paths[:1]) {
+		t.Errorf("hooks folder: %v", got)
+	}
+	if got := CrunchSensitiveFiles(paths, "."); !slices.Equal(got, paths) {
+		t.Errorf("the repository as hooks folder: %v", got)
 	}
 }
 
@@ -101,7 +122,9 @@ func TestACrunchPlanIsNotDoneWhilePullRequestsAreOpenAndListsWhatToMend(t *testi
 		entry("conflict", CrunchPR{Conflict: true}),
 		entry("failing", CrunchPR{Failing: []string{"lint"}}),
 		entry("waiting", CrunchPR{Waits: "checks are running: test"}),
-	}}
+		entry("moved", CrunchPR{Moved: true}),
+		entry("asked", CrunchPR{Behind: true}),
+	}, Questions: []CrunchQuestion{{ID: "Q1", IssueUID: "asked", State: CrunchWaiting}}}
 	plan := PlanCrunch(run, nil)
 	if plan.Done {
 		t.Fatal("done with pull requests open")
@@ -110,6 +133,7 @@ func TestACrunchPlanIsNotDoneWhilePullRequestsAreOpenAndListsWhatToMend(t *testi
 		"behind":   {"is behind main", "`git fetch origin main`", "crunch-lead pr demo#behind"},
 		"conflict": {"conflicts with main", "resolve every conflict", "crunch-lead pr demo#conflict"},
 		"failing":  {"failing checks: lint", "gh pr checks 7 --repo o/r", "one fix round"},
+		"moved":    {"somebody else pushed", "git merge origin/work-moved"},
 	}
 	for _, m := range plan.Mend {
 		for _, part := range want[m.UID] {
@@ -119,10 +143,10 @@ func TestACrunchPlanIsNotDoneWhilePullRequestsAreOpenAndListsWhatToMend(t *testi
 		}
 		delete(want, m.UID)
 	}
-	if len(want) != 0 || len(plan.Mend) != 3 {
+	if len(want) != 0 || len(plan.Mend) != 4 {
 		t.Fatalf("mend %+v", plan.Mend)
 	}
-	if len(plan.Waiting) != 1 || !strings.Contains(plan.Waiting[0].Why, "checks are running") {
+	if len(plan.Waiting) != 2 || !strings.Contains(plan.Waiting[0].Why, "checks are running") || !strings.Contains(plan.Waiting[1].Why, "question Q1") {
 		t.Fatalf("waiting %+v", plan.Waiting)
 	}
 }

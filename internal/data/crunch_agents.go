@@ -32,12 +32,25 @@ func crunchAgentIn(e model.AgentEntry, t model.CrunchIssue) bool {
 	return t.Worktree != "" && e.IssueUID == t.UID && e.Worktree != "" && worktree.SamePath(e.Worktree, t.Worktree)
 }
 
-// crunchAgentNamed records the name the agent e writes under, so that its claim and its close read as the run's. Every agent the
+// crunchNameAgent records the name the agent e writes under, so that its claim and its close read as the run's. Every agent the
 // Issue had stays named: a replaced one may have closed it before it went.
-func crunchAgentNamed(t *model.CrunchIssue, e model.AgentEntry) {
+func crunchNameAgent(t *model.CrunchIssue, e model.AgentEntry) {
 	if name := e.Teammate + "-" + e.Block; e.Teammate != "" && !slices.Contains(t.Teammates, name) {
 		t.Teammates = append(t.Teammates, name)
 	}
+}
+
+// crunchHeldAtStart says that the agent e waits at its program's first-start dialog, "" when it does not or that cannot be told.
+func (g *Gateway) crunchHeldAtStart(ctx context.Context, e model.AgentEntry) string {
+	n, ok := g.adapterFor(e.Program).(noter)
+	if !ok {
+		return ""
+	}
+	note := n.note(ctx, e)
+	if !strings.Contains(note, claudeNotStarted) && !strings.Contains(note, codexNoThread) {
+		return ""
+	}
+	return "its agent has not started: a first-start dialog of its program (folder trust, update notice) waits for an answer"
 }
 
 // crunchAgents is the running agent of each Issue of the run that has one, by the Issue's uid. Tern is asked only when
@@ -90,7 +103,7 @@ func crunchIdle(run model.CrunchRun, entries []model.AgentEntry, exited []string
 func crunchAgentsGone(run model.CrunchRun, entries []model.AgentEntry, exited []string, now time.Time) []string {
 	var gone []string
 	for _, t := range run.Issues {
-		if !run.Flags.FullAgents || t.Stage != model.CrunchWorking || t.Worktree == "" || crunchStarting(t, now) {
+		if !run.Flags.FullAgents || t.Stage != model.CrunchWorking || t.Worktree == "" || t.AwaitsPR() || crunchStarting(t, now) {
 			continue
 		}
 		if _, running := crunchAgentAt(entries, exited, t); !running {
@@ -110,22 +123,14 @@ func crunchAgentWhere(e model.AgentEntry) string {
 
 // stopAgentNote tells the lead about an agent that still runs on an Issue the run has just let go of.
 func (c *crunchCall) stopAgentNote(t model.CrunchIssue) string {
-	if !c.run.Flags.FullAgents {
-		return ""
+	if left := c.g.crunchAgentNamed(c.ctx, c.run, t); left != "" {
+		return strings.TrimSpace(left) + "\n"
 	}
-	running, err := c.g.crunchAgents(c.ctx, c.run)
-	e, ok := running[t.UID]
-	switch {
-	case err != nil:
-		return fmt.Sprintf("Whether its agent still runs is not known (%v): if it does, tell it to stop.\n", err)
-	case !ok:
-		return ""
-	}
-	return fmt.Sprintf("Its agent still runs: tell it to stop (%s).\n", crunchAgentWhere(e))
+	return ""
 }
 
-// crunchAgentLeft says what else may commit on the Issue t as the run lets go of it, "" for nothing: what the person is told, so
-// that no agent goes on unseen.
+// crunchAgentLeft says what else may commit on the Issue t as the run lets go of it, "" for nothing: what the lead and the person
+// are told, so that no agent goes on unseen. Every way the run lets go of an Issue asks it.
 func (g *Gateway) crunchAgentLeft(ctx context.Context, run model.CrunchRun, t model.CrunchIssue) (string, error) {
 	if !run.Flags.FullAgents {
 		return "", nil
@@ -141,6 +146,18 @@ func (g *Gateway) crunchAgentLeft(ctx context.Context, run model.CrunchRun, t mo
 		return fmt.Sprintf("An agent may run in %s that is not recorded: look for its terminal and close it.", t.Worktree), nil
 	}
 	return "", nil
+}
+
+// crunchAgentNamed is crunchAgentLeft as a sentence to append, which also says that it could not be told.
+func (g *Gateway) crunchAgentNamed(ctx context.Context, run model.CrunchRun, t model.CrunchIssue) string {
+	left, err := g.crunchAgentLeft(ctx, run, t)
+	switch {
+	case err != nil:
+		return " Whether its agent still runs is not known (" + model.Reason(err) + ")."
+	case left == "":
+		return ""
+	}
+	return " " + left
 }
 
 // crunchLaunching records whether an agent of t is being started and not yet recorded.
@@ -171,18 +188,26 @@ func (c *crunchCall) startWorker(t model.CrunchIssue, title, checkout string, ma
 		return "", false, errors.Join(err, c.crunchLaunching(t.UID, false))
 	}
 	entry := started.Entry
-	// The Issue may have been closed or taken while the agent started. What cannot be read is judged by the record.
-	_ = c.settle()
-	if err := c.update(func(r *model.CrunchRun) error {
+	letGo := errors.New("the run let go of " + t.Ref + " meanwhile")
+	// The name is recorded before anything judges the claim the agent makes under it.
+	err = c.update(func(r *model.CrunchRun) error {
 		current := r.Issue(t.UID)
 		if current == nil || current.Stage.Ended() {
-			return errors.New("the run let go of " + t.Ref + " meanwhile")
+			return letGo
 		}
 		current.Replaced = current.Replaced || c.replacing
 		current.Block, current.Launching = entry.Block, false
-		crunchAgentNamed(current, entry)
+		crunchNameAgent(current, entry)
 		return nil
-	}); err != nil {
+	})
+	if err == nil {
+		// The Issue may have been closed or taken while the agent started. What cannot be read is judged by the record.
+		_ = c.settle()
+		if current := c.run.Issue(t.UID); current == nil || current.Stage.Ended() {
+			err = letGo
+		}
+	}
+	if err != nil {
 		state, stateErr := c.g.stateDir()
 		if stateErr == nil {
 			_, stateErr = c.g.closeAndForget(context.WithoutCancel(c.ctx), filepath.Join(state, AgentsFile), entry.Block)

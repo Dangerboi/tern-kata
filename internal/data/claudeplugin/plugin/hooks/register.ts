@@ -238,6 +238,25 @@ async function reportError($: EngineInterface, agentId: string | undefined, stat
   }
 }
 
+// A lead takes no message and runs no command while a call of its own holds its turn: the question form, or a wait for a
+// subagent. The run counts no silence meanwhile. A lead's calls only; reports go out in the order they were made.
+let holding = 0;
+let reports: Promise<unknown> = Promise.resolve();
+// Background work that will wake a turn which has ended, as the last Stop named it, and whether that turn completed.
+let background = false;
+let completed = false;
+
+function holdsTurn(tool: string, input: unknown): boolean {
+  if (tool === "AskUserQuestion" || tool === "TaskOutput" || tool === "AgentOutput") return true;
+  return (tool === "Agent" || tool === "Task") && (input as { run_in_background?: boolean } | null)?.run_in_background !== true;
+}
+
+function sayHolding($: EngineInterface, over: boolean): void {
+  if (!crunch) return;
+  const bin = crunch.bin;
+  reports = reports.then(() => crunchLead($, bin, "waiting", over ? ["--over"] : []));
+}
+
 async function startCrunch($: EngineInterface): Promise<void> {
   const bin = ((await $.env.get("TERN_KATA_BIN")) ?? "").trim();
   const run = ((await $.env.get("TERN_KATA_CRUNCH")) ?? "").trim();
@@ -401,10 +420,14 @@ export const register: Register = (on) => {
   on("tool.run", async ($, e, next) => {
     if (e.tool !== "AskUserQuestion") answered($, e.tool, e, e.tool_use_id);
     observe(e.agentId, { type: "tool_execution_start", toolCallId: e.tool_use_id });
+    const held = crunch !== undefined && crunch.worker === "" && e.agentId === undefined && holdsTurn(e.tool, e);
+    if (held && holding++ === 0) sayHolding($, false);
     try {
       return await next(e);
     } finally {
       observe(e.agentId, { type: "tool_execution_end", toolCallId: e.tool_use_id });
+      // A turn that was cut short has already said the wait is over.
+      if (held && holding > 0 && --holding === 0) sayHolding($, true);
     }
   });
   on("classic.PermissionDenied", ($, e, next) => {
@@ -429,7 +452,15 @@ export const register: Register = (on) => {
     }
     return next(e);
   });
+  on("classic.Stop", ($, e, next) => {
+    // A monitor runs on for good, so it is not work the turn waits for.
+    const tasks = (e as { background_tasks?: Array<{ type?: string }> }).background_tasks ?? [];
+    background = tasks.some((t) => t.type !== "monitor");
+    if (background && completed) observe(undefined, { type: "agent_end", awaitingAsyncWork: true });
+    return next(e);
+  });
   on("turn.start", ($, e, next) => {
+    if (e.agentId === undefined) background = completed = false;
     if (e.agentId !== undefined && !subagents.has(e.agentId)) {
       const name = text(e.text).match(BRIEF_NAME)?.[1];
       if (name) subagents.set(e.agentId, name);
@@ -451,8 +482,13 @@ export const register: Register = (on) => {
   // The end of a turn is where a refused message is tried again: the person has typed since, or it stays held.
   on("turn.complete", async ($, e, next) => {
     const result = await next(e);
-    observe(e.agentId, { type: "agent_end" });
+    observe(e.agentId, { type: "agent_end", awaitingAsyncWork: e.agentId === undefined && background });
     if (e.agentId === undefined) {
+      completed = true;
+      if (holding > 0) {
+        holding = 0;
+        sayHolding($, true);
+      }
       forgetOpen($);
       resendUnseen($);
       flush($);

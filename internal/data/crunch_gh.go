@@ -199,7 +199,7 @@ func (r ghRollup) state() ghCheckState {
 
 // ghChecks are the checks of the rollup by workflow and name. Of a check that the same event ran again only its newest run
 // counts, events saying which event started each workflow run. Any other entries of one name count together, the worst of them
-// deciding: nothing tells which replaced which.
+// deciding: nothing tells which replaced which. So do the jobs of one workflow run that have one name, as a matrix gives.
 func ghChecks(rollup []ghRollup, events map[int64]string) []ghCheck {
 	type key struct{ workflow, name, event string }
 	var keys []key
@@ -213,7 +213,7 @@ func ghChecks(rollup []ghRollup, events map[int64]string) []ghCheck {
 		case !seen:
 			at[k] = len(keys)
 			keys, newest = append(keys, k), append(newest, r)
-		case k.event == "":
+		case k.event == "" || r.run() == newest[i].run():
 			if worst[r.state()] > worst[newest[i].state()] {
 				newest[i] = r
 			}
@@ -397,6 +397,42 @@ func (g *Gateway) ghBehindBy(ctx context.Context, dir, repo, base, head string) 
 		return 0, errors.New("gh api did not say how far the branch is behind")
 	}
 	return *compared.BehindBy, nil
+}
+
+// ghFileAt is the content of the file at path at ref, found false when GitHub says there is none.
+func (g *Gateway) ghFileAt(ctx context.Context, dir, repo, path, ref string) (content []byte, found bool, err error) {
+	parts := strings.Split(path, "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	out, err := g.runGH(ctx, dir, ghAPIArgs(repo, "contents/"+strings.Join(parts, "/")+"?ref="+url.QueryEscape(ref),
+		"-H", "Accept: application/vnd.github.raw+json")...)
+	switch {
+	case err != nil && strings.Contains(err.Error(), "HTTP 404"):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
+// ghHasChecks says whether the commit at the head of ref has any check run or commit status.
+func (g *Gateway) ghHasChecks(ctx context.Context, dir, repo, ref string) (bool, error) {
+	for _, what := range []string{"check-runs", "status"} {
+		var out struct {
+			Total *int `json:"total_count"`
+		}
+		if err := g.ghJSON(ctx, dir, &out, ghAPIArgs(repo, "commits/"+url.PathEscape(ref)+"/"+what+"?per_page=1")...); err != nil {
+			return false, err
+		}
+		if out.Total == nil {
+			return false, errors.New("gh api did not say how many checks the base has")
+		}
+		if *out.Total > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // escapeRef keeps a branch name from being read as part of the path or the query of an API call.

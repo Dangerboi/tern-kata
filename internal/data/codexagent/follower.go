@@ -108,6 +108,9 @@ type Follower struct {
 	// run runs one kata command; args exclude "kata". ok is false when it failed.
 	run     func(args ...string) (stdout string, ok bool)
 	deliver func(Message)
+	// CurrentCoordinator answers who leads now, "" when it cannot be told; nil for an agent whose coordinator does not change.
+	// It is asked when a message or comment comes from a teammate of the agent's own actor that is not the one known.
+	CurrentCoordinator func() string
 
 	key       string
 	startedAt time.Time
@@ -343,6 +346,9 @@ func (f *Follower) handle(ref string, eventID int64, value *slot, trusted func(s
 		next.EventID = max(stored.EventID, f.head)
 	}
 	f.states[ref] = next
+	if value.from == trustedSender(f.config.Address) {
+		f.refreshCoordinator(value.teammate)
+	}
 	coordinator := ""
 	if name := teammateOf(f.config.Coordinator); name != "" && value.from == trustedSender(f.config.Address) && value.teammate == name {
 		coordinator = f.config.Coordinator
@@ -594,6 +600,16 @@ func (f *Follower) onMetadata(e kataEvent) {
 	}
 }
 
+// refreshCoordinator asks who leads now when teammate is not the coordinator's name.
+func (f *Follower) refreshCoordinator(teammate string) {
+	if f.CurrentCoordinator == nil || teammate == "" || teammate == teammateOf(f.config.Coordinator) {
+		return
+	}
+	if now := f.CurrentCoordinator(); teammateOf(now) != "" {
+		f.config.Coordinator = now
+	}
+}
+
 // onCommented: on the agent's own Issue only a comment without a teammate is delivered, and only when forwarding is on, or the
 // coordinator's. A coordinator hears every comment on its children but its own.
 func (f *Follower) onCommented(e kataEvent) {
@@ -604,6 +620,9 @@ func (f *Follower) onCommented(e kataEvent) {
 	}
 	name := optionalText(e.payload["teammate"])
 	author := cmp.Or(optionalText(e.payload["author"]), "someone")
+	if author == trustedSender(f.config.Address) && name != teammateOf(f.config.Address) {
+		f.refreshCoordinator(name)
+	}
 	if e.ref == f.config.Ref {
 		switch {
 		case name == "":

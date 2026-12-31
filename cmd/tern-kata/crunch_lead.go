@@ -54,6 +54,7 @@ var crunchLeadForms = []crunchLeadForm{
 	{model.CrunchLeadProviderError, "", []string{"status", "message"}, []string{"agent"}},
 	{model.CrunchLeadRecover, "<ref>", nil, nil},
 	{model.CrunchLeadActivity, "", []string{"agent"}, []string{"running"}},
+	{model.CrunchLeadWaiting, "", nil, []string{"over"}},
 }
 
 // crunchLeadFlags is the flag table of every verb; crunchLeadForms says which verb takes which. --json is read with the other
@@ -80,6 +81,7 @@ var crunchLeadFlags = []tableFlag{
 	{"status", true, "the provider's HTTP status, 0 for none", func(p *LaunchPlan, v string) { p.Lead.Status = v }},
 	{"agent", true, "the subagent the error or the activity came from", func(p *LaunchPlan, v string) { p.Lead.Call.Agent = v }},
 	{"running", false, "a tool call of the subagent has been going on for a while", func(p *LaunchPlan, _ string) { p.Lead.Call.Running = true }},
+	{"over", false, "the lead no longer waits inside a turn", func(p *LaunchPlan, _ string) { p.Lead.Call.Over = true }},
 }
 
 // crunchLeadArgs is a `crunch-lead` command line: the call as far as the line gives it, and what is still to be read or checked.
@@ -224,8 +226,13 @@ func planCrunchLead(args []string, lookup func(string) (string, bool)) (LaunchPl
 			call.Agent = call.Worker
 		}
 	}
-	// tern-kata's omp extension sets it for the lead's shell, as kata reads it.
-	call.Session, _ = lookup("KATA_TRANSCRIPT_SESSION_ID")
+	// The session kata-plugin names on a claim it makes for a subagent. omp's and pi's extensions set the first for the
+	// lead's shell, as kata reads it; Codex and Claude Code name their own.
+	for _, name := range []string{"KATA_TRANSCRIPT_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"} {
+		if call.Session, _ = lookup(name); call.Session != "" {
+			break
+		}
+	}
 	return plan, nil
 }
 

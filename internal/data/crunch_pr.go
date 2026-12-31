@@ -19,8 +19,8 @@ import (
 )
 
 // A run started with --pr pushes each finished branch to `origin` and opens a pull request for it: in the repository of the
-// `upstream` remote when there is one, else in origin's. Without the flag nothing here runs, so nothing is pushed or fetched and
-// `gh` is never called.
+// `upstream` remote when there is one, else in origin's. Without the flag nothing is pushed or fetched, and `gh` is called only to
+// read the pull request an earlier run left an Issue on.
 
 const (
 	crunchFetchTimeout = 5 * time.Minute
@@ -270,7 +270,7 @@ func (c *crunchCall) finishForPR(t model.CrunchIssue, sha string, verify bool) (
 
 // pr pushes the finished branch and opens its pull request, or records the open one there is. Where the run merges it, the Issue then
 // waits for the merge; else it is parked on the pull request and released. Running it again after more commits pushes them.
-func (c *crunchCall) pr() (string, error) {
+func (c *crunchCall) pr() (_ string, err error) {
 	t, err := c.entry()
 	if err != nil {
 		return "", err
@@ -354,8 +354,9 @@ func (c *crunchCall) pr() (string, error) {
 			return "", fmt.Errorf("%s is not pushed, as commit %s is not confirmed: %s", t.Ref, head, why)
 		}
 	}
+	// The commit that was checked, not the branch: its agent may have committed to it meanwhile.
 	if err := crunchGitWrite(c.ctx, t.Worktree, crunchPushTimeout, "push", "--no-follow-tags", "origin",
-		"refs/heads/"+t.Branch+":refs/heads/"+t.Branch); err != nil {
+		head+":refs/heads/"+t.Branch); err != nil {
 		return "", fmt.Errorf("%s was not pushed, and is as it was: %w", t.Ref, err)
 	}
 	pushed := c.g.now().UTC().Truncate(time.Second)
@@ -367,19 +368,31 @@ func (c *crunchCall) pr() (string, error) {
 		return "", err
 	}
 	if !found {
+		if t.PR != nil {
+			return "", fmt.Errorf("the run ended while %s was being pushed: the commits up to %s are on the branch of its pull request %s", t.Ref, head, t.PR.URL)
+		}
 		return "", fmt.Errorf("the run ended while %s was being pushed, so no pull request is opened for %s", t.Ref, head)
 	}
 	c.run = run
 	if t, err = c.entry(); err != nil {
 		return "", err
 	}
-	if t.Stage.Ended() {
-		return "", fmt.Errorf("%s is %s now, so the commits pushed at %s are in no pull request", t.Ref, t.Stage, head)
-	}
-	if err := c.g.crunchPRFree(t); err != nil {
-		return "", err
+	switch {
+	case t.Stage == model.CrunchParked && t.PR != nil:
+		return "", fmt.Errorf("%s was parked for the person during the push: the commits up to %s are on the branch of its pull request %s", t.Ref, head, t.PR.URL)
+	case t.Stage.Ended():
+		return "", fmt.Errorf("%s is %s now, so the commits pushed at %s are in no pull request of the run", t.Ref, t.Stage, head)
 	}
 	if old := t.PR; old != nil {
+		// Claimed until the record has the new head, so that no drive merges, parks or closes it under the writes to Kata.
+		_, release, err := c.g.claimCrunchPR(c.file, c.run.IssueUID, t, false)
+		if err != nil {
+			return "", err
+		}
+		if release == nil {
+			return "", crunchPRBusy(t)
+		}
+		defer func() { err = errors.Join(err, release()) }()
 		now, err := c.g.ghPR(c.ctx, c.run.Checkout, old.Repo, old.Number)
 		if err != nil {
 			return "", err
@@ -419,6 +432,11 @@ func (c *crunchCall) pr() (string, error) {
 	if why != "" {
 		note += " " + why
 	}
+	var left string
+	if !merging {
+		left = c.g.crunchAgentNamed(c.ctx, c.run, t)
+		note += left
+	}
 	if repo.DefaultBranch != c.run.BaseBranch {
 		if err := c.g.setCrunchBase(c.ctx, c.file, &c.run, repo.DefaultBranch); err != nil {
 			return "", err
@@ -436,6 +454,11 @@ func (c *crunchCall) pr() (string, error) {
 		}
 		if merging {
 			return nil
+		}
+		if left != "" {
+			if _, err := k.CommentCrunch(ctx, c.run.IssueUID, t.UID, c.run.Actor, "The Crunch run let go of this Issue."+left); err != nil {
+				return err
+			}
 		}
 		return k.ReleaseCrunchIssue(ctx, t.UID, c.run.Claimant())
 	}); err != nil {
@@ -461,6 +484,9 @@ func (c *crunchCall) pr() (string, error) {
 		if why != "" {
 			text += why + "\n"
 		}
+		if left != "" {
+			text += strings.TrimSpace(left) + "\n"
+		}
 	}
 	return text + c.checkoutNote(), nil
 }
@@ -468,9 +494,13 @@ func (c *crunchCall) pr() (string, error) {
 // crunchPRFree refuses while a drive is merging or parking the Issue's pull request.
 func (g *Gateway) crunchPRFree(t model.CrunchIssue) error {
 	if t.PR != nil && crunchClaimed(t.PR, g.now()) {
-		return fmt.Errorf("the run is merging or parking the pull request of %s: run `pr` again in a minute", t.Ref)
+		return crunchPRBusy(t)
 	}
 	return nil
+}
+
+func crunchPRBusy(t model.CrunchIssue) error {
+	return fmt.Errorf("the run is merging or parking the pull request of %s: run `pr` again in a minute", t.Ref)
 }
 
 // crunchPushable is the commit `pr` may push: the head of the Issue's branch in its worktree, with nothing uncommitted, at the
@@ -520,67 +550,89 @@ type crunchPRSeen struct {
 
 type crunchPRAnswer struct {
 	merged bool
+	// commit is what the merge put into the base.
+	commit string
+	err    error
 	at     time.Time
 }
 
 // crunchPRMerged says whether the pull request at prURL was merged into the base with commit in it, which a squash or a rebase
-// does without the commit ever being in the base. Whatever cannot be told is not merged. The address comes from Issue metadata,
-// which anyone may write, so only a pull request of the repository this checkout's go to is asked about. A merge seen for the
-// first time fetches the base, so that work started next has it.
+// does without the commit ever being in the base. Whatever cannot be told is not merged.
 func (g *Gateway) crunchPRMerged(ctx context.Context, run model.CrunchRun, prURL, commit string) bool {
-	if !run.Flags.PR || prURL == "" || commit == "" || strings.Trim(commit, "0123456789abcdef") != "" {
-		return false
+	return g.lookUpCrunchPR(ctx, run, prURL, commit).merged
+}
+
+// lookUpCrunchPR asks GitHub what crunchPRMerged answers from, err saying that `gh` could not tell. The address comes from Issue
+// metadata, which anyone may write, so only a pull request of the repository this checkout's go to is asked about. A run without
+// --pr only reads, when it finds an Issue that an earlier run left on a pull request; a run with it fetches the base when it
+// first sees a merge, so that work started next has it.
+func (g *Gateway) lookUpCrunchPR(ctx context.Context, run model.CrunchRun, prURL, commit string) crunchPRAnswer {
+	var no crunchPRAnswer
+	if prURL == "" || commit == "" || strings.Trim(commit, "0123456789abcdef") != "" {
+		return no
 	}
 	repo := run.MergeRepo
 	if repo == "" {
 		target, err := crunchPRTarget(ctx, run.Checkout)
 		if err != nil {
-			return false
+			return no
 		}
 		repo = target.Repo
 	}
-	key := run.Checkout + "\x00" + repo + "\x00" + prURL + "\x00" + commit
+	key := run.Checkout + "\x00" + repo + "\x00" + prURL + "\x00" + commit + "\x00" + run.BaseBranch
 	g.prSeen.mu.Lock()
 	answer, known := g.prSeen.seen[key]
 	g.prSeen.mu.Unlock()
 	if known && (answer.merged || g.now().Sub(answer.at) < crunchPRLook) {
-		return answer.merged
+		return answer
 	}
-	seen := func(merged bool) bool {
+	seen := func(answer crunchPRAnswer) crunchPRAnswer {
 		g.prSeen.mu.Lock()
 		defer g.prSeen.mu.Unlock()
 		if g.prSeen.seen == nil {
 			g.prSeen.seen = map[string]crunchPRAnswer{}
 		}
-		g.prSeen.seen[key] = crunchPRAnswer{merged: merged, at: g.now()}
-		return merged
+		answer.at = g.now()
+		g.prSeen.seen[key] = answer
+		return answer
 	}
-	if !crunchPROf(prURL, repo) {
-		// A renamed repository has its pull requests under the new name, which a remote with the old one does not say.
+	failed := func(err error) crunchPRAnswer { return seen(crunchPRAnswer{err: err}) }
+	// Another repository's pull request is not asked about, whatever the Issue says.
+	named, base := repo, run.BaseBranch
+	if !crunchPROf(prURL, repo) || base == "" {
+		// A renamed repository has its pull requests under the new name, which a remote with the old one does not say. A run
+		// without --pr has not asked where the default branch is.
 		info, err := g.ghRepoInfo(ctx, run.Checkout, repo)
 		if err != nil {
-			return false
+			return failed(err)
 		}
-		if info.Full == "" || !crunchPROf(prURL, info.Full) {
-			return seen(false)
+		if info.Full != "" {
+			named = info.Full
+		}
+		base = cmp.Or(base, info.DefaultBranch)
+		if !crunchPROf(prURL, repo) && !crunchPROf(prURL, named) {
+			return seen(no)
 		}
 	}
 	pr, err := g.ghPRAt(ctx, run.Checkout, prURL)
 	if err != nil {
-		return false
+		return failed(err)
 	}
-	merged := pr.State == "MERGED" && (run.BaseBranch == "" || pr.Base == run.BaseBranch)
+	merged := pr.State == "MERGED" && (base == "" || pr.Base == base)
 	if merged && pr.Head != commit {
 		// The branch may have gone on since: the merge has the commit when the head it merged does.
 		behind, err := g.ghBehindBy(ctx, run.Checkout, repo, commit, pr.Head)
-		merged = err == nil && behind == 0
+		if err != nil {
+			return failed(err)
+		}
+		merged = behind == 0
 	}
 	if merged && run.BaseRemote != "" {
 		if err := g.fetchCrunchBase(ctx, run.Checkout, run.BaseRemote, run.BaseBranch); err != nil {
-			return false
+			return no
 		}
 	}
-	return seen(merged)
+	return seen(crunchPRAnswer{merged: merged, commit: pr.MergeCommit})
 }
 
 // crunchPROf reports whether prURL is the address of a pull request of repo, named as crunchRepoOf names it.

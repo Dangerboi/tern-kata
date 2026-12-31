@@ -30,13 +30,13 @@ The lead and, with `--full-agents`, each Issue's agent run the program the agent
 | Told the run's state after a compaction | yes | yes | yes | no |
 
 - **pi has no subagents**, so a run with a pi lead needs `--full-agents` and is refused without it. The lead explores by itself, and `--verify`, which has a second subagent check each design, is refused.
-- **A lead without a time limit on its question** asks only once nothing can be started and nothing is being worked. The Crunch page takes answers meanwhile. A Claude Code question form that is open stays open until you answer or close it in the lead's terminal, also when you answered on the page.
+- **A lead without a time limit on its question** asks only once nothing can be started, nothing is being worked and no pull request waits to be merged. The Crunch page takes answers meanwhile. A question asked in the chat is not asked again, and the run sends no reminder of it, until something changes. A Claude Code question form that is open stays open until you answer or close it in the lead's terminal, also when you answered on the page.
 - **A Codex lead** is not told about a compaction. Its first message tells it to run `tern-kata crunch-lead state` when it has lost track.
 - What a lead works without is named when the run starts and on the run's card.
 
 Messages, activity for [stuck agents](#stuck-agents) and pauses on a provider's usage limit, login or model error work with all four. Codex hands a message over only between its turns, and has no support on Windows.
 
-The programs run with your own settings. tern-kata adds no permission or sandbox flag, so an agent that asks before it runs a command waits for you. Claude Code, pi and Codex may also ask on their first start in a folder whether you trust it: the agent waits until you answer in its terminal. Codex asks again for each new Issue worktree.
+The programs run with your own settings. tern-kata adds no permission or sandbox flag, so an agent that asks before it runs a command waits for you. Claude Code, pi and Codex may also ask on their first start in a folder whether you trust it: the agent waits until you answer in its terminal. Codex asks again for each new Issue worktree. A run with `--full-agents` says so when it starts. A Codex agent that waits for you to approve a command looks like one running it, so it is not called stuck.
 
 ## Start a run
 
@@ -58,6 +58,7 @@ tern-kata crunch --label bug --priority P2 --limit 5 --parallel 2
 | `--limit <n>` | Limit | Start work on at most this many Issues. No limit unless you set one. Issues the lead closes while preparing do not count. |
 | `--parallel <n>` | Parallel | Work on at most this many Issues at once, and prepare as many at once. No limit unless you set one. |
 | `--verify` | Verify | Have a second agent confirm each Issue's work ([below](#confirm-the-work-with---verify)). |
+| `--full-agents` | Full agents | Work each Issue with an agent in a terminal of its own ([below](#full-agents-with---full-agents)). |
 | `--pr` | Pull requests | Push each finished branch and open a pull request ([below](#open-pull-requests-with---pr)). |
 | `--merge` | Merge | As `--pr`, and merge the pull requests. |
 | `--tab`, `--split`, `--background` | Tab, Split, Background | Where the lead opens. From a shell a new tab is the default, and `--split` needs `TERN_PANE`. |
@@ -96,7 +97,7 @@ What only you can decide becomes a question, saved as a comment on its Issue. Th
 
 A form that closed without an answer is never taken as a yes. The Issue, those it blocks and those the answer could affect keep waiting, and everything else goes on. The lead asks once more when there is nothing else left to do. Without an answer then either, the question is over for this run: its Issue is handed to you with the question, and the others that waited for it are not worked.
 
-A question can also come up during the work. That Issue is set aside with its commits kept, and continues in the same worktree after your answer. The lead asks it once no other Issue can start or is being worked.
+A question can also come up during the work. That Issue is set aside with its commits kept, and continues in the same worktree after your answer. The lead asks it once no other Issue can start or is being worked. A pull request still to be merged can free more work, so a question is not over while one waits.
 
 Your answers are saved as comments on the Issues too.
 
@@ -139,13 +140,13 @@ When no worktree can be made for one Issue, the lead tries again or fails it, an
 A run that starts later holds the same Issues back: each Issue closed on a commit carries a mark with that commit (`tern-kata.crunch.finished`), and what it blocks waits until the commit is merged. That goes by the commit itself, so merge the branch as it is: after a squash or a rebase the commit never arrives and the dependents keep waiting. To free them then, remove the mark from the blocker with `kata meta unset <ref> tern-kata.crunch.finished`.
 
 To have finished work changed instead of merging it, reply on its Issue. The next run takes it up again on the same branch.
-A run with `--pr` also counts work as merged when its pull request is, however it was merged.
+A run with `--pr` also counts work as merged when its pull request is, however it was merged. A run without it asks GitHub too about an Issue that an earlier run left on a pull request, and only reads: after a squash or a rebase it closes the Issue, and what depends on it waits until you have pulled the merge. Without a `gh` that can tell, the Issue is left out, and the run says why.
 
 ## Open pull requests with `--pr`
 
 The run pushes each finished branch to `origin` and opens a pull request for it. When the checkout has an `upstream` remote, as in a fork, the pull request is opened in that repository, else in origin's. It goes into the repository's default branch.
 
-This needs a GitHub `origin` remote and a `gh` that is logged in and can reach the repository. Without them the run is refused before it claims anything. Without `--pr` the run never pushes and never runs `gh`.
+This needs a GitHub `origin` remote and a `gh` that is logged in and can reach the repository. Without them the run is refused before it claims anything. Without `--pr` the run never pushes, and runs `gh` only to read the pull request an earlier run left.
 
 For each Issue:
 
@@ -165,12 +166,13 @@ The run merges one pull request at a time, and looks at each on GitHub at most o
 
 - it is open, not a draft, and goes into the default branch
 - its head is the commit the run pushed
-- every check has finished and passed (skipped and neutral count as passed), and no workflow run of the head is queued or running
+- every check has finished and passed (skipped and neutral count as passed), and no workflow run of the head is queued or running. A head without any check counts as unchecked while the latest commit of the base, or another pull request of the run, has checks
+- under `--verify`, or where the Issue asks for verification, the confirmation of its commit still stands, and no question about the Issue is open
 - at least two minutes have passed since the push, and two looks a minute or more apart found the same passed checks
 - each reviewer's last approval, request for changes or dismissal is no request for changes, whatever they commented or were asked again since, and a required approval is there
 - it has no conflict, is not behind its base, and GitHub's own merge state agrees
 
-The merge uses the first of squash, merge commit and rebase that the repository allows. It is refused if the head moved after the read, or the pull request was made a draft. GitHub lets a closed pull request be merged, so closing one in the seconds in which the run merges it does not stop the merge: to hold one back, make it a draft or pause the run. The run never uses `--admin` or `--auto`, skips no hook and changes no branch rule. After a merge it fetches the base, closes the Issue with the pull request as evidence, and starts what waited for it.
+The merge uses the first of squash, merge commit and rebase that the repository allows. It is refused if the head moved after the read, or the pull request was made a draft. To hold one back, make it a draft, ask for changes or pause the run. A pause, a stop, a hand-over or a question given while the run prepares a merge calls it off. Once the merge call has gone to GitHub it cannot be held back: a pause or a stop then says that a merge is under way, and the lead cannot hand the Issue over until it is through. GitHub lets a closed pull request be merged, so closing one in the seconds in which the run merges it does not stop the merge. The run never uses `--admin` or `--auto`, skips no hook and changes no branch rule. After a merge it fetches the base, closes the Issue with the pull request as evidence, and starts what waited for it.
 
 When a pull request cannot merge as it is, the lead is told what to do, then pushes again with `tern-kata crunch-lead pr`:
 
@@ -183,14 +185,17 @@ When a pull request cannot merge as it is, the lead is told what to do, then pus
 
 These stay for you to merge, whatever their checks say. The pull request is parked, and the end summary names the files or the reason:
 
-- it changes CI, release or publish steps, credentials, permissions, git hooks, or the hooks and settings of agents (such as `.github/workflows/`, `CODEOWNERS`, `.husky/`, `.claude/`, `.omp/`, `.agents/`), a renamed file under either name
+- it changes CI, release or publish steps, credentials, permissions, git hooks, or the hooks and settings of agents (such as `.github/workflows/`, `ci/`, `CODEOWNERS`, `.husky/`, `.claude/`, `.omp/`, `.agents/`), a renamed file under either name. Git hooks count wherever they lie: by their names (such as `pre-push`), in any `hooks` folder, and in the folder `core.hooksPath` names. A `hooks` folder of application code counts too
+- it changes what a `package.json` runs or publishes: its scripts, hook tools, publish and release settings, or version. One that cannot be read counts as changed
 - its list of files cannot be read in full
 - the run did not open it
 - its base takes pull requests through a merge queue
-- GitHub blocks the merge with nothing running, or refuses it at three looks
-- a check that ran on an earlier head has not run on this one ten minutes after the push
+- GitHub has blocked the merge for ten minutes with nothing running, or refused it at three looks
+- GitHub has refused for ten minutes to let the run read it
+- a check that ran on an earlier head has not run on this one ten minutes after the push, or no check ran at all where the repository has them
+- a question about its Issue was not answered
 
-A pull request you merge yourself is noticed, and its Issue closed. One you close without merging is handed back to you, and so is one merged into another branch or without the commit the run pushed. Both are watched only while the run is on.
+A pull request you merge yourself is noticed, and its Issue closed, also one the lead handed over or failed. One you close without merging is handed back to you, and so is one merged into another branch or without the commit the run pushed. They are watched while the run is on or stopping, and looked at once more when it ends.
 
 A pause merges nothing and leaves the pull requests open. A stop, or the end of the run, leaves those still open parked for you.
 
@@ -203,13 +208,13 @@ The lead writes each agent's task, and the agent reports with a comment on its I
 - **They go on without the lead.** When the lead stops, the run pauses and nothing new starts, but the agents already at work carry on. A resumed run's new lead takes over the ones still running and starts none twice.
 - **A closed terminal is noticed** once Tern has not listed it for a minute, as for Team agents. If the work was not finished, the lead checks what was done, and either finishes it or starts a new agent in the same worktree. That happens once for each Issue: if the new agent goes too, the Issue is finished or handed to you.
 - **Waiting for them is not silence.** A lead that only waits for its agents does not count as [silent](#when-a-run-pauses-by-itself) for not answering a reminder that nothing changed. Once there is something for it to do, such as an agent that has reported or whose terminal is gone, it does.
-- **`stop` waits for them.** When the lead is gone, it waits for an agent only while it works: once the agent has reported, or has shown no work for two checks, you are handed the Issue with its branch and told which terminal it is in.
-- **An Issue the run lets go of while its agent still runs** says so, with the terminal, so that nothing commits there unseen.
-- **After a provider error** a resume tells the agents to go on.
+- **`stop` waits for them.** When the lead is gone, it waits for an agent only while it works: once the agent has shown no work for two checks, or its work is finished, you are handed the Issue with its branch and told which terminal it is in. A comment from the agent alone does not end the wait.
+- **An Issue the run lets go of while its agent still runs** says so, with the terminal, so that nothing commits there unseen: handed over, parked on its pull request, set aside, merged by someone else or passed to another session.
+- **After a provider error** a resume tells the agents to go on, also when the run was paused for another reason at the time.
 - **A provider error in any of them pauses the run**, as one in the lead does.
 - **Terminals stay open** after the work is finished. Close them yourself.
 
-Each full agent is a whole omp session, so a run with them uses considerably more memory than one with subagents. omp's limit on subagents does not apply to them, and there is no other cap unless `--parallel` sets one.
+Each full agent is a whole session of its program, so a run with them uses considerably more memory than one with subagents. omp's limit on subagents does not apply to omp ones, and there is no other cap unless `--parallel` sets one.
 
 ## Confirm the work with `--verify`
 
@@ -239,7 +244,12 @@ While the Project has a run, `Shift+Z` shows its state, its options and its Issu
 
 ## Stuck agents
 
-While an agent works on an Issue, the run looks every 5 minutes for a new commit, a change to a file in its worktree, a new comment on the Issue and activity that the agent's program reports. A tool call that is still running counts as activity, and so does waiting for background work, so a long build or test is not stuck. An agent whose comment is the last on the Issue has reported, or waits to be told something, and is not stuck either.
+While an agent works on an Issue, the run looks every 5 minutes for a new commit, a change to a file in its worktree, a new comment on the Issue and activity that the agent's program reports. A tool call that is still running counts as activity, and so does waiting for background work, so a long build or test is not stuck.
+
+- **A report.** An agent whose comment is the last on the Issue has something for the lead to read, and is not called stuck until the lead has been told. From then on the checks count again, since a comment does not show that the agent is still alive.
+- **Finished work.** Once `finish` has taken an Issue's work, it is not stuck, however long the review and gate steps before `pr` take.
+- **A pull request being put right.** Once the lead has been told to mend one, that work is checked, recovered and handed over like the first work, and `stop` waits for it. An open question about the Issue stops the mend, and the checks with it.
+- **A first-start dialog.** A Claude Code or Codex full agent that waits for you to trust its folder or close an update notice has not started. The lead is told so, with the terminal, and no recovery is used up.
 
 After two looks in a row without any of these, the lead is told to look at what the agent does. It gets one recovery: the lead tells it to go on, or starts another agent in the same worktree. If there is still no progress, the lead stops the agent and hands you the Issue with its branch. The run itself never stops an agent.
 
@@ -253,7 +263,7 @@ The card and `tern-kata crunch status` name the reason. A pause does not use up 
 
 | Reason | What to do |
 |---|---|
-| The lead does not answer: it ran no command for 30 minutes after a message from the run reached it | Nothing was ended or released. The lead's next command resumes the run by itself; if none comes, look at its terminal and get it going again. |
+| The lead does not answer: it ran no command for 30 minutes after a message from the run reached it | A lead whose question form is open, or that waits inside its turn for a subagent (Claude Code and Codex), does not count as silent. Nothing was ended or released. The lead's next command resumes the run by itself; if none comes, look at its terminal and get it going again. |
 | The lead cannot be reached: no message could be delivered to it for 30 minutes | The pause names the reason. Fix it, then resume. |
 | The lead is gone: its terminal was closed or its program exited | Resume. A new lead continues the Issues being worked in their worktrees. Those with no commit and no change yet go back to prepared and are started again. |
 | The model provider's usage limit is reached | Wait until the limit resets, or change the model. |

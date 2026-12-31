@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,6 +54,9 @@ func (b *blockTern) run(_ context.Context, args []string) ([]byte, error) {
 		return nil, nil
 	}
 	if b.startErr != nil {
+		if b.onStart != nil {
+			b.onStart()
+		}
 		return nil, b.startErr
 	}
 	b.starts = append(b.starts, strings.Join(args, " "))
@@ -433,6 +437,11 @@ func TestLettingGoOfACrunchIssueNamesItsRunningAgent(t *testing.T) {
 			f.change(func(r *model.CrunchRun) { f.must(r.Stop()) })
 			f.drive()
 		},
+		"parked at the end of the run": func(f agentsFixture, ref string) {
+			f.mending(f.record().Issues[0].UID)
+			f.change(func(r *model.CrunchRun) { f.must(r.Stop()) })
+			f.drive()
+		},
 		"handed over by the lead": func(f agentsFixture, ref string) {
 			f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadHandOver, Ref: ref, Text: "Look at it."})
 		},
@@ -441,24 +450,40 @@ func TestLettingGoOfACrunchIssueNamesItsRunningAgent(t *testing.T) {
 			f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
 			uid, ref, entry := f.working("One")
 			end(f, ref)
+			said := f.handedOver(uid)
+			// A parked Issue is released, not handed over: it says so in a comment.
+			if strings.HasPrefix(name, "parked") {
+				shown, err := f.client.crunchShow(f.ctx, uid)
+				f.must(err)
+				said = fmt.Sprint(shown.Comments)
+			}
 			for _, want := range []string{"Its agent still runs", "block " + entry.Block} {
-				if got := f.handedOver(uid); !strings.Contains(got, want) {
-					t.Errorf("the hand-over lacks %q:\n%s", want, got)
+				if !strings.Contains(said, want) {
+					t.Errorf("the hand-over lacks %q:\n%s", want, said)
 				}
 			}
 		})
 	}
 }
 
-func TestAStoppingCrunchWithoutALeadHandsOverWhatItsAgentReported(t *testing.T) {
+func TestAStoppingCrunchWithoutALeadHandsOverAnAgentOnlyOnceItIsQuiet(t *testing.T) {
 	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
 	uid, _, entry := f.working("One")
-	f.report(uid, entry.Agent, "Done in the branch.")
+	f.report(uid, entry.Teammates[0], "A note on where I am.")
 	f.change(func(r *model.CrunchRun) { f.must(r.Stop()) })
 
 	// No entry for the lead's block, and the agent's terminal stays open.
+	at := time.Now()
+	f.gateway.now = func() time.Time { return at }
 	f.drive()
 	f.drive()
+	if got := f.entry(uid); got.Stage != model.CrunchWorking {
+		t.Fatalf("a comment alone handed it over: %+v", got)
+	}
+	for range 2 {
+		at = at.Add(model.CrunchLookEvery)
+		f.drive()
+	}
 	if runs, err := ReadCrunchRuns(f.file); err != nil || len(runs) != 0 {
 		t.Fatalf("the run did not end: %+v, %v", runs, err)
 	}
@@ -487,18 +512,99 @@ func TestAStoppingCrunchWithoutALeadStopsWaitingForAnAgentThatShowsNoWork(t *tes
 	}
 }
 
-func TestAReportedCrunchAgentIsNotStuck(t *testing.T) {
-	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
-	uid, _, entry := f.working("One")
-	f.report(uid, entry.Agent, "Done in the branch.")
-	at := time.Now()
-	for look := range 4 {
-		f.gateway.now = func() time.Time { return at.Add(time.Duration(look) * model.CrunchLookEvery) }
+// work is what the record says goes on with the Issue of entry.
+func work(f agentsFixture, entry model.CrunchIssue) model.CrunchWork {
+	run := f.record()
+	return run.Work(&entry)
+}
+
+// looks takes n looks at the run, a look's interval apart, from at.
+func (f agentsFixture) looks(at *time.Time, n int) {
+	f.t.Helper()
+	for range n {
+		*at = at.Add(model.CrunchLookEvery)
+		now := *at
+		f.gateway.now = func() time.Time { return now }
 		_, err := f.gateway.lookAtCrunch(f.ctx, f.file, f.record())
 		f.must(err)
 	}
-	if got := f.entry(uid); !got.Progress.Reported || got.Stuck() {
-		t.Fatalf("progress %+v", got.Progress)
+}
+
+func TestACrunchReportHoldsOffTheStuckRuleOnlyUntilTheLeadIsTold(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, _, entry := f.working("One")
+	at := time.Now()
+
+	// Somebody who is not the Issue's agent reports nothing.
+	f.report(uid, "old-lead-3", "I looked at this.")
+	f.looks(&at, 3)
+	if got := f.entry(uid); work(f, got) != model.CrunchStuck {
+		t.Fatalf("after another session's comment: %+v", got.Progress)
+	}
+
+	f.report(uid, entry.Teammates[0], "A note on where I am.")
+	f.looks(&at, 3)
+	if got := f.entry(uid); work(f, got) != model.CrunchReported {
+		t.Fatalf("an unread report: %+v", got.Progress)
+	}
+	if next := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(next, "it has reported") {
+		t.Fatalf("next:\n%s", next)
+	}
+	f.looks(&at, 2)
+	if got := f.entry(uid); work(f, got) != model.CrunchStuck {
+		t.Fatalf("after the lead was told: %+v", got.Progress)
+	}
+}
+
+func TestACrunchAgentIsNotPassedOnWhileItIsLaunched(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	_, _, first := f.working("One")
+	// The next agent writes under the same name, with its own block.
+	name := strings.TrimSuffix(first.Teammates[0], first.Block) + "102"
+	uid, ref := f.prepared("Two", "b.txt")
+	f.tern.onStart = func() {
+		// The agent's session is up and has claimed under its own name, which no record has yet; a drive looks at it now.
+		f.must(f.client.SetCrunchTeammate(f.ctx, uid, "tester", name))
+		_, err := f.gateway.settleCrunch(f.ctx, f.run)
+		f.must(err)
+	}
+	if got := f.start(ref); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if got := f.entry(uid); got.Stage != model.CrunchWorking || !slices.Contains(got.Teammates, name) {
+		t.Fatalf("entry: %+v", got)
+	}
+}
+
+func TestAFinishedCrunchIssueWaitingForItsPullRequestIsNotStuck(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, ref, _ := f.working("One")
+	f.change(func(r *model.CrunchRun) { f.must(r.Finish(uid, "0123456789")) })
+	at := time.Now()
+	f.looks(&at, 4)
+	if got := f.entry(uid); work(f, got) != model.CrunchAtRest {
+		t.Fatalf("work %v, %+v", work(f, got), got.Progress)
+	}
+	next := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+	if !strings.Contains(next, "crunch-lead pr "+ref) || strings.Contains(next, "start "+ref) {
+		t.Fatalf("next:\n%s", next)
+	}
+}
+
+func TestARefusedCloseOfAFullAgentsIssueIsToldOnce(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, _, _ := f.working("One")
+	f.change(func(r *model.CrunchRun) { f.must(r.Reopen(uid, "no commit was given", time.Now())) })
+	if next := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(next, "Send the gap") {
+		t.Fatalf("next:\n%s", next)
+	}
+	if next := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); strings.Contains(next, "Send the gap") {
+		t.Fatalf("told again:\n%s", next)
+	}
+	at := time.Now()
+	f.looks(&at, 3)
+	if got := f.entry(uid); work(f, got) != model.CrunchStuck {
+		t.Fatalf("a hung agent after a refused close: %+v", got.Progress)
 	}
 }
 
@@ -561,6 +667,76 @@ func TestAnAnsweredCrunchAgentWaitsForItsLead(t *testing.T) {
 	f.gateway.tellCrunchAnswered(f.ctx, f.file, f.repo, f.run, []string{id})
 	if told := f.told(uid); !strings.Contains(told, "Do not go on until your lead tells you to") {
 		t.Errorf("the agent was told %s", told)
+	}
+}
+
+// mending puts the Issue uid where a pull request that conflicts waits to be put right.
+func (f agentsFixture) mending(uid string) {
+	f.t.Helper()
+	f.change(func(r *model.CrunchRun) {
+		t := r.Issue(uid)
+		t.Stage, t.Commit = model.CrunchMerging, "0123456789"
+		t.PR = &model.CrunchPR{URL: "https://github.com/o/r/pull/1", Number: 1, Repo: "o/r", Head: "0123456789", Conflict: true}
+	})
+}
+
+func TestAStoppingCrunchRunWaitsForAMendUnderWay(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, ref, _ := f.working("One")
+	f.mending(uid)
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+	f.change(func(r *model.CrunchRun) { f.must(r.Stop()) })
+	next := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+	if !strings.Contains(next, ref) || !strings.Contains(next, "conflicts") || strings.Contains(next, "the run is over") {
+		t.Fatalf("next:\n%s", next)
+	}
+	// The mend is looked at like first work, and has its one recovery.
+	at := time.Now()
+	f.looks(&at, 3)
+	if got := f.entry(uid); work(f, got) != model.CrunchStuck {
+		t.Fatalf("a mend without progress: %+v", got.Progress)
+	}
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadRecover, Ref: ref})
+}
+
+func TestACrunchAgentHeldAtItsFirstStartDialogUsesUpNoRecovery(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, ref, entry := f.working("One")
+	_, err := UpdateAgents(f.agents, func(list []model.AgentEntry) []model.AgentEntry {
+		for i := range list {
+			list[i].Program, list[i].SessionID, list[i].PromptFile = program.Claude, "s1", filepath.Join(t.TempDir(), "prompt-1.md")
+		}
+		return list
+	})
+	f.must(err)
+	at := time.Now()
+	f.looks(&at, 3)
+	next := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+	if !strings.Contains(next, "first-start dialog") || !strings.Contains(next, "block "+entry.Block) || strings.Contains(next, "crunch-lead recover") {
+		t.Fatalf("next:\n%s", next)
+	}
+	f.refused(model.CrunchLeadCall{Verb: model.CrunchLeadRecover, Ref: ref}, "first-start dialog")
+	if got := f.entry(uid); got.Recovered() {
+		t.Fatal("the one recovery was used up")
+	}
+}
+
+func TestAFailedCrunchRestartLeavesWhatADriveRecordedMeanwhile(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, ref, _ := f.working("One")
+	f.mending(uid)
+	_, err := UpdateAgents(f.agents, func([]model.AgentEntry) []model.AgentEntry { return nil })
+	f.must(err)
+	f.tern.startErr = errors.New("no terminal")
+	f.tern.onStart = func() {
+		f.change(func(r *model.CrunchRun) { f.must(r.Park(uid, "the person merges it", time.Now())) })
+	}
+	got := f.call(model.CrunchLeadCall{Verb: model.CrunchLeadStart, Ref: ref, Again: true, Brief: "Mend it."})
+	if got.Err == nil {
+		t.Fatalf("started: %q", got.Text)
+	}
+	if entry := f.entry(uid); entry.Stage != model.CrunchParked {
+		t.Fatalf("entry %+v", entry)
 	}
 }
 

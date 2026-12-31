@@ -1,6 +1,7 @@
 package data
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -421,16 +422,24 @@ func (c *Client) SetCrunchTeammate(ctx context.Context, uid, actor, teammate str
 	return c.patchCrunch(ctx, uid, actor, map[string]any{teammateKey: teammate})
 }
 
-// sessionKey is where kata-plugin names the session of the lead that delegated a claim, subagentKey the subagent it delegated to.
+// sessionKey is where kata-plugin names the session of the lead that delegated a claim, subagentKey the subagent it delegated to,
+// in omp's namespace; the other hosts write the same keys under their own.
 const (
 	sessionKey  = "omp.session_id"
 	subagentKey = "omp.subagent_id"
 )
 
+// delegateHosts are the namespaces kata-plugin writes its marks under for the programs that can lead a Crunch.
+var delegateHosts = []string{"omp", "claude", "codex", "pi"}
+
 // freeOfDelegate is the metadata patch that takes kata-plugin's marks of a subagent off an Issue. The plugin hands an Issue that
 // keeps them to no other subagent, and one that went with its lead takes none of them off.
 func freeOfDelegate() map[string]any {
-	return map[string]any{subagentKey: nil, "omp.delegate_session_id": nil, sessionKey: nil}
+	patch := map[string]any{}
+	for _, host := range delegateHosts {
+		patch[host+".subagent_id"], patch[host+".delegate_session_id"], patch[host+".session_id"] = nil, nil, nil
+	}
+	return patch
 }
 
 // ClearCrunchDelegate takes the marks of a subagent that is gone off uid.
@@ -625,8 +634,20 @@ func (c *Client) ReadCrunchIssue(ctx context.Context, uid string) (CrunchIssueSt
 // claimMarks reads who holds the claim from an Issue's metadata.
 func (s *CrunchIssueState) claimMarks(metadata map[string]any) {
 	s.Teammate, _ = metadata[teammateKey].(string)
-	s.Session, _ = metadata[sessionKey].(string)
-	s.Subagent, _ = metadata[subagentKey].(string)
+	// kata-plugin makes the teammate of the subagent's name where its host has one, else of its id. An Issue may keep the
+	// marks of an earlier host, so those the teammate is made of win.
+	s.Session, s.Subagent = "", ""
+	for _, host := range delegateHosts {
+		id, _ := metadata[host+".subagent_id"].(string)
+		if id == "" {
+			continue
+		}
+		name, _ := metadata[host+".subagent_name"].(string)
+		session, _ := metadata[host+".session_id"].(string)
+		if made := cmp.Or(name, id); s.Subagent == "" || crunchMadeOf(s.Teammate, made) {
+			s.Session, s.Subagent = session, made
+		}
+	}
 }
 
 func derefTime(t *time.Time) time.Time {

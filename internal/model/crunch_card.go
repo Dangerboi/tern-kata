@@ -542,11 +542,11 @@ func crunchStateSet(m Model, msg CrunchStateSet) (Model, []Cmd) {
 	ref := m.RefOf(msg.IssueRef)
 	switch {
 	case !msg.Stop:
-		return m.say("Paused the Crunch run " + ref + "."), nil
+		return m.say("Paused the Crunch run " + ref + "." + msg.MergeUnderWay()), nil
 	case msg.Ended:
 		return m.say("Stopped the Crunch run " + ref + ": it has ended."), nil
 	}
-	return m.say("Stopping the Crunch run " + ref + ": the Issues being worked finish first."), nil
+	return m.say("Stopping the Crunch run " + ref + ": the Issues being worked finish first." + msg.MergeUnderWay()), nil
 }
 
 // driveCrunch asks for a DriveCrunch at the moments driveTeams does, one at a time. A relay (probe false) drives only a Pane that

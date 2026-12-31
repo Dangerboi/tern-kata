@@ -433,11 +433,32 @@ func TestCrunchCountsASquashedPullRequestOfAnEarlierRunAsMerged(t *testing.T) {
 	}
 	f.gh.view = map[string]any{"state": "MERGED", "headRefOid": sha, "baseRefName": f.base}
 
-	f.change(func(r *model.CrunchRun) { r.Flags.PR = false })
-	if merged() || len(f.gh.calls) != 0 {
-		t.Fatalf("without --pr only git is asked: %v", f.gh.calls)
+	// A plain run looks the pull request up too, and writes nothing to GitHub.
+	f.change(func(r *model.CrunchRun) { r.Flags.PR, r.MergeRepo, r.BaseRemote, r.BaseBranch = false, "", "", "" })
+	candidate := func() model.CrunchCandidate {
+		t.Helper()
+		issues, err := f.gateway.crunchIssues(f.ctx, f.record())
+		f.must(err)
+		return issues[slices.IndexFunc(issues, func(c model.CrunchCandidate) bool { return c.UID == uid })]
 	}
-	f.change(func(r *model.CrunchRun) { r.Flags.PR, r.MergeRepo = true, "other/repo" })
+	f.gh.loggedOut = true
+	if c := candidate(); c.Merged || !strings.Contains(c.Unreadable, "`gh` cannot tell") {
+		t.Fatalf("without gh: %+v", c)
+	}
+	f.gh.loggedOut = false
+	f.gateway.prSeen.seen = nil
+	if c := candidate(); !c.Merged || !c.Unpulled || c.Unreadable != "" {
+		t.Fatalf("merged on GitHub: %+v", c)
+	}
+	for _, args := range f.gh.calls {
+		if verb := args[0] + " " + args[1]; verb != "repo view" && verb != "pr view" {
+			t.Fatalf("a plain run only reads: %v", args)
+		}
+	}
+	f.gateway.prSeen.seen, f.gh.calls = nil, nil
+	f.change(func(r *model.CrunchRun) {
+		r.Flags.PR, r.MergeRepo, r.BaseRemote, r.BaseBranch = true, "other/repo", "origin", f.base
+	})
 	if merged() || f.gh.call("pr view") != nil {
 		t.Fatalf("a pull request of another repository was asked about: %v", f.gh.calls)
 	}

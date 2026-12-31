@@ -284,6 +284,10 @@ func setCrunchState(stop bool, run model.CrunchRun, workspace string, send func(
 			line += " Agents still at work are waited for."
 		}
 	}
+	// An ended run has nothing under way.
+	if !set.Ended {
+		line += set.MergeUnderWay()
+	}
 	_, err := fmt.Fprintln(out, line)
 	return err
 }

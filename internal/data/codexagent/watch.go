@@ -56,6 +56,13 @@ func Watch(ctx context.Context, agent Agent) {
 			return out, err == nil
 		}, func(m Message) { state.Outbox = append(state.Outbox, m) })
 		follower.cursor = state.Cursor
+		if c := agent.Crunch; c != nil && c.Worker != "" {
+			// A replaced lead is learned also while the agent writes nothing to its session file.
+			follower.CurrentCoordinator = func() string {
+				out, _ := agent.run(ctx, c.Bin, "crunch-lead", "activity", "--agent", c.Worker)
+				return strings.TrimSpace(out)
+			}
+		}
 		// What an earlier run left waiting goes first.
 		follower.Read()
 		lines = make(chan string)

@@ -369,7 +369,7 @@ An agent whose command is `codex` cannot listen, so `tern-kata agent` stays besi
 - **The prompt is visible**: it is an argument of the running `codex`, which other users of the machine can read in the process list. It names the Issue and its title, not its text.
 - **On Windows**: Codex starts as any other program, with `@<prompt file>` and nothing added.
 - **Approvals and questions**: Codex records an open one nowhere tern-kata can read, and the Agent card of a waiting Codex agent says so. A usage limit or a login error is shown.
-- **Sandbox**: your Codex settings apply. Under a sandbox without network access, Codex asks you to approve the agent's `kata` commands.
+- **Sandbox**: your Codex settings apply. Under a sandbox without network access, Codex asks you to approve the agent's `kata` commands. With network access allowed, `workspace-write` can still stop them ("store daemon is running in another PID namespace"): the agent then needs `danger-full-access` or your approval.
 
 ### Teams
 
