@@ -1229,6 +1229,11 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 				return err
 			}
 		}
+		if before.LeadBlock != "" && before.LeadBlock != run.LeadBlock {
+			if err := k.ClearCrunchDelegate(ctx, t.UID, run.Claimant()); err != nil {
+				return err
+			}
+		}
 		// The claim says whose it is by teammate too, and a new lead has another one.
 		if err := k.SetCrunchTeammate(ctx, t.UID, run.Claimant(), run.LeadTeammate); err != nil {
 			return err

@@ -410,6 +410,17 @@ func (c *Client) SetCrunchTeammate(ctx context.Context, uid, actor, teammate str
 	return c.patchCrunch(ctx, uid, actor, map[string]any{teammateKey: teammate})
 }
 
+// freeOfDelegate is the metadata patch that takes kata-plugin's marks of a subagent off an Issue. The plugin hands an Issue that
+// keeps them to no other subagent, and one that went with its lead takes none of them off.
+func freeOfDelegate() map[string]any {
+	return map[string]any{"omp.subagent_id": nil, "omp.delegate_session_id": nil}
+}
+
+// ClearCrunchDelegate takes the marks of a subagent that is gone off uid.
+func (c *Client) ClearCrunchDelegate(ctx context.Context, uid, actor string) error {
+	return c.patchCrunch(ctx, uid, actor, freeOfDelegate())
+}
+
 // ReleaseCrunchIssue gives up actor's claim on uid, with the teammate that held it. Another owner's claim stays.
 func (c *Client) ReleaseCrunchIssue(ctx context.Context, uid, actor string) error {
 	shown, err := c.crunchShow(ctx, uid)
@@ -427,7 +438,9 @@ func (c *Client) ReleaseCrunchIssue(ctx context.Context, uid, actor string) erro
 		return daemonError(err)
 	}
 	// Left behind, it would keep the next session from taking the Issue.
-	return c.patchCrunch(ctx, uid, actor, map[string]any{teammateKey: nil})
+	patch := freeOfDelegate()
+	patch[teammateKey] = nil
+	return c.patchCrunch(ctx, uid, actor, patch)
 }
 
 // ReopenCrunchIssue reopens uid.

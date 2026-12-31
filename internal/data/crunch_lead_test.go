@@ -778,3 +778,24 @@ func TestACrunchAnswerThatLeavesNothingToChangeClosesTheWorkSetAside(t *testing.
 		t.Fatalf("entry %+v", got)
 	}
 }
+
+func TestANewCrunchLeadTakesTheSubagentMarksOfTheOneBeforeOff(t *testing.T) {
+	f := newLeadFixture(t, model.CrunchFlags{})
+	uid, ref, _ := f.started("One", model.CrunchAgentCloses)
+	f.must(f.client.patchCrunch(f.ctx, uid, "tester", map[string]any{"omp.subagent_id": "Crunch-one", "omp.delegate_session_id": "omp:s"}))
+	marks := func() []any {
+		shown, err := f.client.crunchShow(f.ctx, uid)
+		f.must(err)
+		return []any{shown.Issue.Metadata["omp.subagent_id"], shown.Issue.Metadata["omp.delegate_session_id"]}
+	}
+	// The same lead printing the brief again may still have its subagent.
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadStart, Ref: ref, Again: true})
+	if got := marks(); got[0] != "Crunch-one" {
+		t.Fatalf("same lead: %v", got)
+	}
+	f.change(func(r *model.CrunchRun) { r.LeadBlock = "8" })
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadStart, Ref: ref, Again: true})
+	if got := marks(); got[0] != nil || got[1] != nil {
+		t.Errorf("new lead: %v", got)
+	}
+}
