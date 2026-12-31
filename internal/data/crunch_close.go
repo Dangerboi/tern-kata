@@ -34,7 +34,7 @@ type crunchVerdict struct {
 func (g *Gateway) judgeCrunchClose(ctx context.Context, run model.CrunchRun, issue model.CrunchIssue, state CrunchIssueState, tests []string) (crunchVerdict, error) {
 	v := crunchVerdict{ByPerson: state.ClosedBy == ""}
 	// Another actor that took the Issue closed it as its own work, which is not the run's to question.
-	v.ByPerson = v.ByPerson || state.Owner != "" && state.Owner != run.Actor
+	v.ByPerson = v.ByPerson || state.Owner != "" && state.Owner != run.Claimant()
 	dir := crunchDir(run, issue)
 	start := cmp.Or(issue.StartCommit, issue.Base)
 	head := ""
@@ -162,12 +162,15 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 			return err
 		}
 		// The close may have dropped the claim.
-		claimed, owner, err := c.ClaimCrunchIssue(ctx, issue.UID, run.Actor)
-		taken = !claimed && owner != "" && owner != run.Actor
+		claimed, owner, err := c.ClaimCrunchIssue(ctx, issue.UID, run.Claimant())
+		if err != nil {
+			return err
+		}
+		taken = !claimed && owner != "" && owner != run.Claimant()
 		if taken {
 			return restoreCrunchVerify(ctx, c, run.Actor, issue)
 		}
-		return err
+		return c.SetCrunchTeammate(ctx, issue.UID, run.Claimant(), run.LeadTeammate)
 	}); err != nil {
 		return run, err
 	}

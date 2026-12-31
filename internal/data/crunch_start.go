@@ -132,6 +132,19 @@ func crunchRefusal(settings AgentSettings, actor string) string {
 	return ""
 }
 
+// crunchLeadActor is the actor the lead of a new run writes as. A daemon that verifies actors takes no agent's word for one.
+func (g *Gateway) crunchLeadActor(ctx context.Context, cmd model.StartCrunch, settings AgentSettings) string {
+	if settings.Actor == "" || settings.Actor == cmd.Actor {
+		return cmd.Actor
+	}
+	if g.locate != nil {
+		if verified, err := ReadVerifiedSenders(ctx, g.locate, cmd.Workspace); err == nil && verified {
+			return cmd.Actor
+		}
+	}
+	return settings.Actor
+}
+
 // startCrunch starts a run in the Project, or resumes its paused one (see model.StartCrunch).
 func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.CrunchStarted {
 	failed := func(err error) model.CrunchStarted { return model.CrunchStarted{Err: err} }
@@ -174,14 +187,14 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 	case found:
 		out.Existing = &have
 	default:
-		out = g.newCrunch(ctx, cmd, path, daemonUID, daemonName)
+		out = g.newCrunch(ctx, cmd, path, daemonUID, daemonName, g.crunchLeadActor(ctx, cmd, cfg.For(cmd.ProjectName)))
 	}
 	runs, err = ReadCrunchRuns(path)
 	out.Runs, out.Err = runs, cmp.Or(out.Err, err)
 	return out
 }
 
-func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, daemonUID, daemonName string) model.CrunchStarted {
+func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, daemonUID, daemonName, leadActor string) model.CrunchStarted {
 	failed := func(err error) model.CrunchStarted { return model.CrunchStarted{Err: err} }
 	site, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
 	if err != nil {
@@ -197,7 +210,7 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 		return failed(err)
 	}
 	now := g.now().UTC().Truncate(time.Second)
-	run := model.CrunchRun{IssueUID: uid, IssueRef: ref, ProjectID: cmd.ProjectID, Project: cmd.ProjectName, Actor: cmd.Actor, Flags: cmd.Flags,
+	run := model.CrunchRun{LeadActor: leadActor, IssueUID: uid, IssueRef: ref, ProjectID: cmd.ProjectID, Project: cmd.ProjectName, Actor: cmd.Actor, Flags: cmd.Flags,
 		State: model.CrunchRunning, Checkout: site.dir, CheckoutBefore: before, CheckoutUnread: changesErr != nil, StartedAt: now,
 		LeadSeen: &now, LeadStarting: &now, DaemonUID: daemonUID, DaemonName: daemonName}
 	if err := AddCrunchRun(path, run); err != nil {

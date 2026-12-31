@@ -144,9 +144,9 @@ run_uid=$(show "$run" | jq -r '.issue.uid')
 has "$out" "$run_uid" "$tmp/bin/tern-kata" "$ws"
 
 verb next
-has "$out" "Prepare these" "smoke#$alpha Alpha" "smoke#$bravo Bravo" "smoke#$charlie Charlie"
-lacks "$out" "smoke#$delta"
-lacks "$out" "smoke#$echo_"
+has "$out" "Prepare these" "$alpha Alpha" "$bravo Bravo" "$charlie Charlie"
+lacks "$out" "$delta"
+lacks "$out" "$echo_"
 design() { # design <file>: a design that changes that file, written for the lead
   printf '# Current code\n\nA demo repository.\n\n## Files\n\n- %s\n\n## Change\n\nAdd the file.\n\n## Acceptance\n\nThe file exists.\n\n## Blockers\n\nNone beyond the Issue links.\n\n## Open questions\n\nNone.\n' "$1" >"$tmp/$1.design.md"
 }
@@ -256,7 +256,7 @@ started=$(cli crunch --background)
 run=$(sed -n 's/.*Started Crunch on \(smoke#[a-z0-9]*\):.*/\1/p' <<<"$started")
 next_lead 2
 verb next
-has "$out" "smoke#$foxtrot Foxtrot"
+has "$out" "$foxtrot Foxtrot"
 design foxtrot.txt
 verb "prepared smoke#$foxtrot --files foxtrot.txt --design-file $tmp/foxtrot.txt.design.md"
 verb next

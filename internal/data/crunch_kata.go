@@ -31,6 +31,8 @@ const (
 	needsReviewLabel  = "needs-review"
 	// crunchTeammate marks the comments a run writes, so that they never read as the person's.
 	crunchTeammate = "crunch"
+	// teammateKey is the metadata that names the teammate holding a claim.
+	teammateKey = "teammate"
 )
 
 // EvidenceConfirmedClaim cites a claim comment another agent confirmed, which kata asks of a close under `verify.required`.
@@ -399,7 +401,16 @@ func (c *Client) ClaimCrunchIssue(ctx context.Context, uid, actor string) (claim
 	return r.JSON200.Changed, derefString(r.JSON200.Issue.Owner), nil
 }
 
-// ReleaseCrunchIssue gives up actor's claim on uid. Another owner's claim stays.
+// SetCrunchTeammate says which teammate of actor holds uid's claim: kata-plugin passes a claim on to a subagent only from the
+// teammate that holds it.
+func (c *Client) SetCrunchTeammate(ctx context.Context, uid, actor, teammate string) error {
+	if teammate == "" {
+		return nil
+	}
+	return c.patchCrunch(ctx, uid, actor, map[string]any{teammateKey: teammate})
+}
+
+// ReleaseCrunchIssue gives up actor's claim on uid, with the teammate that held it. Another owner's claim stays.
 func (c *Client) ReleaseCrunchIssue(ctx context.Context, uid, actor string) error {
 	shown, err := c.crunchShow(ctx, uid)
 	if err != nil {
@@ -412,7 +423,11 @@ func (c *Client) ReleaseCrunchIssue(ctx context.Context, uid, actor string) erro
 	_, err = c.UnassignIssueWithResponse(ctx, &g.UnassignIssueRequestOptions{
 		PathParams: &g.UnassignIssuePath{ProjectID: shown.Issue.ProjectID, Ref: uid},
 		Body:       &g.UnassignIssueBody{Actor: &actor}, Header: &g.UnassignIssueHeaders{IfMatch: &tag}})
-	return daemonError(err)
+	if err != nil {
+		return daemonError(err)
+	}
+	// Left behind, it would keep the next session from taking the Issue.
+	return c.patchCrunch(ctx, uid, actor, map[string]any{teammateKey: nil})
 }
 
 // ReopenCrunchIssue reopens uid.

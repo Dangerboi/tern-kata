@@ -199,7 +199,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 	if len(handed) > 0 {
 		if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 			for uid, commit := range handed {
-				done, err := c.closeMergedCrunchIssue(ctx, uid, run.Actor, commit, g.now())
+				done, err := c.closeMergedCrunchIssue(ctx, uid, run.Actor, run.Claimant(), commit, g.now())
 				// A close kata refuses (it wants a confirmation, say) leaves the Issue with the person; only silence is an error.
 				if err != nil && (ctx.Err() != nil || DaemonUnreachable(err) || unreachable(err)) {
 					return err
@@ -228,7 +228,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 				}
 				states[t.UID] = state
 				// An Issue another actor took leaves the run open, with verify.required as it was.
-				if state.Status == "open" && state.Owner != "" && state.Owner != run.Actor {
+				if state.Status == "open" && state.Owner != "" && state.Owner != run.Claimant() {
 					if err := restoreCrunchVerify(ctx, c, run.Actor, t); err != nil {
 						return err
 					}
@@ -283,13 +283,13 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 				sign := cmp.Or(t.StartSign, r.LeadSeen)
 				switch {
 				case sign != nil && !crunchAged(now, *sign, model.TeamPendingMaxAge):
-				case state.Owner == r.Actor:
+				case state.Owner == r.Claimant():
 					err = r.Begin(t.UID, model.CrunchBegin{}, now)
 					t.StartSign = nil
 				default:
 					err = r.Unclaim(t.UID)
 				}
-			case state.Owner != "" && state.Owner != r.Actor:
+			case state.Owner != "" && state.Owner != r.Claimant():
 				err = r.Pass(t.UID, now)
 			}
 			if err != nil {
@@ -317,7 +317,7 @@ func (g *Gateway) judgeClosed(ctx context.Context, run model.CrunchRun, t model.
 // needs-review and the attention signal. The finished mark stays, as closed, so that a checkout that lacks the commit still knows
 // to wait for it. done is false, with nothing written, while the Issue is another actor's, the person has asked for changes, or
 // it was closed as something else. Calling it again is harmless.
-func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, commit string, at time.Time) (done bool, err error) {
+func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, claimant, commit string, at time.Time) (done bool, err error) {
 	shown, err := c.crunchShow(ctx, uid)
 	if _, gone := errors.AsType[errNoSuchIssue](err); gone {
 		return false, nil
@@ -328,7 +328,7 @@ func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, commit 
 	mark := crunchMark(shown.Issue.Metadata)
 	if shown.Issue.Status == "open" {
 		owner := derefString(shown.Issue.Owner)
-		if owner != "" && owner != actor || mark == nil || crunchChangesAsked(shown, mark) {
+		if owner != "" && owner != claimant || mark == nil || crunchChangesAsked(shown, mark) {
 			return false, nil
 		}
 		if err := c.CloseCrunchIssue(ctx, uid, actor, []model.CloseEvidence{{Kind: model.EvidenceCommit, Value: commit}}); err != nil {

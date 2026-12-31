@@ -391,7 +391,7 @@ func (g *Gateway) letGoCrunch(ctx context.Context, runUID, uid, reason, question
 		return g.letGoCrunch(ctx, runUID, uid, reason, question)
 	}
 	// An Issue the run does not hold and somebody owns is theirs: nothing on it changes.
-	ours := state.Status == "open" && (state.Owner == "" || held && state.Owner == run.Actor)
+	ours := state.Status == "open" && (state.Owner == "" || held && state.Owner == run.Claimant())
 	worked := held && crunchWorked(ctx, t)
 
 	var message string
@@ -431,7 +431,7 @@ func (g *Gateway) letGoCrunch(ctx context.Context, runUID, uid, reason, question
 			return errCrunchUnchanged
 		case state.Status != "open" && current.Stage.Held():
 			return r.Close(uid, "", now)
-		case state.Owner != "" && state.Owner != r.Actor && current.Stage.Held():
+		case state.Owner != "" && state.Owner != r.Claimant() && current.Stage.Held():
 			return r.Pass(uid, now)
 		case worked && question == "":
 			return r.HandOver(uid, reason, "", false, now)
