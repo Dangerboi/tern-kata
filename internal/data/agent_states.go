@@ -159,7 +159,7 @@ func (g *Gateway) agentStates(ctx context.Context, agentsFile string, entries []
 	}
 	listings, err := g.windowListings(ctx)
 	if err != nil {
-		return states, nil
+		return states, nil //nolint:nilerr // the saved states stand while Tern cannot list its windows
 	}
 	said, failed := daemonStates(ctx, listings, entries)
 	held, exited, asleep := map[string]bool{}, map[string]bool{}, map[string]bool{}
