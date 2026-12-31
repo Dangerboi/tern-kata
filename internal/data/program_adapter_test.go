@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -22,6 +23,20 @@ func TestOnlyOmpIsInterruptedAsOmp(t *testing.T) {
 	for p, omp := range map[program.Program]bool{"": true, program.Omp: true, program.Claude: false, program.Other: false} {
 		if _, got := g.adapterFor(p).(ompAdapter); got != omp {
 			t.Errorf("adapter of %q is omp's: %t, want %t", p, got, omp)
+		}
+	}
+}
+
+// Escape ends a turn of every program tern-kata can interrupt and keeps its session.
+func TestEveryInterruptibleProgramIsSentEscape(t *testing.T) {
+	for _, p := range []program.Program{program.Claude, program.Pi, program.Codex, program.Omp} {
+		var sent []string
+		g := &Gateway{runTern: func(_ context.Context, args []string) ([]byte, error) {
+			sent = args
+			return []byte("{}"), nil
+		}}
+		if err := g.adapterFor(p).interrupt(t.Context(), "7"); err != nil || !slices.Contains(sent, "escape") {
+			t.Errorf("%s: sent %q, %v", p, sent, err)
 		}
 	}
 }

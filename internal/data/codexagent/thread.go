@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // isRollout tells a session file of Codex from any other open file.
@@ -39,16 +40,44 @@ func threadOf(path string) string {
 	return meta.Payload.ID
 }
 
-// newestThread is the thread, and its session file, of the newest conversation among the session files a process tree holds open. Codex keeps the one
-// it left with /new open too, and the file's name begins with when it was made.
+// newestThread is the thread, and its session file, of the conversation written last among the session files at paths. Codex
+// keeps the one it left with /new or /resume open too, and the one a person is in is the one it writes, however old it is. Two
+// written at the same time go by the name, which begins with when the file was made.
 func newestThread(paths []string) (thread, rollout string) {
-	newest := ""
+	var written time.Time
 	for _, p := range paths {
-		if base := filepath.Base(p); isRollout(p) && base > newest {
-			if id := threadOf(p); id != "" {
-				thread, rollout, newest = id, p, base
-			}
+		if !isRollout(p) {
+			continue
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		at := info.ModTime()
+		if thread != "" && (at.Before(written) || at.Equal(written) && filepath.Base(p) < filepath.Base(rollout)) {
+			continue
+		}
+		if id := threadOf(p); id != "" {
+			thread, rollout, written = id, p, at
 		}
 	}
 	return thread, rollout
+}
+
+// nearestThread walks the process tree from root a level at a time and takes the thread of the nearest processes that hold one:
+// those are the agent's Codex, and one its shell started sits deeper. open lists the files a process holds.
+func nearestThread[P comparable](root P, children map[P][]P, open func(P) []string) (thread, rollout string) {
+	for level := []P{root}; len(level) > 0; {
+		var paths []string
+		var next []P
+		for _, id := range level {
+			paths = append(paths, open(id)...)
+			next = append(next, children[id]...)
+		}
+		if thread, rollout := newestThread(paths); thread != "" {
+			return thread, rollout
+		}
+		level = next
+	}
+	return "", ""
 }

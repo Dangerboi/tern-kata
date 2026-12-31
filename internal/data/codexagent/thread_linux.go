@@ -30,24 +30,15 @@ func openThread(pid int) (thread, rollout string) {
 			}
 		}
 	}
-	// The nearest process that holds one is the agent's Codex: one its shell started sits deeper.
-	for level := []int{pid}; len(level) > 0; {
+	return nearestThread(pid, children, func(id int) []string {
 		var paths []string
-		var next []int
-		for _, id := range level {
-			dir := "/proc/" + strconv.Itoa(id) + "/fd/"
-			fds, _ := os.ReadDir(dir)
-			for _, fd := range fds {
-				if path, err := os.Readlink(dir + fd.Name()); err == nil && isRollout(path) {
-					paths = append(paths, path)
-				}
+		dir := "/proc/" + strconv.Itoa(id) + "/fd/"
+		fds, _ := os.ReadDir(dir)
+		for _, fd := range fds {
+			if path, err := os.Readlink(dir + fd.Name()); err == nil && isRollout(path) {
+				paths = append(paths, path)
 			}
-			next = append(next, children[id]...)
 		}
-		if thread, rollout := newestThread(paths); thread != "" {
-			return thread, rollout
-		}
-		level = next
-	}
-	return "", ""
+		return paths
+	})
 }

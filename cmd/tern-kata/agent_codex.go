@@ -24,7 +24,9 @@ const codexWatchEnd = 3 * time.Second
 // is recorded and what it must hear is queued for it (codexagent.Watch). It ends as Codex ended and returns only when Codex could
 // not be run. promptFile is the prompt the start named, "" when it named none.
 func runCodex(plan LaunchPlan, environ []string, promptFile string) error {
-	operands, err := codexOperands(plan.Operands, promptFile)
+	env := launchEnv(plan, environ)
+	listens := promptFile != "" && codexAgent(plan, env, "", 0, promptFile).Listens
+	operands, err := codexOperands(plan.Operands, promptFile, listens)
 	if err != nil {
 		return subcommandError{fmt.Errorf("agent: %w", err)}
 	}
@@ -32,12 +34,11 @@ func runCodex(plan LaunchPlan, environ []string, promptFile string) error {
 	if err != nil {
 		return subcommandError{err}
 	}
-	env := launchEnv(plan, environ)
 	cmd := exec.Command(path, operands[1:]...)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// The terminal sends Ctrl+C, a hangup and the like to Codex too, which decides what they mean; this process must only outlive
-	// it. A signal sent to this process alone to end it is handed on.
+	// it. A terminate or a hangup, which may be sent to this process alone, is handed on.
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	if err := cmd.Start(); err != nil {
@@ -75,8 +76,9 @@ func runCodex(plan LaunchPlan, environ []string, promptFile string) error {
 // inside a turn waits for ever.
 const codexTurnNote = "\nMessages and notices reach you only between your turns: never wait or sleep inside a turn for one. End your turn and it arrives.\n"
 
-// codexOperands puts the prompt itself where the start's `@<prompt file>` word stands: Codex reads that word as the prompt.
-func codexOperands(operands []string, promptFile string) ([]string, error) {
+// codexOperands puts the prompt itself where the start's `@<prompt file>` word stands: Codex reads that word as the prompt. An
+// agent that listens is also told when messages reach it.
+func codexOperands(operands []string, promptFile string, listens bool) ([]string, error) {
 	last := len(operands) - 1
 	if promptFile == "" || operands[last] != "@"+promptFile {
 		return operands, nil
@@ -85,7 +87,10 @@ func codexOperands(operands []string, promptFile string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the prompt: %w", err)
 	}
-	return append(operands[:last:last], "--", string(prompt)+codexTurnNote), nil
+	if listens {
+		prompt = append(prompt, codexTurnNote...)
+	}
+	return append(operands[:last:last], "--", string(prompt)), nil
 }
 
 // codexAgent says who the agent in env is, for its watcher.

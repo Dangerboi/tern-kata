@@ -59,13 +59,140 @@ test("a refused message is held, said so, and given after a later turn; a questi
   expect(shown[0]).toContain("hello");
   expect(state.held).toBeUndefined();
 
+  // A second permission stays beside the first, and another call that finishes closes neither.
   await fire("classic.PermissionRequest", { tool_name: "Bash", tool_input: { command: "rm x" } });
-  expect(state.question).toBe("Bash: rm x");
-  await fire("classic.PostToolUse", {});
+  await fire("classic.PermissionRequest", { tool_name: "Write", tool_input: { file_path: "/a" } });
+  await fire("classic.PostToolUse", { tool_name: "Read", tool_input: { file_path: "/b" } });
+  expect(state.question).toBe("Bash: rm x\nWrite: /a");
+  expect(state.ask).toBe("waiting for approval: Bash");
+  await fire("classic.PostToolUse", { tool_name: "Bash", tool_input: { command: "rm x" } });
+  expect(state.question).toBe("Write: /a");
+  expect(state.ask).toBe("waiting for approval: Write");
+  await fire("turn.complete", {});
   expect(state.question).toBeUndefined();
+  expect(state.ask).toBeUndefined();
+
+  await fire("classic.SessionStart", { session_id: "after-clear", transcript_path: "/t.jsonl" });
+  expect([state.session, state.transcript]).toEqual(["after-clear", "/t.jsonl"]);
 
   await fire("classic.StopFailure", { error: "rate_limit", last_assistant_message: "You've hit your limit" });
   expect(state.error).toEqual({ status: 429, message: "You've hit your limit" });
   await fire("turn.start", {});
   expect(state.error).toBeUndefined();
+});
+
+/** The plugin over a stand-in engine; each call loads its own copy, whose module state is one session's. */
+async function session(name: string, inbox: () => unknown[]) {
+  const copy = mkdtempSync(join(dir, name));
+  cpSync(join(dir, "register.ts"), join(copy, "register.ts"));
+  cpSync(join(dir, "follow.ts"), join(copy, "follow.ts"));
+  const { register } = await import(join(copy, "register.ts"));
+  const hooks = new Map<string, Hook>();
+  register((event: string, ...rest: unknown[]) => hooks.set(event, rest.at(-1) as Hook), {});
+  const submitted: string[] = [];
+  const timers: Array<() => void> = [];
+  const session = { submitted, state: {} as Record<string, unknown>, refusing: false, spawns: 0, fire, fireTimers };
+  const env: Record<string, string> = { KATA_INBOX_USER: ADDRESS, KATA_REF: "demo#ab12", TERN_KATA_CLAUDE_STATE: "/state/s.json" };
+  const $ = {
+    env: { get: async (key: string) => env[key] },
+    fs: { write: async (_: string, text: string) => void (session.state = JSON.parse(text)) },
+    // Slow, so that two starts can be under way at once.
+    session: { cwd: async () => (await Bun.sleep(2), "/work") },
+    clock: {
+      now: async () => 0,
+      after: (_: number, fn: () => void) => {
+        timers.push(fn);
+        return { cancel() {} };
+      },
+    },
+    process: {
+      spawn: () => {
+        session.spawns++;
+        return (async function* () {
+          await new Promise(() => {});
+        })();
+      },
+      run: async (argv: string[]) => ({
+        exitCode: 0,
+        stdout: JSON.stringify(argv[1] === "inbox" ? { requests: inbox() } : { reset_required: true }),
+      }),
+    },
+    prompt: {
+      submit: async ({ text }: { text: string }) => {
+        if (session.refusing) return { drop: "stopped" };
+        submitted.push(text);
+        return { text };
+      },
+    },
+  };
+  async function fire(event: string, e: unknown) {
+    await hooks.get(event)!($, e, async () => ({}));
+    // A start reads the working directory before it follows.
+    if (event === "session.start") await Bun.sleep(10);
+    await settle();
+  }
+  async function fireTimers() {
+    for (const fn of timers.splice(0)) fn();
+    await settle();
+  }
+  return session;
+}
+
+const slot = { ref: "ab12", from: "dana", message: "hello" };
+const row = (text: string) => ({ message: { type: "attachment", content: [{ type: "text", text: `while you were working:\n${text}\n` }] } });
+
+test("a message accepted and never shown goes again after the turn, once; one a row carried does not", async () => {
+  const s = await session("unseen-", () => [slot]);
+  await s.fire("session.start", {});
+  expect(s.submitted).toHaveLength(1);
+  await s.fire("turn.complete", {});
+  await s.fireTimers();
+  expect(s.submitted).toHaveLength(2);
+  await s.fire("turn.complete", {});
+  await s.fireTimers();
+  expect(s.submitted).toHaveLength(2);
+
+  const shown = await session("shown-", () => [slot]);
+  await shown.fire("session.start", {});
+  await shown.fire("session.append", row(shown.submitted[0]!));
+  await shown.fire("turn.complete", {});
+  await shown.fireTimers();
+  expect(shown.submitted).toHaveLength(1);
+});
+
+test("a message queued behind a turn is not sent again while the turn it starts runs", async () => {
+  const s = await session("queued-", () => [slot]);
+  await s.fire("session.start", {});
+  await s.fire("turn.complete", {});
+  await s.fire("turn.start", {});
+  await s.fireTimers();
+  expect(s.submitted).toHaveLength(1);
+});
+
+test("/clear keeps the follower and what it holds, so a held message arrives once", async () => {
+  const s = await session("clear-", () => [slot]);
+  s.refusing = true;
+  await s.fire("session.start", {});
+  await s.fire("session.end", { reason: "clear" });
+  await s.fire("session.start", {});
+  s.refusing = false;
+  await s.fire("turn.complete", {});
+  expect(s.submitted).toHaveLength(1);
+  expect(s.spawns).toBe(1);
+});
+
+test("two session starts at once make one follower", async () => {
+  const s = await session("twice-", () => []);
+  await Promise.all([s.fire("session.start", {}), s.fire("session.start", {})]);
+  expect(s.spawns).toBe(1);
+});
+
+test("a tool that runs beside an open question leaves it; the allowed call closes its own", async () => {
+  const s = await session("questions-", () => []);
+  await s.fire("session.start", {});
+  await s.fire("classic.PermissionRequest", { tool_name: "Bash", tool_input: { command: "rm x" } });
+  await s.fire("tool.run", { tool: "Read", file_path: "b.go" });
+  expect(s.state.question).toBe("Bash: rm x");
+  await s.fire("tool.run", { tool: "Bash", command: "rm x" });
+  expect(s.state.question).toBeUndefined();
 });

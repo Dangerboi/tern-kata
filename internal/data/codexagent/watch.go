@@ -3,8 +3,12 @@ package codexagent
 import (
 	"bufio"
 	"context"
+	"errors"
 	"os/exec"
+	"slices"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 )
 
@@ -35,50 +39,58 @@ const (
 // the agent's.
 func Watch(ctx context.Context, agent Agent) {
 	state := LoadState(agent.PromptFile)
-	var outbox []Message
 	var follower *Follower
 	var lines chan string
 	if agent.Listens {
 		follower = NewFollower(agent.Config, state.Delivered, time.Now(), func(args ...string) (string, bool) {
 			out, err := agent.run(ctx, "kata", args...)
 			return out, err == nil
-		}, func(m Message) { outbox = append(outbox, m) })
+		}, func(m Message) { state.Outbox = append(state.Outbox, m) })
 		follower.cursor = state.Cursor
+		waiting := state.Outbox
+		state.Outbox = nil
 		follower.Read()
+		// What an earlier run left waiting goes first, without a slot's message the Issue has since dropped or replaced.
+		waiting = slices.DeleteFunc(waiting, func(m Message) bool {
+			return m.Ref != "" && follower.Delivered()[m.Ref].Value != m.Value
+		})
+		state.Outbox = append(waiting, state.Outbox...)
 		lines = make(chan string)
 		go agent.stream(ctx, follower.Cursor(), lines)
+	}
+	// save writes what was heard, what still waits and how far the stream was read, together.
+	save := func() {
+		if follower != nil {
+			state.Cursor, state.Delivered = follower.Cursor(), follower.Delivered()
+		}
+		state.save(agent.PromptFile)
 	}
 	saved := ""
 	// look finds the thread, which the agent has only after its first message and changes with /new, and hands on what waits.
 	look := func() {
 		if thread, rollout := openThread(agent.PID); thread != "" && thread != state.Thread {
 			state.Thread, state.Rollout = thread, rollout
-			state.save(agent.PromptFile)
+			save()
 		}
 		if state.Thread == "" {
+			save()
 			return
 		}
 		if state.Thread != saved && agent.SaveThread(state.Thread) {
 			saved = state.Thread
 		}
-		for len(outbox) > 0 {
-			m := outbox[0]
-			// The message is one argument of its own, never a shell's to read. Success means Codex stored it, so only then is
-			// its slot remembered as delivered; the slot itself stays until the agent, having read it, clears it.
-			if _, err := agent.run(ctx, agent.Program, "queue", "--thread="+state.Thread, "--message="+m.Text); err != nil {
-				return
+		for len(state.Outbox) > 0 {
+			// Success means Codex stored the message; the slot itself stays until the agent, having read it, clears it.
+			err := agent.queue(ctx, state.Thread, state.Outbox[0].Text)
+			if errors.Is(err, errUndeliverable) {
+				state.Undeliverable++
+			} else if err != nil {
+				break
 			}
-			outbox = outbox[1:]
-			if m.Ref != "" {
-				state.Delivered[m.Ref] = m.Record
-				state.save(agent.PromptFile)
-			}
+			state.Outbox = state.Outbox[1:]
+			save()
 		}
-		// The cursor moves only with nothing waiting, so that a killed agent reads again what was never queued.
-		if follower != nil && follower.Cursor() != state.Cursor {
-			state.Cursor = follower.Cursor()
-			state.save(agent.PromptFile)
-		}
+		save()
 	}
 	tick := time.NewTicker(lookEvery)
 	defer tick.Stop()
@@ -87,16 +99,34 @@ func Watch(ctx context.Context, agent Agent) {
 		case <-ctx.Done():
 			return
 		case line := <-lines:
+			queued := len(state.Outbox)
 			// An empty line says the stream was started again, and what happened in between is read.
 			if line == "" {
 				follower.Read()
 			} else {
 				follower.Line(line)
 			}
+			// What must be told is on disk at once: the stream does not bring a notice a second time.
+			if len(state.Outbox) > queued {
+				save()
+			}
 		case <-tick.C:
 			look()
 		}
 	}
+}
+
+// errUndeliverable is a message no command line can carry, so no retry will hand it over.
+var errUndeliverable = errors.New("codex cannot be handed this message")
+
+// queue hands Codex one message. It is one argument of its own, never a shell's to read. The command outlives ctx: Codex may
+// have stored the message already, and a cancelled command would queue it again on the next run.
+func (a Agent) queue(ctx context.Context, thread, text string) error {
+	_, err := a.run(context.WithoutCancel(ctx), a.Program, "queue", "--thread="+thread, "--message="+text)
+	if errors.Is(err, syscall.E2BIG) || errors.Is(err, syscall.EINVAL) {
+		return errUndeliverable
+	}
+	return err
 }
 
 // run runs one command of at most commandLimit with the agent's environment and returns its output.
@@ -137,6 +167,10 @@ func (a Agent) stream(ctx context.Context, cursor int64, lines chan<- string) {
 						cursor, backoff = max(cursor, id), minBackoff
 					}
 				}
+				// A reset's cursor may be lower than what was read; a stream started again from the old one only gets reset again.
+				if after, ok := resetAfter(line); ok {
+					cursor = after
+				}
 				if len(line) > 1 && !send(ctx, lines, line) {
 					break
 				}
@@ -150,6 +184,15 @@ func (a Agent) stream(ctx context.Context, cursor int64, lines chan<- string) {
 		}
 		backoff = min(backoff*2, maxBackoff)
 	}
+}
+
+func resetAfter(line string) (int64, bool) {
+	if !strings.Contains(line, `"reset_required"`) {
+		return 0, false
+	}
+	event := object(line)
+	after, ok := number(event["reset_after_id"])
+	return after, ok && event["reset_required"] == true
 }
 
 func send(ctx context.Context, lines chan<- string, line string) bool {

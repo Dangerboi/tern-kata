@@ -6,12 +6,20 @@ import type { EngineInterface, Register } from "claude-code";
 import { createFollower, readConfig, type Follower, type Spawned } from "./follow.ts";
 
 const RUN_TIMEOUT_MS = 30000;
+// How long after a turn a prompt still queued behind it has to start the next one.
+const UNSEEN_MS = 3000;
+// A message is submitted at most this often: a session that never shows it must not get it at every turn's end for ever.
+const MAX_SUBMITS = 2;
 
 /** What the Pane reads (claudeState in program_claude.go). A state file exists once the session has started. */
 interface State {
+  /** Every question and permission still open. */
   question?: string;
-  /** The tool the permission or question is for. */
-  tool?: string;
+  /** What an Attention request says of the first: a permission is named by its tool alone. */
+  ask?: string;
+  /** The session the agent is in and its transcript, which a restart resumes. */
+  session?: string;
+  transcript?: string;
   error?: { status: number; message: string };
   /** Messages the session refused and this plugin still holds. */
   held?: number;
@@ -20,7 +28,15 @@ interface State {
 let follower: Follower | undefined;
 let statePath: string | undefined;
 const state: State = {};
-const held: string[] = [];
+interface Message {
+  text: string;
+  submits: number;
+}
+const held: Message[] = [];
+// Submitted messages no row of the conversation has carried yet: accepted is not the same as read.
+let unseen: Message[] = [];
+let turns = 0;
+let startedAt = 0;
 // One submit at a time keeps the messages in the order they came.
 let submitting: Promise<void> = Promise.resolve();
 let writing: Promise<void> = Promise.resolve();
@@ -47,7 +63,7 @@ async function submit($: EngineInterface, text: string): Promise<boolean> {
 
 // A refused message (the person stopped a turn and has not typed since) stays held, in order, until a later turn ends.
 function deliver($: EngineInterface, text: string): void {
-  held.push(text);
+  held.push({ text, submits: 0 });
   flush($);
 }
 
@@ -55,12 +71,32 @@ function flush($: EngineInterface): void {
   submitting = submitting
     .then(async () => {
       while (held.length > 0) {
-        if (!(await submit($, held[0]!))) break;
+        const message = held[0]!;
+        // Listed before the call: its row can be appended before the call resolves.
+        unseen.push(message);
+        if (!(await submit($, message.text))) {
+          unseen = unseen.filter((m) => m !== message);
+          break;
+        }
+        message.submits++;
         held.shift();
       }
       await save($);
     })
     .catch(() => {});
+}
+
+// Claude Code accepts a message sent during a final answer and can then drop it. One no row has carried once the turn is over,
+// and no queued turn has followed, goes again.
+function resendUnseen($: EngineInterface): void {
+  if (unseen.length === 0) return;
+  const turn = turns;
+  $.clock.after(UNSEEN_MS, () => {
+    if (turn !== turns) return;
+    held.unshift(...unseen.filter((m) => m.submits < MAX_SUBMITS));
+    unseen = [];
+    flush($);
+  });
 }
 
 function spawnKata($: EngineInterface, args: string[], cwd: string): Spawned {
@@ -109,10 +145,11 @@ async function start($: EngineInterface): Promise<void> {
     TERN_KATA_COORDINATING: await $.env.get("TERN_KATA_COORDINATING"),
   };
   const config = readConfig(env);
-  if (!config || follower) return;
+  if (!config) return;
   const cwd = await $.session.cwd();
-  const startedAt = await $.clock.now();
-  follower = createFollower({
+  startedAt = await $.clock.now();
+  // Made once and only started again, as in omp: it remembers what it delivered. Nothing is awaited between here and start.
+  follower ??= createFollower({
     ...config,
     spawn: (args) => spawnKata($, args, cwd),
     run: async (args) => {
@@ -146,16 +183,24 @@ function asked(tool: string, input: unknown): string {
   return detail ? `${tool}: ${detail}` : tool;
 }
 
-function waitingFor($: EngineInterface, tool: string, input: unknown): void {
-  state.tool = tool;
-  state.question = asked(tool, input);
+// What is open, by the text the card shows, with what an Attention request says of it. PermissionRequest names no call, so the
+// text also tells which one a PostToolUse closes.
+const open = new Map<string, string>();
+
+function showOpen($: EngineInterface): void {
+  state.question = open.size > 0 ? [...open.keys()].join("\n") : undefined;
+  state.ask = open.values().next().value;
   void save($);
 }
 
-function answered($: EngineInterface): void {
-  if (state.question === undefined) return;
-  state.tool = state.question = undefined;
-  void save($);
+function waitingFor($: EngineInterface, tool: string, input: unknown): void {
+  const question = asked(tool, input);
+  open.set(question, tool === "AskUserQuestion" ? question : `waiting for approval: ${tool}`);
+  showOpen($);
+}
+
+function answered($: EngineInterface, tool: string, input: unknown): void {
+  if (open.delete(asked(tool, input))) showOpen($);
 }
 
 const STATUS: Record<string, number> = { rate_limit: 429, authentication_failed: 401, billing_error: 402 };
@@ -166,9 +211,21 @@ export const register: Register = (on) => {
     void start($).catch(() => {});
     return result;
   });
+  // /clear and /resume end a conversation, not the process, and no session.start follows them: the follower goes on.
   on("session.end", async ($, e, next) => {
-    follower?.stop();
-    follower = undefined;
+    if (e.reason !== "clear" && e.reason !== "resume") follower?.stop();
+    else if (open.size > 0) {
+      open.clear();
+      showOpen($);
+    }
+    return next(e);
+  });
+  // A row of the main conversation that is not the model's and carries a submitted text is that message arriving.
+  on("session.append", ($, e, next) => {
+    if (unseen.length > 0 && e.agentId === undefined && e.message.type !== "assistant") {
+      const texts = e.message.content.map((block: { type: string; text?: unknown }) => (block.type === "text" ? text(block.text) : ""));
+      unseen = unseen.filter((m) => !texts.some((t: string) => t.includes(m.text.trim())));
+    }
     return next(e);
   });
   on("classic.PreToolUse", { tool: "AskUserQuestion" }, ($, e, next) => {
@@ -179,12 +236,27 @@ export const register: Register = (on) => {
     waitingFor($, e.tool_name, e.tool_input);
     return next(e);
   });
+  on("classic.SessionStart", ($, e, next) => {
+    state.session = e.session_id;
+    state.transcript = e.transcript_path;
+    void save($);
+    return next(e);
+  });
+  // A call that runs has been allowed. AskUserQuestion's question is asked while it runs, so only its end closes it.
+  on("tool.run", ($, e, next) => {
+    if (e.tool !== "AskUserQuestion") answered($, e.tool, e);
+    return next(e);
+  });
+  on("classic.PermissionDenied", ($, e, next) => {
+    answered($, e.tool_name, e.tool_input);
+    return next(e);
+  });
   on("classic.PostToolUse", ($, e, next) => {
-    answered($);
+    answered($, e.tool_name, e.tool_input);
     return next(e);
   });
   on("classic.PostToolUseFailure", ($, e, next) => {
-    answered($);
+    answered($, e.tool_name, e.tool_input);
     return next(e);
   });
   on("classic.StopFailure", ($, e, next) => {
@@ -196,6 +268,7 @@ export const register: Register = (on) => {
     return next(e);
   });
   on("turn.start", ($, e, next) => {
+    if (e.agentId === undefined) turns++;
     if (e.agentId === undefined && state.error !== undefined) {
       state.error = undefined;
       void save($);
@@ -206,7 +279,11 @@ export const register: Register = (on) => {
   on("turn.complete", async ($, e, next) => {
     const result = await next(e);
     if (e.agentId === undefined) {
-      answered($);
+      if (open.size > 0) {
+        open.clear();
+        showOpen($);
+      }
+      resendUnseen($);
       flush($);
     }
     return result;

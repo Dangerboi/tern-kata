@@ -478,10 +478,26 @@ func (m Model) AgentCardFacts(block string) []AgentCardFact {
 	if s, ok := m.AgentSessionFor(block); ok {
 		switch {
 		case s.Program != "":
-			for _, f := range []AgentCardFact{{Label: "Waiting for", Text: s.Question}, {Label: "Provider error", Text: s.ProviderError}, {Label: "Note", Text: s.Note}} {
+			// The question is what a waiting agent asks: once it works again, what was recorded has been answered.
+			waits := agentWaiting(m.Agents.States, block)
+			question := s.Question
+			if !waits {
+				question = ""
+			}
+			for _, f := range []AgentCardFact{{Label: "Waiting for", Text: question}, {Label: "Provider error", Text: s.ProviderError}, {Label: "Note", Text: s.Note}} {
 				if f.Text != "" {
 					f.Text = truncateRunes(f.Text, agentLastLineMax)
 					facts = append(facts, f)
+				}
+			}
+			// What the program cannot do is said where its row would stand. The disabled buttons say why for messages and Interrupt.
+			for _, missing := range []struct {
+				label   string
+				ability program.Abilities
+				shown   bool
+			}{{"Waiting for", program.ShowsQuestion, waits}, {"Provider error", program.ReportsProviderError, true}, {"Resume", program.Resume, true}} {
+				if why := s.Program.Missing(missing.ability); why != "" && missing.shown {
+					facts = append(facts, AgentCardFact{Label: missing.label, Text: why, Muted: true})
 				}
 			}
 		case s.Reason != "":

@@ -24,16 +24,61 @@ func codexPrompt(t *testing.T, state string) string {
 }
 
 // The line Tern runs again after a restart continues the thread the first run recorded and does not send the task again.
-func TestCodexResumesTheThreadItsStartRecorded(t *testing.T) {
-	fresh := codexPrompt(t, `{}`)
-	start := []string{"codex", "-m", "x", "--no-daemon", "@" + fresh}
-	if got, _ := RerunCommand(start, nil); !slices.Equal(got, start) {
-		t.Errorf("without a thread %q", got)
+func TestCodexResumesTheThreadItsStartRecordedOrStartsWithoutTheTask(t *testing.T) {
+	if !program.Codex.Abilities().Has(program.Resume) {
+		t.Skip("Codex is not resumed on this platform")
 	}
-	recorded := codexPrompt(t, `{"thread":"t1"}`)
-	start[4] = "@" + recorded
-	if got, _ := RerunCommand(start, nil); !slices.Equal(got, []string{"codex", "resume", "t1", "-m", "x", "--no-daemon"}) {
-		t.Errorf("with a thread %q", got)
+	prompt := codexPrompt(t, `{}`)
+	start := []string{"codex", "-m", "x", "--no-daemon", "@" + prompt}
+	run := func(want []string, note string) {
+		t.Helper()
+		if got, _ := RerunCommand(start, nil); !slices.Equal(got, want) || runNote(prompt) != note {
+			t.Errorf("ran %q, note %q; want %q and %q", got, runNote(prompt), want, note)
+		}
+	}
+	fresh := []string{"codex", "-m", "x", "--no-daemon"}
+	run(start, "")
+	run(fresh, runSessionLost)
+	if err := os.WriteFile(prompt+".codex", []byte(`{"thread":"t1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run([]string{"codex", "resume", "t1", "-m", "x", "--no-daemon"}, "")
+	if err := os.WriteFile(prompt+".codex", []byte(`{"thread":"t1","rollout":"/nowhere/rollout-1.jsonl"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(fresh, runSessionLost)
+}
+
+// Codex keeps its commands' environment its own only without the shared background server.
+func TestCodexStartsWithoutItsSharedServer(t *testing.T) {
+	if !program.Codex.Abilities().Has(program.Messages) {
+		t.Skip("Codex starts as configured on this platform")
+	}
+	launch, err := codexAdapter{}.prepareStart(t.Context(), programStart{})
+	if err != nil || !slices.Equal(launch.args, []string{"--no-daemon"}) {
+		t.Errorf("args %q, %v", launch.args, err)
+	}
+}
+
+func TestTheCardOfACodexAgentSaysWhyMessagesWait(t *testing.T) {
+	if !program.Codex.Abilities().Has(program.Messages) {
+		t.Skip("Codex has no messages on this platform")
+	}
+	g := &Gateway{}
+	rollout := filepath.Join(t.TempDir(), "rollout-1.jsonl")
+	if err := os.WriteFile(rollout, []byte(`{"type":"event_msg","payload":{"type":"turn_aborted"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for state, want := range map[string]string{
+		`{}`: codexNoThread,
+		`{"thread":"t1","rollout":"` + filepath.ToSlash(rollout) + `"}`: codexInterrupted,
+		`{"thread":"t1"}`:                   "",
+		`{"thread":"t1","undeliverable":2}`: "2 message(s) could not be handed to Codex and were set aside",
+	} {
+		got := g.programFacts(t.Context(), model.AgentSessionAsk{Program: program.Codex, PromptFile: codexPrompt(t, state)})
+		if got.Note != want {
+			t.Errorf("%s: note %q, want %q", state, got.Note, want)
+		}
 	}
 }
 

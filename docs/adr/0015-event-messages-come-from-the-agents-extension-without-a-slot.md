@@ -34,7 +34,7 @@ This builds on [ADR-0014](0014-messages-to-agents-through-tern-katas-omp-extensi
 ## Consequences
 
 - Delivery works with the Pane closed and for an agent on another machine than any Pane, since the agent's own extension sees the stream.
-- Only blockers in the agent's own Project are seen: the stream is per Project, so a blocker in another Project sends nothing.
+- A closed blocker in another Project is reported too: the stream covers every Project (`kata events --all`), and the Issue's links name their blockers with the Project.
 - A close that happened while the agent was not running, or before the extension started, is never delivered; an agent that starts on an Issue whose blockers are already closed reads that from the Issue.
 - Each reaction costs a line check per stream line, a JSON parse only for the event types the table names.
 - The extension is versioned with tern-kata, as in ADR-0014: a running agent keeps the one it loaded.

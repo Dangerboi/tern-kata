@@ -32,7 +32,7 @@ export interface FollowerDeps extends Config {
   /** Runs a one-shot kata command; args exclude "kata". */
   run(args: string[]): Promise<{ code: number; stdout: string }>;
   deliver(text: string): void;
-  /** Milliseconds since the epoch; events created before the follower started are not acted on. */
+  /** Milliseconds since the epoch; a comment, closed blocker or child event created before the follower started is not acted on. */
   now(): number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
@@ -54,7 +54,7 @@ export interface Slot {
 export type StreamEvent =
   | { type: "reset"; after: number }
   /** actor is the `actor` of the issue.metadata_updated event that wrote the slot. */
-  | { type: "slot"; ref: string; eventId: number; actor: string | undefined; to: Slot | null; createdAt?: number };
+  | { type: "slot"; ref: string; eventId: number; actor: string | undefined; to: Slot | null };
 
 export interface KataEvent {
   eventId: number;
@@ -171,11 +171,9 @@ export function parseStreamLine(line: string, key: string): StreamEvent | undefi
   if (typeof parsed.project_name !== "string" || typeof parsed.issue_short_id !== "string") return undefined;
   const ref = `${parsed.project_name}#${parsed.issue_short_id}`;
   const actor = typeof parsed.actor === "string" ? parsed.actor : undefined;
-  const created = typeof parsed.created_at === "string" ? Date.parse(parsed.created_at) : Number.NaN;
-  const createdAt = Number.isNaN(created) ? undefined : created;
-  if (change.to === null) return { type: "slot", ref, eventId: parsed.event_id, actor, to: null, createdAt };
+  if (change.to === null) return { type: "slot", ref, eventId: parsed.event_id, actor, to: null };
   const to = toSlot(change.to);
-  return to ? { type: "slot", ref, eventId: parsed.event_id, actor, to, createdAt } : undefined;
+  return to ? { type: "slot", ref, eventId: parsed.event_id, actor, to } : undefined;
 }
 
 export function parseEventLine(line: string, types: readonly string[]): KataEvent | undefined {
@@ -351,8 +349,13 @@ export function createFollower(deps: FollowerDeps): Follower {
   const reactionTypes = Object.keys(reactions);
   const shortId = deps.ref.slice(deps.ref.indexOf("#") + 1);
   let startedAt = 0;
+  // The newest event kata held at this start, undefined when it did not say: the stream replays its whole history, and only an
+  // event above this is news written since.
+  let head: Promise<number | undefined> = Promise.resolve(undefined);
   // The inbox as read for the writes the stream replays, one read for all of them.
   let replayInbox: Promise<string | undefined> | undefined;
+  // Slot events are taken one at a time in stream order, apart from the reactions, so a read for one does not hold those up.
+  let slots: Promise<void> = Promise.resolve();
   let reacted = 0;
   let blockers = new Set<string>();
   let children = new Map<string, Child>();
@@ -497,7 +500,8 @@ export function createFollower(deps: FollowerDeps): Follower {
     enqueue(gen, () => reactions[event.type]!(event, gen));
   }
 
-  function handle(ref: string, eventId: number | undefined, actor: string | undefined, slot: Slot | null): void {
+  // upTo, for the inbox read, is the newest event the read is sure to reflect.
+  function handle(ref: string, eventId: number | undefined, actor: string | undefined, slot: Slot | null, upTo?: number): void {
     const stored = states.get(ref);
     if (eventId !== undefined && stored?.eventId !== undefined && eventId <= stored.eventId) return;
     // A slot nobody may act on leaves no trace, so the real message with the same text later is still delivered.
@@ -509,31 +513,48 @@ export function createFollower(deps: FollowerDeps): Follower {
       stored.streamed = seen;
       return;
     }
-    states.set(ref, { eventId: eventId ?? stored?.eventId, value: identity, streamed: seen });
+    // What the read delivered holds for every write up to upTo, so the stream replaying those cannot deliver it again.
+    const reflected = eventId === undefined && slot !== null && upTo ? Math.max(upTo, stored?.eventId ?? 0) : stored?.eventId;
+    states.set(ref, { eventId: eventId ?? reflected, value: identity, streamed: seen });
     if (slot !== null) deps.deliver(deliveryText(ref, deps.address, slot, fromCoordinator(slot, policy) ? deps.coordinator : undefined));
+  }
+
+  const readInboxText = (): Promise<string | undefined> => stdoutOf(["inbox", "--for", deps.address, "--json", "--project", deps.project]);
+
+  // Asking for events after an id no daemon has reached answers with a reset to the newest one, and no events.
+  async function readHead(): Promise<number | undefined> {
+    const stdout = await stdoutOf(["events", "--after", String(Number.MAX_SAFE_INTEGER), "--all", "--json"]);
+    const answer = stdout === undefined ? undefined : parseRecord(stdout);
+    if (answer?.reset_required !== true) return undefined;
+    return typeof answer.reset_after_id === "number" ? answer.reset_after_id : 0;
   }
 
   // kata gives a new stream every event from the first one. A slot written before this start is news only while the inbox still
   // holds it, or every message the agent ever got would come again after a resume; the write is still what names its actor.
-  async function replayed(ref: string, eventId: number, actor: string | undefined, slot: Slot, gen: number): Promise<void> {
-    const read = (replayInbox ??= stdoutOf(["inbox", "--for", deps.address, "--json", "--project", deps.project]));
-    const stdout = await read;
+  // Without a head no event is known to be new, so each is checked against its own read. A failed read delivers from the event.
+  async function slotEvent(ref: string, eventId: number, actor: string | undefined, to: Slot | null, gen: number): Promise<void> {
+    const upTo = await head;
     if (gen !== generation) return;
-    if (stdout === undefined) {
-      if (replayInbox === read) replayInbox = undefined;
-      return;
+    if (upTo === undefined || (eventId <= upTo && to !== null)) {
+      const read = upTo === undefined ? readInboxText() : (replayInbox ??= readInboxText());
+      const stdout = await read;
+      if (gen !== generation) return;
+      const listed = stdout === undefined ? undefined : parseInbox(stdout, deps.project);
+      if (listed) {
+        const held = listed.find((entry) => entry.ref === ref);
+        if (to === null ? held !== undefined : held === undefined || identityOf(held.slot) !== identityOf(to)) return;
+      } else if (replayInbox === read) replayInbox = undefined;
     }
-    const held = parseInbox(stdout, deps.project)?.find((entry) => entry.ref === ref);
-    if (held && identityOf(held.slot) === identityOf(slot)) handle(ref, eventId, actor, slot);
+    handle(ref, eventId, actor, to);
   }
 
   // applyInbox takes a read that began when streamed was since: a ref the stream changed after that holds newer news than the read.
-  function applyInbox(entries: Array<{ ref: string; slot: Slot }>, since: number): void {
+  function applyInbox(entries: Array<{ ref: string; slot: Slot }>, since: number, upTo: number | undefined): void {
     const newer = (ref: string) => (states.get(ref)?.streamed ?? 0) > since;
     const listed = new Set<string>();
     for (const { ref, slot } of entries) {
       listed.add(ref);
-      if (!newer(ref)) handle(ref, undefined, undefined, slot);
+      if (!newer(ref)) handle(ref, undefined, undefined, slot, upTo);
     }
     for (const [ref, state] of states) {
       if (state.value !== null && !listed.has(ref) && !newer(ref)) state.value = null;
@@ -541,11 +562,12 @@ export function createFollower(deps: FollowerDeps): Follower {
   }
 
   async function readInboxOnce(gen: number): Promise<void> {
+    const upTo = await head;
     const since = streamed;
-    const stdout = await stdoutOf(["inbox", "--for", deps.address, "--json", "--project", deps.project]);
+    const stdout = await readInboxText();
     if (gen !== generation || stdout === undefined) return;
     const entries = parseInbox(stdout, deps.project);
-    if (entries) applyInbox(entries, since);
+    if (entries) applyInbox(entries, since, upTo);
   }
 
   async function readInbox(): Promise<void> {
@@ -580,12 +602,9 @@ export function createFollower(deps: FollowerDeps): Follower {
       return;
     }
     if (!event.ref.startsWith(`${deps.project}#`)) return;
-    const { ref, eventId, actor, to, createdAt } = event;
-    if (createdAt === undefined || createdAt > startedAt) handle(ref, eventId, actor, to);
-    else if (to !== null) {
-      const gen = generation;
-      enqueue(gen, () => replayed(ref, eventId, actor, to, gen));
-    }
+    const { ref, eventId, actor, to } = event;
+    const gen = generation;
+    slots = slots.then(() => slotEvent(ref, eventId, actor, to, gen)).catch(() => {});
   }
 
   function spawnStream(): Spawned | undefined {
@@ -641,6 +660,7 @@ export function createFollower(deps: FollowerDeps): Follower {
       backoff = MIN_BACKOFF_MS;
       startedAt = deps.now();
       replayInbox = undefined;
+      head = readHead();
       enqueueBlockers(generation);
       launch(generation);
       void readInbox();

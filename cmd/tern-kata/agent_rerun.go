@@ -13,7 +13,7 @@ import (
 // run again tells the terminal to run this wrapper's own line after a restart. The exec keeps the pid, so the report stays the
 // agent's. The line reported is the start's: each run of it decides again.
 func reportRerun(plan *LaunchPlan, environ []string, reporter *resume.Reporter) {
-	command, rerunnable := data.RerunCommand(plan.Operands, environ)
+	command, rerunnable := data.RerunCommand(plan.Operands, launchEnv(*plan, environ))
 	// A dropped prompt word still names the prompt file, beside which pi's extension writes the session path.
 	if last := plan.Operands[len(plan.Operands)-1]; plan.AgentPromptFile == "" && len(command) > 0 && strings.HasPrefix(last, "@") && !slices.Contains(command, last) {
 		plan.AgentPromptFile = strings.TrimPrefix(last, "@")

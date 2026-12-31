@@ -562,6 +562,8 @@ func removePrompt(path string) {
 	}
 	_ = os.Remove(path + AgentSessionSuffix)
 	_ = os.Remove(path + codexagent.StateSuffix)
+	_ = os.Remove(path + ClaudeStateSuffix)
+	_ = os.Remove(path + AgentRunSuffix)
 	_ = os.Remove(unparkAskFile(path))
 }
 
@@ -685,11 +687,6 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			MessageFrom: settings.MessageFrom, Coordinator: cmd.Coordinator, Coordinating: cmd.Coordinating}
 		sender = cmd.Actor
 	}
-	launch, err := g.adapterFor(agent).prepareStart(ctx, programStart{folder: dirs.State, args: settings.Command[1:], listens: messaging.AddressPrefix != "", lead: cmd.Lead != nil})
-	if err != nil {
-		return abortWorktree(err)
-	}
-	messaging.ExtensionArgs, messaging.Env = launch.args, launch.env
 	if cmd.Lead != nil {
 		messaging.CrunchRun = cmd.Lead.RunUID
 	}
@@ -707,6 +704,11 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		removePrompt(promptFile)
 		return abortWorktree(err)
 	}
+	launch, err := g.adapterFor(agent).prepareStart(ctx, programStart{folder: dirs.State, args: settings.Command[1:], listens: messaging.AddressPrefix != "", lead: cmd.Lead != nil, prompt: promptFile})
+	if err != nil {
+		return abort(err)
+	}
+	messaging.ExtensionArgs, messaging.Env = launch.args, launch.env
 	if route, err = route.withSecretFiles(promptFile); err != nil {
 		return abort(err)
 	}
@@ -759,8 +761,8 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	problem := func(what string, err error) {
 		notes, problems = append(notes, what+": "+err.Error()), append(problems, what+": "+model.Reason(err))
 	}
-	// Every agent is pinned, wherever it runs: sleep stops its omp extension, so it would miss comments and closes on children and
-	// blockers, and waking it may send its task again. The kata daemon's calls come after it, since a Pane that quits during them
+	// Every agent is pinned, wherever it runs: sleep stops what hears kata for it, so it would miss comments and closes on
+	// children and blockers. The kata daemon's calls come after it, since a Pane that quits during them
 	// ends the start there.
 	if err := g.keepAwake(ctx, block); err != nil {
 		err = errors.New(model.Reason(err)) // tern's own words can span lines

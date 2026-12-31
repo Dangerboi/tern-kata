@@ -19,7 +19,10 @@ for (const c of cases) {
         kill: () => {},
       }),
       run: async (args) => {
-        const found = args[0] === "inbox" ? c.inbox : shows[args[1]];
+        // head is the newest event kata holds at the start, null when it does not say.
+        const head = "head" in c ? c.head : 0;
+        if (args[0] === "events") return { code: head === null ? 1 : 0, stdout: JSON.stringify({ reset_required: true, reset_after_id: head }) };
+        const found = args[0] === "inbox" ? ("inboxFails" in c ? undefined : c.inbox) : shows[args[1]];
         return { code: found === undefined ? 1 : 0, stdout: JSON.stringify(found ?? {}) };
       },
       deliver: (text) => delivered.push(text),

@@ -83,13 +83,13 @@ func launchEnvWith(plan LaunchPlan, environ []string, kataVersion func() string)
 // compiled omp found on PATH). An omp run as a script reports `bun .../cli.ts --restore`, which Tern runs itself, hook or not:
 // without the wrapper, and continuing an interrupted turn.
 func agentEnv(environ []string, plan LaunchPlan, caseInsensitive bool) []string {
-	dropped := []string{"KATA_REF", "KATA_INBOX_USER", "KATA_TEAMMATE", "TERN_KATA_MESSAGE_FROM", "TERN_KATA_VERIFIED_SENDERS", ompext.PromptFileEnv, "OSC7577_TOKEN", "TERN_KATA_CRUNCH", "TERN_KATA_BIN"}
+	dropped := []string{"KATA_REF", "KATA_INBOX_USER", "KATA_TEAMMATE", "TERN_KATA_MESSAGE_FROM", "TERN_KATA_VERIFIED_SENDERS", ompext.PromptFileEnv, "OSC7577_TOKEN", "TERN_KATA_CRUNCH", "TERN_KATA_BIN", data.ClaudeStateEnv}
 	if plan.Actor != "" {
 		dropped = append(dropped, "KATA_AUTHOR")
 	}
 	block := ""
 	if plan.AgentAddressPrefix != "" {
-		dropped = append(dropped, "KATA_OMP_LIVE_INBOX", "TERN_KATA_FORWARD_COMMENTS", "TERN_KATA_COORDINATOR", "TERN_KATA_COORDINATING")
+		dropped = append(dropped, "KATA_OMP_LIVE_INBOX", "TERN_KATA_FORWARD_COMMENTS", "TERN_KATA_COORDINATOR", "TERN_KATA_COORDINATING", "KATA_CLAUDE_LIVE_INBOX", "KATA_PI_LIVE_INBOX")
 		block = strings.TrimSpace(envValue(environ, "TERN_PANE", caseInsensitive))
 	}
 	env := envname.Without(environ, caseInsensitive, dropped...)

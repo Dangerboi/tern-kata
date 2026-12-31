@@ -2,6 +2,7 @@ package codexagent
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"slices"
@@ -31,6 +32,9 @@ func TestTheFollowerDecidesAsTheExtensionDoes(t *testing.T) {
 		Inbox     json.RawMessage
 		Lines     []json.RawMessage
 		Delivered []string
+		// Head is the newest event kata holds at the start: 0 when the case names none, null when kata does not say.
+		Head       json.RawMessage
+		InboxFails bool
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
@@ -39,8 +43,12 @@ func TestTheFollowerDecidesAsTheExtensionDoes(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			delivered := []string{}
 			f := NewFollower(c.Config, nil, time.Unix(0, 0), func(args ...string) (string, bool) {
-				if args[0] == "inbox" {
-					return string(c.Inbox), true
+				switch args[0] {
+				case "events":
+					head := cmp.Or(string(c.Head), "0")
+					return `{"reset_required":true,"reset_after_id":` + head + `}`, head != "null"
+				case "inbox":
+					return string(c.Inbox), !c.InboxFails
 				}
 				shown, ok := c.Show[args[1]]
 				return string(shown), ok
@@ -56,32 +64,38 @@ func TestTheFollowerDecidesAsTheExtensionDoes(t *testing.T) {
 	}
 }
 
-// A resumed agent reads its inbox and then the events it missed, which hold the history of the very slot just read.
-func TestReplayedHistoryDoesNotRepeatWhatTheInboxReadDelivered(t *testing.T) {
+// An agent ran, its message was cleared and the same text sent again while it was down: the inbox read finds what was
+// delivered before, and only the stream shows that it is a new message.
+func TestTheSameTextSentAgainWhileDownIsDelivered(t *testing.T) {
 	config := Config{Address: "ann/codex-p1", Project: "app", Ref: "app#me"}
-	var delivered []Message
-	f := NewFollower(config, map[string]Record{"app#me": {EventID: 3, Value: "earlier"}}, time.Now(), func(args ...string) (string, bool) {
-		if args[0] == "inbox" {
-			return `{"requests":[{"ref":"me","from":"ann","message":"while dead"}]}`, true
-		}
-		return "", false
-	}, func(m Message) { delivered = append(delivered, m) })
-	f.Read()
 	key := slotKey(config.Address)
-	write := func(id, to, at string) string {
-		return `{"event_id":` + id + `,"type":"issue.metadata_updated","project_name":"app","issue_short_id":"me","actor":"ann","created_at":"` + at +
-			`","payload":{"diff":{"` + key + `":{"to":` + to + `}}}}`
+	write := func(id, to string) string {
+		return `{"event_id":` + id + `,"type":"issue.metadata_updated","project_name":"app","issue_short_id":"me","actor":"ann","payload":{"diff":{"` +
+			key + `":{"to":` + to + `}}}}`
 	}
-	past := time.Now().Add(-time.Minute).Format(time.RFC3339Nano)
-	f.Line(write("4", "null", past))
-	f.Line(write("5", `{"from":"ann","message":"while dead"}`, past))
-	if len(delivered) != 1 {
-		t.Fatalf("delivered %d messages, want the one from the inbox: %v", len(delivered), delivered)
+	const again = `{"from":"ann","message":"continue"}`
+	head := "0"
+	inbox := `{"requests":[{"ref":"me","from":"ann","message":"continue"}]}`
+	var delivered []Message
+	follow := func(kept map[string]Record) *Follower {
+		f := NewFollower(config, kept, time.Now(), func(args ...string) (string, bool) {
+			switch args[0] {
+			case "events":
+				return `{"reset_required":true,"reset_after_id":` + head + `}`, true
+			case "inbox":
+				return inbox, true
+			}
+			return "", false
+		}, func(m Message) { delivered = append(delivered, m) })
+		f.Read()
+		return f
 	}
-	later := time.Now().Add(time.Minute).Format(time.RFC3339Nano)
-	f.Line(write("6", "null", later))
-	f.Line(write("7", `{"from":"ann","message":"while dead"}`, later))
+	first := follow(nil)
+	head = "7"
+	second := follow(first.Delivered())
+	second.Line(write("6", "null"))
+	second.Line(write("7", again))
 	if len(delivered) != 2 {
-		t.Fatalf("the same text sent again after a clear is a new message; delivered %d", len(delivered))
+		t.Fatalf("delivered %d messages, want the one before and the one sent again: %v", len(delivered), delivered)
 	}
 }

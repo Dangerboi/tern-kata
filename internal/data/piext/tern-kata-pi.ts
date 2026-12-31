@@ -71,7 +71,10 @@ export function adaptPi(pi: PiApi, startsWithPrompt: boolean): ExtensionApi {
   });
   pi.on("agent_settled", (event) => {
     running = false;
-    if (asRecord(event)?.aborted !== true) flush();
+    if (asRecord(event)?.aborted === true || held.length === 0) return;
+    // The messages start a run; until pi says so, another must not start a second one.
+    running = true;
+    flush();
   });
 
   return {
@@ -86,8 +89,20 @@ export function adaptPi(pi: PiApi, startsWithPrompt: boolean): ExtensionApi {
   };
 }
 
+// Set once the extension has loaded in this process. pi may load it again for a new or resumed session, where the @prompt
+// word of the command line starts no run.
+const LOADED = Symbol.for("tern-kata.pi.loaded");
+
+/** Whether this load of the extension is followed by the run of the command line's prompt. */
+export function startsWithPrompt(argv: string[]): boolean {
+  const loaded = globalThis as { [LOADED]?: true };
+  const first = !loaded[LOADED];
+  loaded[LOADED] = true;
+  return first && promptFileFromArgv(argv) !== undefined;
+}
+
 export default function ternKataPi(pi: PiApi): void {
-  createExtension(process.env, nodeKataIo)(adaptPi(pi, promptFileFromArgv(process.argv) !== undefined));
+  createExtension(process.env, nodeKataIo)(adaptPi(pi, startsWithPrompt(process.argv)));
   // tern-kata.ts names the session to `kata close` as omp's; this one is pi's.
   pi.on("session_start", () => {
     if (process.env.KATA_TRANSCRIPT_AGENT !== undefined) process.env.KATA_TRANSCRIPT_AGENT = "pi";

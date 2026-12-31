@@ -1,12 +1,13 @@
 package codexagent
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 )
 
 // StateSuffix names the file beside an agent's prompt file that keeps what a later run of the agent needs: its thread, the slot
-// values already queued for it and how far the event stream was read.
+// values already taken for it, what still waits to be queued and how far the event stream was read.
 const StateSuffix = ".codex"
 
 // State is what the file holds.
@@ -16,6 +17,10 @@ type State struct {
 	Rollout   string            `json:"rollout,omitempty"`
 	Cursor    int64             `json:"cursor,omitempty"`
 	Delivered map[string]Record `json:"delivered,omitempty"`
+	// Outbox is what Codex has not taken yet; it is saved with Delivered and Cursor, which already count it as heard.
+	Outbox []Message `json:"outbox,omitempty"`
+	// Undeliverable counts the messages set aside because Codex could not be handed them.
+	Undeliverable int `json:"undeliverable,omitempty"`
 }
 
 // LoadState reads the state of the agent whose prompt file is promptFile; an agent without one has the zero State.
@@ -33,6 +38,9 @@ func LoadState(promptFile string) State {
 func (s State) save(promptFile string) {
 	b, err := json.Marshal(s)
 	if err != nil {
+		return
+	}
+	if old, err := os.ReadFile(promptFile + StateSuffix); err == nil && bytes.Equal(old, b) {
 		return
 	}
 	// A temporary file renamed over the old one, so that a kill cannot leave half a state.

@@ -2,6 +2,8 @@ package data
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/program"
@@ -28,8 +30,10 @@ func (g *Gateway) programFacts(ctx context.Context, a model.AgentSessionAsk) mod
 			s.ProviderError = oneLine(message)
 		}
 	}
+	note := ""
 	if n, ok := adapter.(noter); ok {
-		s.Note = n.note(ctx, e)
+		note = n.note(ctx, e)
 	}
+	s.Note = strings.Join(slices.DeleteFunc([]string{runNote(a.PromptFile), note}, func(s string) bool { return s == "" }), ". ")
 	return s
 }

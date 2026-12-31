@@ -32,8 +32,8 @@ func TestTheThreadIsTheNewestConversationAPersonSees(t *testing.T) {
 	}
 }
 
-// A message is kept until Codex took it, goes to the thread as one argument, and is remembered only then.
-func TestAQueuedMessageIsRememberedOnlyOnceCodexTookIt(t *testing.T) {
+// A message is kept until Codex took it and goes to the thread as one argument.
+func TestAQueuedMessageIsKeptUntilCodexTookIt(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the stand-in's thread is found through /proc")
 	}
@@ -49,7 +49,7 @@ func TestAQueuedMessageIsRememberedOnlyOnceCodexTookIt(t *testing.T) {
 	write(filepath.Base(rollout), `{"type":"session_meta","payload":{"id":"t1","source":"cli"}}`+"\n", 0o600)
 	write("kata", `#!/bin/sh
 [ "$1" = inbox ] && echo '{"requests":[{"ref":"me","from":"ann","message":"$(touch pwned)"}]}'
-[ "$1" = events ] && sleep 60
+[ "$1" = events ] && [ "$2" = --tail ] && sleep 60
 exit 0
 `, 0o700)
 	// The first call is refused.
@@ -75,7 +75,7 @@ printf '%s\n' "$#" "$2" "$3" >queued
 			SaveThread: func(id string) bool { saved <- id; return true }})
 	}()
 	defer func() { cancel(); <-done }()
-	for start := time.Now(); LoadState(prompt).Delivered["app#me"].Value == ""; time.Sleep(50 * time.Millisecond) {
+	for start := time.Now(); queuedFile(dir) != nil; time.Sleep(50 * time.Millisecond) {
 		if time.Since(start) > 20*time.Second {
 			t.Fatal("never delivered")
 		}
@@ -92,5 +92,151 @@ printf '%s\n' "$#" "$2" "$3" >queued
 	}
 	if _, err := os.Stat(filepath.Join(dir, "pwned")); err == nil {
 		t.Error("the message was read by a shell")
+	}
+}
+
+func queuedFile(dir string) error {
+	_, err := os.Stat(filepath.Join(dir, "queued"))
+	return err
+}
+
+// standIn is a Codex with an open thread and a kata that answers from the script answers.
+type standIn struct {
+	dir, codex, prompt string
+}
+
+func newStandIn(t *testing.T, kata, codex string) standIn {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("the stand-in's thread is found through /proc")
+	}
+	dir := t.TempDir()
+	write := func(name, text string, mode os.FileMode) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), mode); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	held, err := os.Open(write("rollout-2026-01-01T10-00-00-a.jsonl", `{"type":"session_meta","payload":{"id":"t1","source":"cli"}}`+"\n", 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { held.Close() })
+	write("kata", "#!/bin/sh\ncd \"$(dirname \"$0\")\"\n"+kata, 0o700)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return standIn{dir: dir, codex: write("codex", "#!/bin/sh\ncd \"$(dirname \"$0\")\"\n"+codex, 0o700), prompt: filepath.Join(dir, "prompt-a.md")}
+}
+
+// watch runs Watch until done says so.
+func (s standIn) watch(t *testing.T, done func(State) bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		Watch(ctx, Agent{Program: s.codex, Env: os.Environ(), PID: os.Getpid(), PromptFile: s.prompt, Listens: true,
+			Config:     Config{Address: "ann/codex-p1", Project: "app", Ref: "app#me", Coordinating: true},
+			SaveThread: func(string) bool { return true }})
+	}()
+	defer func() { cancel(); <-ended }()
+	for start := time.Now(); !done(LoadState(s.prompt)); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > 20*time.Second {
+			t.Fatalf("gave up with state %+v", LoadState(s.prompt))
+		}
+	}
+}
+
+func (s standIn) queued() string {
+	b, _ := os.ReadFile(filepath.Join(s.dir, "queued"))
+	return string(b)
+}
+
+// A message no command line can carry is set aside and counted, and the one behind it still arrives.
+func TestAMessageCodexCannotBeHandedDoesNotBlockTheNext(t *testing.T) {
+	s := newStandIn(t, `[ "$1" = events ] && [ "$2" = --tail ] && sleep 60
+exit 0
+`, `printf '%s\n' "$3" >>queued
+`)
+	State{Thread: "t1", Outbox: []Message{{Text: "bad\x00byte"}, {Text: strings.Repeat("x", 200<<10)}, {Text: "behind"}}}.save(s.prompt)
+	s.watch(t, func(state State) bool { return len(state.Outbox) == 0 })
+	if state := LoadState(s.prompt); state.Undeliverable != 2 || s.queued() != "--message=behind\n" {
+		t.Errorf("set aside %d, queued %q", state.Undeliverable, s.queued())
+	}
+}
+
+// What was heard and not yet taken by Codex is told by the next run, except a slot's message the Issue has since dropped.
+func TestWhatCodexHadNotTakenSurvivesARestart(t *testing.T) {
+	s := newStandIn(t, `[ "$1" = events ] && [ "$2" = --tail ] && sleep 60
+[ "$1" = inbox ] && echo '{"requests":[]}'
+exit 0
+`, `[ -e up ] || exit 1
+printf '%s\n' "$3" >>queued
+`)
+	State{Thread: "t1", Delivered: map[string]Record{"app#me": {EventID: 4, Value: "v"}},
+		Outbox: []Message{{Text: "app#k1 closed"}, {Text: "withdrawn", Ref: "app#me", Value: "v"}}}.save(s.prompt)
+	if err := os.WriteFile(filepath.Join(s.dir, "up"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.watch(t, func(state State) bool { return len(state.Outbox) == 0 })
+	if s.queued() != "--message=app#k1 closed\n" {
+		t.Errorf("queued %q", s.queued())
+	}
+}
+
+// A notice Codex refuses to take is written down at once, so that a run that ends then has not lost it.
+func TestANoticeCodexRefusesIsKept(t *testing.T) {
+	s := newStandIn(t, `case "$1 $2" in
+"events --tail") sleep 1; echo '{"event_id":9,"type":"issue.commented","project_name":"app","issue_short_id":"k1","created_at":"2999-01-01T00:00:00Z","payload":{"comment_uid":"U","author":"ann","body":"done"}}'; sleep 60 ;;
+"show app#me") echo '{"children":[{"qualified_id":"app#k1","status":"open"}]}' ;;
+"events --after") echo '{"reset_required":true}' ;;
+esac
+exit 0
+`, `exit 1
+`)
+	s.watch(t, func(state State) bool {
+		return state.Cursor == 9 && len(state.Outbox) == 1 && strings.Contains(state.Outbox[0].Text, "done")
+	})
+}
+
+// A stream that was reset goes on from the reset's id, however low.
+func TestAResetStartsTheStreamAgainFromItsID(t *testing.T) {
+	s := newStandIn(t, `[ "$1 $2" = "events --tail" ] || exit 0
+echo "$*" >>streams
+if [ ! -e reset ]; then
+  touch reset
+  echo '{"reset_required":true,"reset_after_id":3}'
+else
+  sleep 60
+fi
+`, `exit 0
+`)
+	State{Cursor: 90}.save(s.prompt)
+	s.watch(t, func(State) bool {
+		b, _ := os.ReadFile(filepath.Join(s.dir, "streams"))
+		return strings.Count(string(b), "\n") >= 2
+	})
+	b, _ := os.ReadFile(filepath.Join(s.dir, "streams"))
+	if lines := strings.Split(string(b), "\n"); !strings.HasSuffix(lines[1], "--last-event-id 3") {
+		t.Errorf("streams started as %q", lines)
+	}
+}
+
+// Codex may have stored a message whose queue command is still running as the agent ends: the command is left to finish, or the
+// next run would queue the message again.
+func TestAQueueUnderWayOutlivesTheWatch(t *testing.T) {
+	s := newStandIn(t, `[ "$1 $2" = "events --tail" ] && sleep 60
+exit 0
+`, `touch started
+sleep 1
+printf '%s\n' "$3" >>queued
+`)
+	State{Thread: "t1", Outbox: []Message{{Text: "once"}}}.save(s.prompt)
+	s.watch(t, func(State) bool {
+		_, err := os.Stat(filepath.Join(s.dir, "started"))
+		return err == nil
+	})
+	if state := LoadState(s.prompt); len(state.Outbox) != 0 || s.queued() != "--message=once\n" {
+		t.Errorf("still waiting %v, queued %q", state.Outbox, s.queued())
 	}
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { adaptPi, type PiApi } from "./tern-kata-pi.ts";
+import { adaptPi, startsWithPrompt, type PiApi } from "./tern-kata-pi.ts";
 
 function fakePi(startsWithPrompt = false) {
   const handlers = new Map<string, Array<(event: unknown, ctx: { signal?: AbortSignal }) => void>>();
@@ -23,6 +23,14 @@ function fakePi(startsWithPrompt = false) {
 const turn = (stopReason: string) => ({ message: { role: "assistant", stopReason } });
 
 describe("delivery to pi", () => {
+  test("messages handed over as a run settles start one run, not one each", () => {
+    const pi = fakePi(true);
+    pi.send("first");
+    pi.emit("agent_settled");
+    pi.send("second");
+    expect(pi.sent).toEqual(["first"]);
+  });
+
   test("an idle pi gets a message at once", () => {
     const pi = fakePi();
     pi.send("one");
@@ -82,4 +90,10 @@ describe("delivery to pi", () => {
     pi.emit("turn_end", turn("stop"));
     expect(pi.sent).toEqual(["one"]);
   });
+});
+
+test("pi loading the extension again, for a new session, expects no run for the prompt word still on its command line", () => {
+  const argv = ["pi", "-e", "x.ts", "@/state/agent-prompts/prompt-a.md"];
+  expect(startsWithPrompt(argv)).toBe(true);
+  expect(startsWithPrompt(argv)).toBe(false);
 });

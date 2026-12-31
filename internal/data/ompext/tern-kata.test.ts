@@ -86,6 +86,7 @@ function harness(inboxStdout: () => string = () => emptyInbox(), options: Partia
   let inbox = inboxStdout;
   let held: Array<(stdout: string) => void> | undefined;
   let showFails = false;
+  let head = 0;
   const deps: FollowerDeps = {
     address: ADDRESS,
     project: "demo",
@@ -98,6 +99,8 @@ function harness(inboxStdout: () => string = () => emptyInbox(), options: Partia
       return c;
     },
     async run(args) {
+      // The newest event kata holds at the start; what a stream sends up to it is replayed history.
+      if (args[0] === "events") return { code: 0, stdout: JSON.stringify({ reset_required: true, reset_after_id: head }) };
       if (args[0] === "show") {
         if (showFails && args[1] === REF) return { code: 1, stdout: "" };
         return { code: 0, stdout: shows.get(args[1]) ?? showJson(args[1], "", []) };
@@ -126,6 +129,9 @@ function harness(inboxStdout: () => string = () => emptyInbox(), options: Partia
     runs,
     delivered,
     timers,
+    setHead(id: number) {
+      head = id;
+    },
     setShow(ref: string, stdout: string) {
       shows.set(ref, stdout);
     },
@@ -825,11 +831,10 @@ describe("createFollower", () => {
   test("of the writes a new stream replays, only the one the inbox still holds is delivered", async () => {
     const held = { from: "dangerboi", message: "the latest" };
     const h = harness(() => inboxWith({ ref: "3909", ...held }));
+    h.setHead(4);
     h.follower.start();
-    const replayed = (id: number, to: Record<string, unknown>) =>
-      JSON.stringify({ ...JSON.parse(slotLine(id, to)), created_at: new Date(NOW - 5000).toISOString() });
-    h.children[0].push(replayed(3, { from: "dangerboi", message: "long handled" }));
-    h.children[0].push(replayed(4, held));
+    h.children[0].push(slotLine(3, { from: "dangerboi", message: "long handled" }));
+    h.children[0].push(slotLine(4, held));
     await flush();
     expect(h.delivered).toHaveLength(1);
     expect(h.delivered[0]).toContain("the latest");

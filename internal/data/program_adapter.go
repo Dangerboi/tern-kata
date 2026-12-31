@@ -22,6 +22,8 @@ type programStart struct {
 	listens bool
 	// lead says the agent leads a Crunch run.
 	lead bool
+	// prompt is the agent's prompt file, beside which a program may keep its own files.
+	prompt string
 }
 
 // programLaunch is what a program needs besides its configured command and its prompt.

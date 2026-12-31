@@ -85,18 +85,17 @@ func trustedSender(address string) string {
 	return address[:i]
 }
 
-// Record is what is kept of the slot of one Issue: the last event id and the identity of the value delivered.
+// Record is what is kept of the slot of one Issue: the last event id and the identity of the value delivered, "" once cleared.
 type Record struct {
 	EventID int64  `json:"event_id,omitempty"`
 	Value   string `json:"value,omitempty"`
 }
 
-// Message is one thing to tell the agent. Ref and Record are set for a slot, and are kept once the message is queued so that a
-// resumed agent is not told it again.
+// Message is one thing to tell the agent. Ref and Value are set for a slot's: its Issue and the identity of the value.
 type Message struct {
-	Text   string
-	Ref    string
-	Record Record
+	Text  string `json:"text"`
+	Ref   string `json:"ref,omitempty"`
+	Value string `json:"value,omitempty"`
 }
 
 // Follower decides what the agent hears. It is not safe for concurrent use.
@@ -111,18 +110,18 @@ type Follower struct {
 	reacted   int64
 	cursor    int64
 	states    map[string]Record
-	// fromInbox holds what the last inbox read delivered for an Issue and when.
-	fromInbox map[string]inboxRead
-	blockers  map[string]bool
-	children  map[string]child
+	// head is the newest event kata held at the start, when it said (headKnown): the stream replays its whole history, and only
+	// an event above it is news written since.
+	head      int64
+	headAsked bool
+	headKnown bool
+	// replayInbox is the inbox as read for the writes the stream replays, one read for all of them: the value of each open slot.
+	replayInbox map[string]string
+	blockers    map[string]bool
+	children    map[string]child
 	// attention holds a child's work.attention that turned needs-human or stuck, with the message read at once, which the agent may
 	// not have written yet (it sets the attention first); the entry lets the message that follows be delivered too.
 	attention map[string]pending
-}
-
-type inboxRead struct {
-	value string
-	at    time.Time
 }
 
 type child struct {
@@ -132,11 +131,11 @@ type child struct {
 
 type pending struct{ value, msg string }
 
-// NewFollower makes a follower; delivered holds the slot values an earlier run of this agent already queued. Events created
+// NewFollower makes a follower; delivered holds the slot values an earlier run of this agent already took. Events created
 // before startedAt are not reacted to.
 func NewFollower(config Config, delivered map[string]Record, startedAt time.Time, run func(args ...string) (string, bool), deliver func(Message)) *Follower {
 	f := &Follower{config: config, run: run, deliver: deliver, key: slotKey(config.Address), startedAt: startedAt,
-		states: map[string]Record{}, fromInbox: map[string]inboxRead{}, blockers: map[string]bool{}, children: map[string]child{}, attention: map[string]pending{}}
+		states: map[string]Record{}, blockers: map[string]bool{}, children: map[string]child{}, attention: map[string]pending{}}
 	for ref, r := range delivered {
 		f.states[ref] = r
 	}
@@ -146,8 +145,12 @@ func NewFollower(config Config, delivered map[string]Record, startedAt time.Time
 // Cursor is the last event id seen, from which a restarted stream goes on.
 func (f *Follower) Cursor() int64 { return f.cursor }
 
+// Delivered is the record of every slot seen, for a later run of the agent.
+func (f *Follower) Delivered() map[string]Record { return f.states }
+
 // Read reads the Issue's blockers and children and the open slots: at the start, after a reset and after the stream restarted.
 func (f *Follower) Read() {
+	f.readHead()
 	f.readBlockers()
 	f.readInbox()
 }
@@ -209,20 +212,84 @@ func (f *Follower) slotEvent(event map[string]any) bool {
 	} else if _, present := change["to"]; !present {
 		return false
 	}
-	// The stream can still be behind the inbox read, as it is while it replays what a resumed agent missed: a write made before
-	// the read, of the very value the read delivered, is that message again, whatever was cleared in between.
-	if read, ok := f.fromInbox[ref]; ok && value != nil && value.identity() == read.value {
-		created, _ := event["created_at"].(string)
-		if at, err := time.Parse(time.RFC3339Nano, created); err == nil && !at.After(read.at) {
-			f.states[ref] = Record{EventID: id, Value: read.value}
-			return true
+	if project != f.config.Project {
+		return true
+	}
+	// A write from before this start is news only while the inbox still holds it, or every message the agent ever got would
+	// come again after a resume; the write is still what names its actor. Without a head no event is known to be new, so each
+	// is checked against its own read. A failed read delivers from the event.
+	if !f.headKnown || id <= f.head && value != nil {
+		if held, ok := f.replayed(); ok {
+			current, listed := held[ref]
+			if value == nil && listed || value != nil && (!listed || current != value.identity()) {
+				return true
+			}
 		}
 	}
-	if project == f.config.Project {
-		actor, live := event["actor"].(string)
-		f.handle(ref, id, value, func(s slot) bool { return live && actor == s.from && f.mayFrom(s) })
-	}
+	actor, live := event["actor"].(string)
+	f.handle(ref, id, value, func(s slot) bool { return live && actor == s.from && f.mayFrom(s) })
 	return true
+}
+
+// readHead asks for the newest event kata holds, once: asking for events after an id no daemon has reached answers with a reset
+// to it, and no events.
+func (f *Follower) readHead() {
+	if f.headAsked {
+		return
+	}
+	f.headAsked = true
+	stdout, ok := f.run("events", "--after", strconv.FormatInt(maxEventID, 10), "--all", "--json")
+	answer := object(stdout)
+	if !ok || answer["reset_required"] != true {
+		return
+	}
+	f.head, _ = number(answer["reset_after_id"])
+	f.headKnown = true
+}
+
+// replayed is the inbox a replayed write is checked against; ok is false when kata did not answer.
+func (f *Follower) replayed() (held map[string]string, ok bool) {
+	if f.headKnown && f.replayInbox != nil {
+		return f.replayInbox, true
+	}
+	requests, ok := f.inbox()
+	if !ok {
+		return nil, false
+	}
+	held = map[string]string{}
+	for _, r := range requests {
+		held[r.ref] = r.slot.identity()
+	}
+	if f.headKnown {
+		f.replayInbox = held
+	}
+	return held, true
+}
+
+type request struct {
+	ref  string
+	slot slot
+}
+
+// inbox reads the open slots written for the agent; ok is false when kata did not answer.
+func (f *Follower) inbox() (requests []request, ok bool) {
+	stdout, ran := f.run("inbox", "--for", f.config.Address, "--json", "--project", f.config.Project)
+	if !ran {
+		return nil, false
+	}
+	items, ok := object(stdout)["requests"].([]any)
+	for _, item := range items {
+		s, isSlot := toSlot(item)
+		ref, _ := record(item)["ref"].(string)
+		if !isSlot || ref == "" {
+			continue
+		}
+		if !strings.Contains(ref, "#") {
+			ref = f.config.Project + "#" + ref
+		}
+		requests = append(requests, request{ref, s})
+	}
+	return requests, ok
 }
 
 // mayFrom is whether the sender is one the agent acts on: its own actor, and the message_from actors when the daemon verifies
@@ -247,42 +314,32 @@ func (f *Follower) handle(ref string, eventID int64, value *slot, trusted func(s
 	if value != nil {
 		next.Value = value.identity()
 	}
-	f.states[ref] = next
 	if value == nil || known && stored.Value == next.Value {
+		f.states[ref] = next
 		return
 	}
+	// What the inbox read delivered holds for every write up to the head, so the stream replaying those cannot deliver it again.
+	if eventID == 0 {
+		next.EventID = max(stored.EventID, f.head)
+	}
+	f.states[ref] = next
 	coordinator := ""
 	if name := teammateOf(f.config.Coordinator); name != "" && value.from == trustedSender(f.config.Address) && value.teammate == name {
 		coordinator = f.config.Coordinator
 	}
-	f.deliver(Message{Text: deliveryText(ref, f.config.Address, *value, coordinator), Ref: ref, Record: next})
+	f.deliver(Message{Text: deliveryText(ref, f.config.Address, *value, coordinator), Ref: ref, Value: next.Value})
 }
 
 // readInbox delivers the open slots. The inbox read has no event actor, so it delivers only the agent's own actor's slots.
 func (f *Follower) readInbox() {
-	stdout, ok := f.run("inbox", "--for", f.config.Address, "--json", "--project", f.config.Project)
-	if !ok {
-		return
-	}
-	requests, ok := object(stdout)["requests"].([]any)
+	requests, ok := f.inbox()
 	if !ok {
 		return
 	}
 	listed := map[string]bool{}
-	for _, item := range requests {
-		s, ok := toSlot(item)
-		ref, _ := record(item)["ref"].(string)
-		if !ok || ref == "" {
-			continue
-		}
-		if !strings.Contains(ref, "#") {
-			ref = f.config.Project + "#" + ref
-		}
-		listed[ref] = true
-		if s.from == trustedSender(f.config.Address) {
-			f.fromInbox[ref] = inboxRead{s.identity(), time.Now()}
-		}
-		f.handle(ref, 0, &s, func(s slot) bool { return s.from == trustedSender(f.config.Address) })
+	for _, r := range requests {
+		listed[r.ref] = true
+		f.handle(r.ref, 0, &r.slot, func(s slot) bool { return s.from == trustedSender(f.config.Address) })
 	}
 	for ref, r := range f.states {
 		if r.Value != "" && !listed[ref] {
@@ -547,6 +604,9 @@ func (f *Follower) onCommented(e kataEvent) {
 	f.deliver(Message{Text: commentText(e.ref, author, body, uid)})
 }
 
+// maxEventID is the largest id the extension can ask for.
+const maxEventID = 1<<53 - 1
+
 // The excerpt's limits, counted in UTF-16 units as the extension counts them.
 const (
 	commentExcerptLines = 3
@@ -634,6 +694,12 @@ func optionalText(v any) string {
 	case string:
 		return t
 	case json.Number:
+		// As the extension writes a number: 1.0 reads 1.
+		if f, err := t.Float64(); err == nil {
+			if b, err := json.Marshal(f); err == nil {
+				return string(b)
+			}
+		}
 		return t.String()
 	}
 	return ""

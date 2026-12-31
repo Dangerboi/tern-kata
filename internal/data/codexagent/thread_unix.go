@@ -5,7 +5,6 @@ package codexagent
 import (
 	"context"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,13 +29,18 @@ func openThread(pid int) (thread, rollout string) {
 	for i := 0; i < len(tree); i++ {
 		tree = append(tree, children[tree[i]]...)
 	}
-	// lsof exits 1 when one of the processes has ended, with the others' files listed.
-	out, _ = exec.CommandContext(ctx, "lsof", "-Fn", "-p", strings.Join(tree, ",")).Output()
-	var paths []string
+	// lsof exits 1 when one of the processes has ended, with the others' files listed. -n and -P keep it from looking up the
+	// names of Codex's connections.
+	out, _ = exec.CommandContext(ctx, "lsof", "-n", "-P", "-Fpn", "-p", strings.Join(tree, ",")).Output()
+	open := map[string][]string{}
+	id := ""
 	for line := range strings.Lines(string(out)) {
-		if path, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "n"); ok {
-			paths = append(paths, path)
+		line = strings.TrimRight(line, "\n")
+		if p, ok := strings.CutPrefix(line, "p"); ok {
+			id = p
+		} else if path, ok := strings.CutPrefix(line, "n"); ok && isRollout(path) {
+			open[id] = append(open[id], path)
 		}
 	}
-	return newestThread(slices.Compact(paths))
+	return nearestThread(strconv.Itoa(pid), children, func(id string) []string { return open[id] })
 }

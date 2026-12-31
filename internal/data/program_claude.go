@@ -14,16 +14,21 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/data/claudeplugin"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
+	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
 const (
 	claudeFolder = "claude"
-	// claudeStateEnv names the file the plugin records in what the agent waits on; it exists once the session has started.
-	claudeStateEnv = "TERN_KATA_CLAUDE_STATE"
+	// ClaudeStateEnv names the file the plugin records in what the agent waits on; it exists once the session has started.
+	ClaudeStateEnv = "TERN_KATA_CLAUDE_STATE"
 	// claudeLiveInboxEnv turns off kata-plugin's own delivery where it is installed, so no message comes twice.
 	claudeLiveInboxEnv = "KATA_CLAUDE_LIVE_INBOX=off"
 
+	// claudeAskMax keeps an Attention request's question within what kata takes, four bytes to a rune.
+	claudeAskMax = 240
+
+	claudeOwnSession = "Its command picks its own session, so no question, provider error or held message is read"
 	claudeNotStarted = "Not started: a first-start dialog (folder trust, update notice) may be waiting in its pane"
 )
 
@@ -37,8 +42,13 @@ type claudeAdapter struct {
 
 // claudeState is what the plugin writes (State in claudeplugin's register.ts).
 type claudeState struct {
+	// Question is every question and permission still open, for the card; Ask is what the Attention request says of the first.
 	Question string `json:"question"`
-	Error    struct {
+	Ask      string `json:"ask"`
+	// Session and Transcript are the session the agent is in and its file.
+	Session    string `json:"session"`
+	Transcript string `json:"transcript"`
+	Error      struct {
 		Status  int    `json:"status"`
 		Message string `json:"message"`
 	} `json:"error"`
@@ -59,14 +69,11 @@ func (claudeAdapter) prepareStart(_ context.Context, start programStart) (progra
 	if !ompext.HasFlag(start.args, claudeSessionFlags...) {
 		launch.sessionID = newSessionID()
 		launch.args = append(launch.args, "--session-id", launch.sessionID)
-		state, err := filepath.Abs(claudeStateFile(start.folder, launch.sessionID))
+		state, err := filepath.Abs(start.prompt + ClaudeStateSuffix)
 		if err != nil {
 			return programLaunch{}, err
 		}
-		if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
-			return programLaunch{}, fmt.Errorf("make the folder of the agent's state: %w", err)
-		}
-		launch.env = append(launch.env, claudeStateEnv+"="+state)
+		launch.env = append(launch.env, ClaudeStateEnv+"="+state)
 	}
 	return launch, nil
 }
@@ -80,31 +87,11 @@ func newSessionID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-func claudeStateFile(stateFolder, sessionID string) string {
-	return filepath.Join(stateFolder, claudeFolder, "state", sessionID+".json")
-}
-
-// readState is the plugin's record of e's session; started is false while the plugin has written none.
-func (a claudeAdapter) readState(e model.AgentEntry) (state claudeState, started bool, err error) {
-	if e.SessionID == "" {
+func (claudeAdapter) readState(e model.AgentEntry) (claudeState, bool, error) {
+	if e.SessionID == "" || e.PromptFile == "" {
 		return claudeState{}, false, nil
 	}
-	dirs, err := a.g.workerDirs()
-	if err != nil {
-		return claudeState{}, false, err
-	}
-	raw, err := os.ReadFile(claudeStateFile(dirs.State, e.SessionID))
-	if errors.Is(err, fs.ErrNotExist) {
-		return claudeState{}, false, nil
-	}
-	if err != nil {
-		return claudeState{}, false, err
-	}
-	// A read can fall between the write's truncation and its end: that is a session with nothing to say yet.
-	if json.Unmarshal(raw, &state) != nil {
-		state = claudeState{}
-	}
-	return state, true, nil
+	return readClaudeState(e.PromptFile + ClaudeStateSuffix)
 }
 
 func (a claudeAdapter) question(_ context.Context, e model.AgentEntry) (string, error) {
@@ -120,7 +107,9 @@ func (a claudeAdapter) providerError(_ context.Context, e model.AgentEntry) (int
 func (a claudeAdapter) note(_ context.Context, e model.AgentEntry) string {
 	state, started, err := a.readState(e)
 	switch {
-	case err != nil || e.SessionID == "":
+	case e.SessionID == "":
+		return claudeOwnSession
+	case err != nil:
 		return ""
 	case !started:
 		return claudeNotStarted
@@ -135,39 +124,74 @@ func (a claudeAdapter) interrupt(ctx context.Context, block string) error {
 	return ompAdapter{g: a.g}.interrupt(ctx, block)
 }
 
-// rerun resumes the session the start chose once Claude Code has its transcript; the prompt it was started with is not sent
-// again.
-func (claudeAdapter) rerun(command, environ []string) []string {
-	i := slices.Index(command, "--session-id")
-	if i < 0 || i+1 >= len(command) || !claudeTranscriptExists(command[i+1], environ) {
-		return command
+// ownSession tells a command that picks its session: only one without such a flag was given a state file. --continue takes the
+// folder's newest session, and claude refuses a --session-id already used.
+func (claudeAdapter) ownSession(command, environ []string) ([]string, bool) {
+	if getenv(environ, ClaudeStateEnv) != "" {
+		return nil, false
 	}
-	line := slices.Clone(WithoutPromptWord(command))
-	line[i] = "--resume"
-	return line
+	return withoutFlags(WithoutPromptWord(command), []string{"-c", "--continue", "--fork-session"}, []string{"--session-id"}), true
 }
 
-func claudeTranscriptExists(sessionID string, environ []string) bool {
-	value := func(name string) string {
-		for _, pair := range slices.Backward(environ) {
-			if v, ok := strings.CutPrefix(pair, name+"="); ok {
-				return v
-			}
+// continueSession resumes the session the plugin last recorded, which is another than the one chosen at the start after /clear
+// or /resume. Claude Code writes a session's transcript at its first message: before that there is none to resume.
+func (claudeAdapter) continueSession(command, environ []string) ([]string, bool) {
+	line := WithoutPromptWord(command)
+	state, _, err := readClaudeState(getenv(environ, ClaudeStateEnv))
+	i := slices.Index(line, "--session-id")
+	if err != nil || i < 0 || i+1 >= len(line) || state.Session == "" {
+		return withoutFlags(line, nil, []string{"--session-id"}), false
+	}
+	if _, err := os.Stat(state.Transcript); err != nil {
+		return withoutFlags(line, nil, []string{"--session-id"}), false
+	}
+	line = slices.Clone(line)
+	line[i], line[i+1] = "--resume", state.Session
+	return line, true
+}
+
+// getenv is the value environ gives name, the last one of several.
+func getenv(environ []string, name string) string {
+	value := ""
+	for _, entry := range environ {
+		if key, v, ok := strings.Cut(entry, "="); ok && envname.Equal(key, name, envname.CaseInsensitive) {
+			value = v
 		}
+	}
+	return value
+}
+
+// ClaudeStateSuffix names, after the prompt file, the file the Claude Code plugin records its state in.
+const ClaudeStateSuffix = ".claude"
+
+// readClaudeState is the plugin's record at path; started is false while the plugin has written none.
+func readClaudeState(path string) (state claudeState, started bool, err error) {
+	if path == "" {
+		return claudeState{}, false, nil
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return claudeState{}, false, nil
+	}
+	if err != nil {
+		return claudeState{}, false, err
+	}
+	// A read can fall between the write's truncation and its end: that is a session with nothing to say yet.
+	if json.Unmarshal(raw, &state) != nil {
+		state = claudeState{}
+	}
+	return state, true, nil
+}
+
+// claudeAsk is what an Attention request says the Claude Code agent of prompt waits for, "" when it asks nothing or is none. A
+// permission is named by its tool alone, as omp's: the command stays on this host.
+func claudeAsk(prompt string) string {
+	if prompt == "" {
 		return ""
 	}
-	config := value("CLAUDE_CONFIG_DIR")
-	if config == "" {
-		config = filepath.Join(value("HOME"), ".claude")
-	}
-	projects, err := os.ReadDir(filepath.Join(config, "projects"))
+	state, _, err := readClaudeState(prompt + ClaudeStateSuffix)
 	if err != nil {
-		return false
+		return ""
 	}
-	for _, p := range projects {
-		if _, err := os.Stat(filepath.Join(config, "projects", p.Name(), filepath.Base(sessionID)+".jsonl")); err == nil {
-			return true
-		}
-	}
-	return false
+	return approvalText(state.Ask, claudeAskMax)
 }

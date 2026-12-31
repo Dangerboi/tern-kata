@@ -739,5 +739,476 @@
    "app#k1 work.attention is stuck, work.attention_msg: no disk",
    "app#k1 closed: first. 1 of 2 children still open."
   ]
+ },
+ {
+  "name": "a write from before the start is delivered only if the inbox still holds it, whatever the clocks say",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "head": 3,
+  "inbox": {
+   "requests": [
+    {
+     "ref": "me",
+     "from": "ann",
+     "message": "current"
+    }
+   ]
+  },
+  "lines": [
+   {
+    "event_id": 1,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "withdrawn"
+       }
+      }
+     }
+    }
+   },
+   {
+    "event_id": 2,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": null
+      }
+     }
+    }
+   },
+   {
+    "event_id": 3,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "current"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\ncurrent\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ]
+ },
+ {
+  "name": "a write after the start is delivered from the event, even dated before it",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "head": 1,
+  "inbox": {
+   "requests": []
+  },
+  "lines": [
+   {
+    "event_id": 2,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "1960-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "old"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\nold\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ]
+ },
+ {
+  "name": "replayed writes of the text the inbox read delivered do not repeat it, and a clear and rewrite after the start do",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "head": 3,
+  "inbox": {
+   "requests": [
+    {
+     "ref": "me",
+     "from": "ann",
+     "message": "continue"
+    }
+   ]
+  },
+  "lines": [
+   {
+    "event_id": 1,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "continue"
+       }
+      }
+     }
+    }
+   },
+   {
+    "event_id": 2,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": null
+      }
+     }
+    }
+   },
+   {
+    "event_id": 3,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "continue"
+       }
+      }
+     }
+    }
+   },
+   {
+    "event_id": 4,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": null
+      }
+     }
+    }
+   },
+   {
+    "event_id": 5,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "continue"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\ncontinue\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`",
+   "Message from ann on app#me, sent to you through kata:\n\ncontinue\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ]
+ },
+ {
+  "name": "a replayed message_from write is delivered when the inbox cannot be read",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me",
+   "messageFrom": [
+    "bob"
+   ],
+   "verifiedSenders": true
+  },
+  "head": 1,
+  "inbox": {
+   "requests": []
+  },
+  "inboxFails": true,
+  "lines": [
+   {
+    "event_id": 1,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "bob",
+    "created_at": "1960-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "bob",
+        "message": "from bob"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from bob on app#me, sent to you through kata:\n\nfrom bob\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ]
+ },
+ {
+  "name": "with the newest event unknown, each write is checked against the inbox",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "head": null,
+  "inbox": {
+   "requests": [
+    {
+     "ref": "me",
+     "from": "ann",
+     "message": "current"
+    }
+   ]
+  },
+  "lines": [
+   {
+    "event_id": 1,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "withdrawn"
+       }
+      }
+     }
+    }
+   },
+   {
+    "event_id": 2,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": null
+      }
+     }
+    }
+   },
+   {
+    "event_id": 3,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "current"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\ncurrent\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ]
+ },
+ {
+  "name": "an inbox read ahead of the stream does not stop the writes before it",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "inbox": {
+   "requests": [
+    {
+     "ref": "me",
+     "from": "ann",
+     "message": "current"
+    }
+   ]
+  },
+  "lines": [
+   {
+    "event_id": 1,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "old"
+       }
+      }
+     }
+    }
+   },
+   {
+    "event_id": 2,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "current"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\ncurrent\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`",
+   "Message from ann on app#me, sent to you through kata:\n\nold\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`",
+   "Message from ann on app#me, sent to you through kata:\n\ncurrent\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ]
+ },
+ {
+  "name": "a number in a slot is written without a trailing zero",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "inbox": {
+   "requests": []
+  },
+  "lines": [
+   {
+    "event_id": 1,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2026-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "m",
+        "kind": 1.0
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\nm\n\nThis is a 1 notice.\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ]
+ },
+ {
+  "name": "a message_from write made while the agent was down arrives with the replayed stream, not with the inbox read",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me",
+   "messageFrom": [
+    "bob"
+   ],
+   "verifiedSenders": true
+  },
+  "head": 3,
+  "inbox": {
+   "requests": [
+    {
+     "ref": "me",
+     "from": "bob",
+     "message": "from bob"
+    }
+   ]
+  },
+  "lines": [
+   {
+    "event_id": 1,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "bob",
+    "created_at": "2031-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "bob",
+        "message": "from bob"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from bob on app#me, sent to you through kata:\n\nfrom bob\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ]
  }
 ]

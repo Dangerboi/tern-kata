@@ -188,7 +188,9 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		// Read before the rerun, which drops the prompt word from a line it resumes.
 		promptFile := data.CodexPromptFile(plan.Operands)
 		reportRerun(&plan, environ, reporter)
-		if program.Of(plan.Operands) == program.Codex {
+		// Codex is stayed beside only where something can be queued for it: elsewhere it starts as any other command, with the
+		// prompt file named and not its text on the command line.
+		if program.Of(plan.Operands) == program.Codex && program.Codex.Abilities().Has(program.Messages) {
 			return runCodex(plan, environ, promptFile)
 		}
 		return execAgent(plan, environ)

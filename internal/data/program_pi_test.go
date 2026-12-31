@@ -44,25 +44,27 @@ func TestAPiAgentKeepsASessionTheCommandPicks(t *testing.T) {
 	}
 }
 
-func TestAPiStartLineRunAgainContinuesItsSessionOnceThereIsOne(t *testing.T) {
+func TestARestartOfPiContinuesTheSessionThePersonIsInOrStartsWithoutTheTask(t *testing.T) {
 	folder := t.TempDir()
 	prompt, session := filepath.Join(folder, "prompt-1.md"), filepath.Join(folder, "later.jsonl")
 	command := []string{"pi", "--session-id", "abc", "-e", "ext.ts", "@" + prompt}
-	if got := (piAdapter{}).rerun(command, nil); !slices.Equal(got, command) {
-		t.Errorf("before the session is named: %q", got)
+	run := func(want ...string) {
+		t.Helper()
+		if got, _ := RerunCommand(command, nil); !slices.Equal(got, want) {
+			t.Errorf("ran %q, want %q", got, want)
+		}
 	}
+	run(command...)
+	run("pi", "-e", "ext.ts")
+	// /new names a session pi writes only at its first answer: neither the task nor the one left goes on.
 	if err := os.WriteFile(prompt+AgentSessionSuffix, []byte(session+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := (piAdapter{}).rerun(command, nil); !slices.Equal(got, command) {
-		t.Errorf("before pi wrote it: %q", got)
-	}
+	run("pi", "-e", "ext.ts")
 	if err := os.WriteFile(session, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := (piAdapter{}).rerun(command, nil), []string{"pi", "--session", session, "-e", "ext.ts"}; !slices.Equal(got, want) {
-		t.Errorf("once it is there: %q, want %q", got, want)
-	}
+	run("pi", "--session", session, "-e", "ext.ts")
 	if command[1] != "--session-id" {
 		t.Errorf("the start's line was changed: %q", command)
 	}

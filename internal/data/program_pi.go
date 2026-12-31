@@ -68,23 +68,29 @@ func (a piAdapter) interrupt(ctx context.Context, block string) error {
 	return err
 }
 
-// rerun continues the session the extension last named, which is another than the one chosen at the start when the person
-// opened one in pi. pi writes a session file only at its first answer: until then the line runs as it is, task and all.
-func (piAdapter) rerun(command, _ []string) []string {
-	n := len(command) - 1
-	if n < 1 || !strings.HasPrefix(command[n], "@") {
-		return command
+// ownSession tells a command with a flag that picks the session. --session-id is not told apart: the start adds it, and one a
+// person configured names a session the extension records like any other.
+func (piAdapter) ownSession(command, _ []string) ([]string, bool) {
+	if !ompext.HasFlag(command[1:], piSessionFlags[1:]...) {
+		return nil, false
 	}
-	prompt := command[n][1:]
-	session := piSessionFile(prompt)
+	return withoutFlags(WithoutPromptWord(command), []string{"-c", "--continue"}, nil), true
+}
+
+// continueSession continues the session the extension last named, which is another than the one chosen at the start when the
+// person opened one in pi. pi writes a session file only at its first answer: a named session without one is not there to
+// continue, and the one before it is not the person's any more.
+func (piAdapter) continueSession(command, _ []string) ([]string, bool) {
+	line := withoutFlags(WithoutPromptWord(command), nil, []string{"--session-id"})
+	session := piSessionFile(promptWord(command))
 	if _, err := os.Stat(session); err != nil {
-		return command
+		return line, false
 	}
-	line := slices.Clone(command[:n])
-	if i := slices.Index(line, "--session-id"); i >= 0 && i+1 < len(line) {
-		line[i], line[i+1] = "--session", session
+	at := slices.IndexFunc(command, func(a string) bool { return a == "--session-id" || strings.HasPrefix(a, "--session-id=") })
+	if at < 0 {
+		at = len(line)
 	}
-	return line
+	return slices.Insert(line, at, "--session", session), true
 }
 
 // piSessionFile is the session file the extension named beside the prompt file, "" while it named none.
