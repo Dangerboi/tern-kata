@@ -196,3 +196,47 @@ test("a tool that runs beside an open question leaves it; the allowed call close
   await s.fire("tool.run", { tool: "Bash", command: "rm x" });
   expect(s.state.question).toBeUndefined();
 });
+
+test("a Crunch lead reports its named subagents' activity and errors, and gets the run's state after a compaction", async () => {
+  const hooks = new Map<string, Hook>();
+  register((event: string, ...rest: unknown[]) => hooks.set(event, rest.at(-1) as Hook), {});
+  const calls: string[][] = [];
+  const shown: string[] = [];
+  const env: Record<string, string> = { TERN_KATA_CRUNCH: "R1", TERN_KATA_BIN: "/bin/tk", TERN_KATA_CLAUDE_STATE: "/state/s2.json" };
+  const $ = {
+    env: { get: async (name: string) => env[name] },
+    fs: { write: async () => {} },
+    session: { cwd: async () => "/work" },
+    clock: { now: async () => 0, after: () => ({ cancel() {} }) },
+    process: {
+      run: async (argv: string[]) => {
+        calls.push(argv);
+        return { exitCode: 0, stdout: "The run on demo#r1 is running." };
+      },
+    },
+    prompt: {
+      submit: async ({ text }: { text: string }) => {
+        shown.push(text);
+        return { text };
+      },
+    },
+  };
+  const fire = async (event: string, e: unknown) => {
+    await hooks.get(event)!($, e, async () => ({}));
+    await settle();
+  };
+  await fire("session.start", {});
+
+  await fire("turn.start", { agentId: "a1", text: "- Give every `kata` command that writes `--teammate Crunch-ab12`." });
+  await fire("tool.run", { agentId: "a1", tool: "Bash", tool_use_id: "t1" });
+  await fire("tool.run", { agentId: "explorer", tool: "Bash", tool_use_id: "t2" });
+  expect(calls).toEqual([["/bin/tk", "crunch-lead", "activity", "--agent", "Crunch-ab12"]]);
+
+  await fire("classic.StopFailure", { agent_id: "a1", error: "rate_limit", last_assistant_message: "You have hit your limit" });
+  expect(calls.at(-1)).toEqual(["/bin/tk", "crunch-lead", "provider-error", "--status", "429", "--message", "You have hit your limit", "--agent", "Crunch-ab12"]);
+
+  await fire("classic.SessionStart", { source: "compact", session_id: "s", transcript_path: "/t" });
+  expect(calls.at(-1)).toEqual(["/bin/tk", "crunch-lead", "state"]);
+  expect(shown.at(-1)).toContain("The run on demo#r1 is running.");
+  await fire("session.end", { reason: "exit" });
+});

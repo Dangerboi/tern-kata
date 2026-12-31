@@ -1,12 +1,8 @@
 package data
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,9 +20,6 @@ const (
 	codexNoThread    = "Its session is not found yet: messages wait until it is"
 	codexInterrupted = "Interrupted: messages wait until you type into its pane"
 )
-
-// codexTail is how much of a session file's end is read for the refusal its last turn ended on.
-const codexTail = 256 << 10
 
 // codexAdapter is Codex. It cannot listen, so `tern-kata agent` stays its parent and queues for it what it must hear
 // (codexagent.Watch). A message queued after an interrupt waits until a turn starts some other way.
@@ -99,71 +92,14 @@ func (codexAdapter) note(_ context.Context, e model.AgentEntry) string {
 	}
 	if state.Thread == "" {
 		notes = append(notes, codexNoThread)
-	} else if last, _, err := lastTurn(state.Rollout); err == nil && last == "turn_aborted" {
+	} else if turn, err := codexagent.LastTurn(state.Rollout); err == nil && turn.Event == "turn_aborted" {
 		notes = append(notes, codexInterrupted)
 	}
 	return strings.Join(notes, ". ")
 }
 
-// codexTurn is what a session file records of a turn.
-type codexTurn struct {
-	Message string          `json:"message"`
-	Info    json.RawMessage `json:"codex_error_info"`
-}
-
-// lastTurn is the last turn event of the session file at rollout, "" without one, and a completed turn's failure.
-func lastTurn(rollout string) (event string, failed *codexTurn, err error) {
-	if rollout == "" {
-		return "", nil, nil
-	}
-	tail, err := readTail(rollout, codexTail)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			err = nil
-		}
-		return "", nil, err
-	}
-	for _, line := range slices.Backward(bytes.Split(tail, []byte("\n"))) {
-		var entry struct {
-			Type    string `json:"type"`
-			Payload struct {
-				Type  string     `json:"type"`
-				Error *codexTurn `json:"error"`
-			} `json:"payload"`
-		}
-		if json.Unmarshal(line, &entry) != nil || entry.Type != "event_msg" {
-			continue
-		}
-		switch entry.Payload.Type {
-		case "task_started", "turn_aborted", "task_complete":
-			return entry.Payload.Type, entry.Payload.Error, nil
-		}
-	}
-	return "", nil, nil
-}
-
-// providerError is read from the session file: a turn the provider refused ends with the reason, and nothing else records it.
+// providerError is read from the session file.
 func (codexAdapter) providerError(_ context.Context, e model.AgentEntry) (int, string, error) {
-	event, failed, err := lastTurn(codexagent.LoadState(e.PromptFile).Rollout)
-	if err != nil || event != "task_complete" || failed == nil {
-		return 0, "", err
-	}
-	var http struct {
-		Failed struct {
-			Status int `json:"http_status_code"`
-		} `json:"http_connection_failed"`
-	}
-	status := 0
-	if json.Unmarshal(failed.Info, &http) == nil {
-		status = http.Failed.Status
-	}
-	var name string
-	if json.Unmarshal(failed.Info, &name) == nil && name == "usage_limit_exceeded" {
-		status = 429
-	}
-	message := failed.Message
-	if message == "" {
-		message = strings.Trim(string(failed.Info), `"`)
-	}
-	return status, message, nil
+	turn, err := codexagent.LastTurn(codexagent.LoadState(e.PromptFile).Rollout)
+	return turn.Status, turn.Message, err
 }

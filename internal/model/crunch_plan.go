@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // crunchNoPriority sorts an Issue without a priority after every one that has one.
@@ -627,7 +629,7 @@ func (p *crunchPlanner) openBlocker(u int) string {
 
 // ask picks the questions to put to the person now. The first round goes out once everything they leave untouched has started,
 // while that work runs; a question that came up in the work, after an earlier round, or that was asked once waits until there is
-// nothing else to do.
+// nothing else to do. A lead whose program closes no form by itself asks every question that late: it would wait at it.
 func (p *crunchPlanner) ask(plan *CrunchPlan, startable bool) {
 	// What a question without an answer holds up is named in the run's summary.
 	for _, q := range p.run.Questions {
@@ -644,7 +646,8 @@ func (p *crunchPlanner) ask(plan *CrunchPlan, startable bool) {
 	if len(plan.Prepare)+len(plan.Check) > 0 || startable {
 		return
 	}
-	firstRound := !slices.ContainsFunc(p.run.Questions, func(q CrunchQuestion) bool { return q.Asked > 0 })
+	firstRound := p.run.Program().Abilities().Has(program.TimesQuestions) &&
+		!slices.ContainsFunc(p.run.Questions, func(q CrunchQuestion) bool { return q.Asked > 0 })
 	var picked []*CrunchQuestion
 	for i := range p.run.Questions {
 		q := &p.run.Questions[i]

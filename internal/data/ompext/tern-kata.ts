@@ -5,8 +5,9 @@
 // errors to `crunch-lead` and tells the lead the Crunch's state again after a compaction.
 
 import { renameSync, rmSync, writeFileSync } from "node:fs";
-import { asRecord, createFollower, optionalText, readConfig, type Config, type Follower, type Spawned } from "./follow.ts";
+import { asRecord, createActivity, createFollower, optionalText, readConfig, type Config, type Follower, type Spawned } from "./follow.ts";
 
+export { ACTIVITY_MS, createActivity } from "./follow.ts";
 export type { Spawned };
 
 interface ExtensionContext {
@@ -209,97 +210,6 @@ function deliver(pi: ExtensionApi, text: string): void {
   } catch {
     // delivery is best effort
   }
-}
-
-/** Stands among an agent's open tool calls for the background work it waits for. */
-const BACKGROUND = Symbol("background work");
-/** The events that show an agent of a Crunch at work. */
-const ACTIVITY_EVENT = /^(?:tool|message|turn)_/;
-/** How often one agent's activity is reported at most, and how long a tool call lasts before it is reported as running. */
-export const ACTIVITY_MS = 60_000;
-
-/**
- * Reports, under the agent's name, that a Crunch agent does something (`crunch-lead activity`), at most once a minute for each
- * name, and every minute while a tool call has lasted over one. `id` is the id omp gave the agent: `<name>`, or
- * `<name>.<its subagent>` for one the agent started, whose work counts for it. `context` is the session whose timers are used.
- */
-export function createActivity(
-  report: (name: string, running: boolean) => void,
-  context: () => ExtensionContext | undefined,
-) {
-  // The open tool calls of each id, with when each began.
-  const calls = new Map<string, Map<unknown, number>>();
-  const sent = new Map<string, number>();
-  let timer: { handle: unknown; ctx: ExtensionContext | undefined } | undefined;
-
-  const nameOf = (id: string) => id.split(".", 1)[0];
-  function running(name: string, now: number): boolean {
-    for (const [id, open] of calls) {
-      if (nameOf(id) !== name) continue;
-      for (const since of open.values()) if (now - since >= ACTIVITY_MS) return true;
-    }
-    return false;
-  }
-  function tell(name: string): void {
-    const now = Date.now();
-    if (now - (sent.get(name) ?? -Infinity) < ACTIVITY_MS) return;
-    sent.set(name, now);
-    report(name, running(name, now));
-  }
-  function disarm(): void {
-    if (!timer) return;
-    if (timer.ctx?.clearTimer) timer.ctx.clearTimer(timer.handle);
-    else clearTimeout(timer.handle as never);
-    timer = undefined;
-  }
-  function arm(): void {
-    if (timer || calls.size === 0) return;
-    const ctx = context();
-    const tick = () => {
-      timer = undefined;
-      try {
-        const now = Date.now();
-        for (const name of new Set([...calls.keys()].map(nameOf))) if (running(name, now)) tell(name);
-        arm();
-      } catch {
-        // a timer must never throw into omp
-      }
-    };
-    timer = { handle: ctx?.setTimeout ? ctx.setTimeout(tick, ACTIVITY_MS) : setTimeout(tick, ACTIVITY_MS), ctx };
-  }
-
-  return {
-    observe(id: string, event: unknown): void {
-      const e = asRecord(event);
-      const type = e?.type;
-      if (typeof type !== "string") return;
-      // The end of a run closes the calls an abort left without an end of their own. A run that ends only to wait for background
-      // work, such as a long build, goes on as one running call until the next turn.
-      if (type === "agent_end") {
-        if (e?.awaitingAsyncWork === true) calls.set(id, new Map([[BACKGROUND, Date.now()]]));
-        else calls.delete(id);
-      } else if (ACTIVITY_EVENT.test(type)) {
-        if (type === "turn_start" && calls.get(id)?.delete(BACKGROUND) && calls.get(id)?.size === 0) calls.delete(id);
-        if (type === "tool_execution_start") {
-          let open = calls.get(id);
-          if (!open) calls.set(id, (open = new Map()));
-          open.set(e?.toolCallId, Date.now());
-        } else if (type === "tool_execution_end") {
-          const open = calls.get(id);
-          open?.delete(e?.toolCallId);
-          if (open?.size === 0) calls.delete(id);
-        }
-        tell(nameOf(id));
-      }
-      if (calls.size === 0) disarm();
-      else arm();
-    },
-    stop(): void {
-      disarm();
-      calls.clear();
-      sent.clear();
-    },
-  };
 }
 
 /** The events of its own session that a Crunch's full agent reports its activity from. */

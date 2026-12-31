@@ -595,11 +595,11 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	dir, settings, dirs := site.dir, site.settings, site.dirs
 	agent := program.Of(settings.Command)
 	if cmd.Lead != nil && !agent.Abilities().Has(program.LeadsCrunch) {
-		return failed(fmt.Errorf("a Crunch lead must be omp: the agent command %q cannot be given the --config overlay the lead needs", settings.Command[0]))
+		return failed(errors.New(agent.Missing(program.LeadsCrunch)))
 	}
-	// Its provider errors and its messages come through the extension, which only omp loads and only with an address.
-	if cmd.Worker != nil && (agent != program.Omp || agentNoAddress(settings.Command) != "" || cmd.Actor == "" || settings.Name == "") {
-		return failed(fmt.Errorf("an agent of a Crunch run must be omp with an address: the agent command %q or agent name %q gives it none", settings.Command[0], settings.Name))
+	// Its provider errors and its messages come through its program's adapter, which needs an address.
+	if cmd.Worker != nil && (!agent.Abilities().Has(program.Messages) || agentNoAddress(settings.Command) != "" || cmd.Actor == "" || settings.Name == "") {
+		return failed(fmt.Errorf("an agent of a Crunch run needs an address: the agent command %q or agent name %q gives it none", settings.Command[0], settings.Name))
 	}
 	// The agent belongs to the daemon the start was asked on: its uid and name are read there, and a start asked on a connection the
 	// Pane has left is refused before it makes anything.
@@ -708,7 +708,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	var prompt string
 	switch {
 	case cmd.Lead != nil:
-		prompt = CrunchLeadPrompt(cmd, sender, messaging.MessageFrom)
+		prompt = CrunchLeadPrompt(cmd, sender, messaging.MessageFrom, agent)
 	case cmd.Worker != nil:
 		prompt = crunchWorkerPrompt(cmd, sender, messaging.MessageFrom)
 	default:

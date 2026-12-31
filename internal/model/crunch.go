@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // A Crunch run works through a Project's ready Issues until none is left that can be worked on. Its lead is an interactive agent on
@@ -296,11 +298,13 @@ type CrunchRun struct {
 	Project   string `json:"project"`
 	Actor     string `json:"actor"`
 	// LeadActor is the actor the lead and its subagents write as, when agent.toml gives them one; see Claimant.
-	LeadActor string      `json:"lead_actor,omitempty"`
-	Flags     CrunchFlags `json:"flags"`
-	State     CrunchState `json:"state"`
-	Pause     CrunchPause `json:"pause,omitempty"`
-	PauseNote string      `json:"pause_note,omitempty"`
+	LeadActor string `json:"lead_actor,omitempty"`
+	// LeadProgram is the lead's program, "" for omp.
+	LeadProgram program.Program `json:"lead_program,omitempty"`
+	Flags       CrunchFlags     `json:"flags"`
+	State       CrunchState     `json:"state"`
+	Pause       CrunchPause     `json:"pause,omitempty"`
+	PauseNote   string          `json:"pause_note,omitempty"`
 
 	LeadBlock    string `json:"lead_block,omitempty"`
 	LeadAddress  string `json:"lead_address,omitempty"`
@@ -353,6 +357,11 @@ type CrunchRun struct {
 	DaemonName string `json:"daemon_name,omitempty"`
 
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// Program is the program of the run's lead.
+func (r *CrunchRun) Program() program.Program {
+	return cmp.Or(r.LeadProgram, program.Omp)
 }
 
 // Issue is the run's entry for the Issue uid, nil when it has none.

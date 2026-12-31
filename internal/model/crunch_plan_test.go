@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // planIssue is an open, ready, unowned Issue "abc#<id>" with uid <id>; a priority below 0 means none.
@@ -456,5 +458,22 @@ func TestCrunchPlanKey(t *testing.T) {
 		if base.Key() == other.Key() {
 			t.Errorf("%s: key %q did not change", name, base.Key())
 		}
+	}
+}
+
+// A lead whose program closes no question form by itself would wait at one while its work goes on, so it asks only once nothing
+// is being worked; omp's form times out, and it asks the first round at once.
+func TestCrunchPlanAsksALeadWithoutATimeLimitOnlyWhenNothingIsWorked(t *testing.T) {
+	issues := []CrunchCandidate{planIssue("1", 1), planIssue("2", 1)}
+	run := CrunchRun{Issues: []CrunchIssue{{UID: "1", Stage: CrunchWorking}}, Questions: []CrunchQuestion{planQuestion("q", "2", 0)}}
+	for p, ask := range map[program.Program][]string{"": {"q"}, program.Claude: nil, program.Pi: nil, program.Codex: nil} {
+		run.LeadProgram = p
+		if got := PlanCrunch(run, issues); !slices.Equal(got.Ask, ask) {
+			t.Errorf("lead %q with work under way: ask %q, want %q", p, got.Ask, ask)
+		}
+	}
+	run.LeadProgram, run.Issues = program.Claude, []CrunchIssue{{UID: "1", Stage: CrunchClosed}}
+	if got := PlanCrunch(run, issues[1:]); !slices.Equal(got.Ask, []string{"q"}) {
+		t.Errorf("claude with nothing under way: ask %q", got.Ask)
 	}
 }

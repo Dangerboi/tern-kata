@@ -97,3 +97,19 @@ test("pi loading the extension again, for a new session, expects no run for the 
   expect(startsWithPrompt(argv)).toBe(true);
   expect(startsWithPrompt(argv)).toBe(false);
 });
+
+test("a run's end is told once pi has settled, with the status its error message starts with", () => {
+  const handlers = new Map<string, ((event: unknown, ctx: unknown) => void)[]>();
+  const api = adaptPi(
+    { on: (event, handler) => void handlers.set(event, [...(handlers.get(event) ?? []), handler]), sendMessage: () => {} },
+    false,
+  );
+  const ends: unknown[] = [];
+  api.on("agent_end", (event) => ends.push(event));
+  const fire = (event: string, value: unknown) => handlers.get(event)?.forEach((h) => h(value, {}));
+  const failed = { role: "assistant", stopReason: "error", errorMessage: '401 {"type":"authentication_error"}' };
+  fire("agent_end", { messages: [failed] });
+  expect(ends).toHaveLength(0);
+  fire("agent_settled", {});
+  expect((ends[0] as { messages: unknown[] }).messages.at(-1)).toEqual({ ...failed, errorStatus: 401 });
+});

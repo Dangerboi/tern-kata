@@ -227,11 +227,11 @@ func TestACrunchAgentThatCannotStartIsUndone(t *testing.T) {
 		"agents.json cannot be written": func(f agentsFixture) {
 			f.must(os.MkdirAll(f.agents, 0o700))
 		},
-		"the agent is not omp": func(f agentsFixture) {
+		"the agent gets no messages": func(f agentsFixture) {
 			dirs, err := f.gateway.workerDirs()
 			f.must(err)
 			f.must(os.MkdirAll(dirs.Config, 0o700))
-			f.must(os.WriteFile(filepath.Join(dirs.Config, AgentConfigFile), []byte("command = [\"claude\"]\n"), 0o600))
+			f.must(os.WriteFile(filepath.Join(dirs.Config, AgentConfigFile), []byte("command = [\"aider\"]\n"), 0o600))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

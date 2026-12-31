@@ -17,6 +17,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/filelock"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/providererror"
 )
 
@@ -651,7 +652,12 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		if c.run.Flags.Parallel > 0 {
 			at = fmt.Sprintf("at most %d at once", c.run.Flags.Parallel)
 		}
-		number("Prepare these, exploring with subagents, %s. Change no code. In such a subagent's task name an Issue by the id listed here and nothing more: a ref with a `#` there claims the Issue for the subagent, and the run leaves a claimed Issue out. For each, write a design file and run `%s prepared <ref> --files a,b --design-file F [--hold Q1]`; a decision only the person can take goes in `%s question <ref> --file Q.json` with the keys text, findings, options and recommendation:", at, crunchLeadCmd, crunchLeadCmd)
+		how := "exploring with subagents, " + at
+		claim := "In such a subagent's task name an Issue by the id listed here and nothing more: a ref with a `#` there claims the Issue for the subagent, and the run leaves a claimed Issue out. "
+		if !c.run.Program().Abilities().Has(program.OwnSubagents) {
+			how, claim = "exploring them yourself, one after the other", ""
+		}
+		number("Prepare these, %s. Change no code. %sFor each, write a design file and run `%s prepared <ref> --files a,b --design-file F [--hold Q1]`; a decision only the person can take goes in `%s question <ref> --file Q.json` with the keys text, findings, options and recommendation:", how, claim, crunchLeadCmd, crunchLeadCmd)
 		for _, issue := range plan.Prepare {
 			// Without the Project, so that a lead that copies the line into a task does not claim the Issue with it.
 			fmt.Fprintf(&b, "   - %s %s\n", shortIDOf(issue.Ref), oneLine(issue.Title))
@@ -695,7 +701,11 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		}
 	}
 	if running && len(plan.Mend) > 0 {
-		number("Put these pull requests right, yourself or with a subagent each:")
+		who := "yourself or with a subagent each"
+		if !c.run.Program().Abilities().Has(program.OwnSubagents) {
+			who = "yourself"
+		}
+		number("Put these pull requests right, %s:", who)
 		for _, m := range plan.Mend {
 			// An agent of its own has the worktree: two must not work in it.
 			if e, ok := agents[m.UID]; ok {
@@ -793,7 +803,7 @@ func (c *crunchCall) closeMerged(issues []model.CrunchCandidate) ([]string, erro
 
 // askStep prints the questions of one form and records which they are, for `asked`.
 func (c *crunchCall) askStep(plan model.CrunchPlan, number func(string, ...any), b *strings.Builder) error {
-	number("Ask the person in one `ask` form for all of these. Make the first choice one that accepts all recommendations, preselect nothing and require no field. A form that timed out or was dismissed is no answer. When it closes, run `%s answer <id> --text T` for each question the person answered (`--recommended` in place of --text when they accept the recommendation), and then `%s asked` once.", crunchLeadCmd, crunchLeadCmd)
+	number("Ask the person all of these, %s. Once they have answered, run `%s answer <id> --text T` for each question the person answered (`--recommended` in place of --text when they accept the recommendation), and then `%s asked` once.", crunchWordsFor(c.run).ask, crunchLeadCmd, crunchLeadCmd)
 	for _, id := range plan.Ask {
 		q := c.run.Question(id)
 		if q == nil {
@@ -1545,7 +1555,14 @@ const crunchRefusedPrefix = "no worktree could be made: "
 
 // crunchBrief is what `start` prints: the Issue's worktree and subagent, and the lines the subagent's task carries.
 func crunchBrief(run model.CrunchRun, t model.CrunchIssue, dir string, verify bool, refused string) string {
-	return fmt.Sprintf("Started %s.\nWorktree: %s\nBranch: %s\nSubagent name: %s\n\nPut these lines into its task:\n\n", t.Ref, dir, t.Branch, t.Agent) +
+	name := t.Agent
+	switch run.Program() {
+	case program.Claude:
+		name += " (the `description` of your Agent call)"
+	case program.Codex:
+		name += " (`task_name` " + codeSpan(strings.ToLower(strings.ReplaceAll(t.Agent, "-", "_"))) + ")"
+	}
+	return fmt.Sprintf("Started %s.\nWorktree: %s\nBranch: %s\nSubagent name: %s\n\nPut these lines into its task:\n\n", t.Ref, dir, t.Branch, name) +
 		crunchBriefLines(run, t, dir, verify, refused) + crunchConfirmLine(t, verify)
 }
 

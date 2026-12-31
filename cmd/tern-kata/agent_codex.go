@@ -98,7 +98,15 @@ func codexAgent(plan LaunchPlan, env []string, program string, pid int, promptFi
 	getenv := func(name string) string { return envValue(env, name, envname.CaseInsensitive) }
 	config, listens := codexagent.ConfigFromEnv(getenv)
 	agentsFile := filepath.Join(filepath.Dir(filepath.Dir(promptFile)), data.AgentsFile)
-	return codexagent.Agent{Program: program, Env: env, PID: pid, PromptFile: promptFile, Config: config,
+	var crunch *codexagent.Crunch
+	_, worker, _ := strings.Cut(getenv(crunchWorkerEnv), ":")
+	if bin := getenv("TERN_KATA_BIN"); bin != "" && (getenv(crunchRunEnv) != "" || worker != "") {
+		if getenv(crunchRunEnv) != "" {
+			worker = ""
+		}
+		crunch = &codexagent.Crunch{Bin: bin, Worker: worker}
+	}
+	return codexagent.Agent{Program: program, Env: env, PID: pid, PromptFile: promptFile, Config: config, Crunch: crunch,
 		// An address inherited from the person's shell is dropped above, so only the Pane's prefix gives one.
 		Listens: listens && plan.AgentAddressPrefix != "" && strings.HasPrefix(config.Address, plan.AgentAddressPrefix+"-"),
 		// The Pane writes the entry once Tern made the block, which can be after the thread exists.

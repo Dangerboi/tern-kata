@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/stencil-hq/tern/sdk/go/tern"
 	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
@@ -20,7 +21,7 @@ var crunchFieldWords = map[model.Field]struct{ label, hint string }{
 	model.CrunchCardVerify:   {"Verify", "A second agent confirms each Issue's work before it closes."},
 	model.CrunchCardPR:       {"Pull requests", "Pushes each finished branch and opens a pull request for you to merge."},
 	model.CrunchCardMerge:    {"Merge", "Also merges each pull request once its checks and reviews allow. Includes pull requests."},
-	model.CrunchCardFull:     {"Full agents", "Each Issue's agent is an omp session in a terminal of its own. They use more memory."},
+	model.CrunchCardFull:     {"Full agents", "Each Issue's agent works in a terminal of its own. They use more memory."},
 }
 
 func crunchLayer(m model.Model) tern.Element {
@@ -139,6 +140,9 @@ func crunchRunCard(m model.Model, run model.CrunchRun) tern.Element {
 	children := []tern.Element{toneText("state", tone, model.CrunchStateText(run))}
 	for i, line := range model.CrunchFlagLines(run.Flags) {
 		children = append(children, toneText("flags"+strconv.Itoa(i), ui.ToneMuted, line))
+	}
+	for i, line := range program.CrunchNotes(run.Program()) {
+		children = append(children, toneText("without"+strconv.Itoa(i), ui.ToneWarning, line))
 	}
 	if len(m.CrunchRows()) == 0 {
 		children = append(children, toneText("nothing", ui.ToneMuted, "Nothing taken yet: the lead is preparing."))

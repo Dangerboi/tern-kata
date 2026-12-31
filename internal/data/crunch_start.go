@@ -119,9 +119,18 @@ func (g *Gateway) tellCrunchLead(ctx context.Context, workspace string, run mode
 
 // crunchRefusal is why the agent settings cannot make a Crunch run, "" when they can: the lead is driven by message and names
 // its comments, so it needs what a Team's coordinator needs.
-func crunchRefusal(settings AgentSettings, actor string) string {
-	if reason := program.Of(settings.Command).Missing(program.LeadsCrunch); reason != "" {
+func crunchRefusal(settings AgentSettings, actor string, flags model.CrunchFlags) string {
+	agent := program.Of(settings.Command)
+	if reason := agent.Missing(program.LeadsCrunch); reason != "" {
 		return reason
+	}
+	if reason := agent.Missing(program.OwnSubagents); reason != "" {
+		switch {
+		case !flags.FullAgents:
+			return reason + " Start it with `tern-kata crunch --full-agents`."
+		case flags.Verify:
+			return reason + " `--verify` has a second subagent check each design, so it is not offered."
+		}
 	}
 	if actor == "" {
 		return "Crunch needs an actor: agents have no address without one."
@@ -157,9 +166,6 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 	if err != nil {
 		return failed(err)
 	}
-	if reason := crunchRefusal(cfg.For(cmd.ProjectName), cmd.Actor); reason != "" {
-		return failed(errors.New(reason))
-	}
 	if cmd.Placement == model.AgentSplit && cmd.PaneBlock == "" {
 		return failed(errors.New("A split needs a Pane to split: use --tab or --background."))
 	}
@@ -179,6 +185,14 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 		return failed(err)
 	}
 	have, found := crunchRunOf(runs, cmd.ProjectID, daemonUID)
+	// A resume keeps the run's flags.
+	flags := cmd.Flags
+	if cmd.Resume {
+		flags = have.Flags
+	}
+	if reason := crunchRefusal(cfg.For(cmd.ProjectName), cmd.Actor, flags); reason != "" {
+		return failed(errors.New(reason))
+	}
 	var out model.CrunchStarted
 	switch {
 	case cmd.Resume && !found:
@@ -261,8 +275,34 @@ func (g *Gateway) closeUnusedCrunchIssue(ctx context.Context, run model.CrunchRu
 	})
 }
 
+// recordCrunchProgram records the program the run's next lead starts with, which its texts and its questions follow from.
+func (g *Gateway) recordCrunchProgram(path string, run model.CrunchRun) (program.Program, error) {
+	dirs, err := g.workerDirs()
+	if dirs.Config == "" {
+		return "", cmp.Or(err, errors.New("tern-kata's folders are not known"))
+	}
+	cfg, err := ReadAgentConfig(filepath.Join(dirs.Config, AgentConfigFile))
+	if err != nil {
+		return "", err
+	}
+	agent := program.Of(cfg.For(run.Project).Command)
+	stored := agent
+	if agent == program.Omp {
+		stored = ""
+	}
+	_, err = UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
+		r.LeadProgram = stored
+		return nil
+	})
+	return agent, err
+}
+
 // startCrunchLead starts the lead of the recorded run and saves where it is.
 func (g *Gateway) startCrunchLead(ctx context.Context, cmd model.StartCrunch, path string, run model.CrunchRun) (model.CrunchRun, model.AgentEntry, string, error) {
+	lead, err := g.recordCrunchProgram(path, run)
+	if err != nil {
+		return run, model.AgentEntry{}, "", err
+	}
 	started := g.startAgent(ctx, model.StartAgent{Placement: cmd.Placement, IssueUID: run.IssueUID, IssueRef: run.IssueRef, IssueTitle: crunchRunTitle,
 		ProjectID: run.ProjectID, ProjectName: run.Project, Workspace: run.Checkout, PaneBlock: cmd.PaneBlock, Actor: run.Actor,
 		Lead: &model.CrunchLead{RunUID: run.IssueUID, PR: run.Flags.PR, Merge: run.Flags.Merge && run.MayMerge}})
@@ -283,7 +323,7 @@ func (g *Gateway) startCrunchLead(ctx context.Context, cmd model.StartCrunch, pa
 		}
 		return run, model.AgentEntry{}, "", closeStartError("Crunch lead", entry.Block, "the run could not be recorded", err, cmp.Or(stateErr, closeErr))
 	}
-	note := started.Note
+	note := joinNotes(started.Note, strings.Join(program.CrunchNotes(lead), " "))
 	if started.Problem != "" {
 		note = joinNotes(note, "The lead started, but "+started.Problem+".")
 	}

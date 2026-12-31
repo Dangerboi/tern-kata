@@ -192,7 +192,8 @@ func (c *crunchCall) recover() (string, error) {
 	}
 	verify := c.run.Flags.Verify || state.VerifyRequired != nil && *state.VerifyRequired
 	_, brief, _ := strings.Cut(crunchBrief(c.run, t, t.Worktree, verify, t.Reopened), "\n")
-	return fmt.Sprintf("This is the one recovery of %s. If `history://%s` shows its subagent alive, tell it to go on (write `agent://%s`). "+
+	words := crunchWordsFor(c.run)
+	return fmt.Sprintf("This is the one recovery of %s. If "+words.seen+" shows its subagent alive, tell it to go on ("+words.write+"). "+
 		"If it is gone or does not answer, stop it and start a new background subagent in the same worktree, which goes on from the commits and changes there:\n\n%s",
 		t.Ref, t.Agent, t.Agent, brief), nil
 }
@@ -210,11 +211,11 @@ func (c *crunchCall) stuckStep(stuck []model.CrunchLeft, number func(string, ...
 			continue
 		}
 		if t.Recovered() {
-			fmt.Fprintf(b, "   - %s: %s. Stop its subagent %s, then `%s hand-over %s --message \"<why>\"`; its branch %s is kept.\n",
+			fmt.Fprintf(b, "   - %s: %s. "+crunchWordsFor(c.run).stop+", then `%s hand-over %s --message \"<why>\"`; its branch %s is kept.\n",
 				t.Ref, s.Why, t.Agent, crunchLeadCmd, t.Ref, codeSpan(t.Branch))
 			continue
 		}
-		fmt.Fprintf(b, "   - %s: %s. See what it does with `history://%s`. If it is stuck, run `%s recover %s`.\n",
+		fmt.Fprintf(b, "   - %s: %s. See what it does with "+crunchWordsFor(c.run).seen+". If it is stuck, run `%s recover %s`.\n",
 			t.Ref, s.Why, t.Agent, crunchLeadCmd, t.Ref)
 	}
 }
@@ -260,8 +261,8 @@ func crunchAgentsCheck(run model.CrunchRun) string {
 	gone := slices.ContainsFunc(run.Issues, func(t model.CrunchIssue) bool { return crunchInherited(run, t) })
 	var b strings.Builder
 	if len(here) > 0 {
-		fmt.Fprintf(&b, "\nBefore you start anything, check which of these subagents still run (`history://<name>`): %s. Start none a second time. For one that stopped without a report, `%s start <ref> --again` prints its brief again.\n",
-			strings.Join(here, ", "), crunchLeadCmd)
+		fmt.Fprintf(&b, "\nBefore you start anything, check which of these subagents still run (%s): %s. Start none a second time. For one that stopped without a report, `%s start <ref> --again` prints its brief again.\n",
+			fmt.Sprintf(crunchWordsFor(run).seen, "<name>"), strings.Join(here, ", "), crunchLeadCmd)
 	}
 	if gone {
 		fmt.Fprintf(&b, "\nSubagents of the earlier lead stopped with it; `%s next` says how their work goes on.\n", crunchLeadCmd)
