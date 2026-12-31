@@ -151,7 +151,7 @@ The run merges one pull request at a time, and looks at each on GitHub at most o
 - each reviewer's last approval, request for changes or dismissal is no request for changes, whatever they commented or were asked again since, and a required approval is there
 - it has no conflict, is not behind its base, and GitHub's own merge state agrees
 
-The merge uses the first of squash, merge commit and rebase that the repository allows. It is refused if the head moved after the read. The run never uses `--admin` or `--auto`, skips no hook and changes no branch rule. After a merge it fetches the base, closes the Issue with the pull request as evidence, and starts what waited for it.
+The merge uses the first of squash, merge commit and rebase that the repository allows. It is refused if the head moved after the read, or the pull request was made a draft. GitHub lets a closed pull request be merged, so closing one in the seconds in which the run merges it does not stop the merge: to hold one back, make it a draft or pause the run. The run never uses `--admin` or `--auto`, skips no hook and changes no branch rule. After a merge it fetches the base, closes the Issue with the pull request as evidence, and starts what waited for it.
 
 When a pull request cannot merge as it is, the lead is told what to do, then pushes again with `tern-kata crunch-lead pr`:
 

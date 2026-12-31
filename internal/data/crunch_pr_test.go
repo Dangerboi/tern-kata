@@ -520,9 +520,9 @@ func TestGHChecksKeepsTheNewestRunOfACheck(t *testing.T) {
 	if err := json.Unmarshal([]byte(`[
 		{"name":"test","workflowName":"ci","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-01-01T00:00:00Z"},
 		{"name":"test","workflowName":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-01T01:00:00Z"},
-		{"name":"lint","workflowName":"ci","status":"IN_PROGRESS"},
+		{"__typename":"CheckRun","name":"lint","workflowName":"ci","status":"QUEUED","conclusion":"","startedAt":"2026-01-01T01:00:00Z","completedAt":"0001-01-01T00:00:00Z"},
 		{"name":"docs","status":"COMPLETED","conclusion":"SKIPPED"},
-		{"context":"external","state":"ERROR"}]`), &rollup); err != nil {
+		{"__typename":"StatusContext","context":"external","state":"ERROR","startedAt":"2026-01-01T01:00:00Z","targetUrl":""}]`), &rollup); err != nil {
 		t.Fatal(err)
 	}
 	for i, run := range []int{1, 2} {

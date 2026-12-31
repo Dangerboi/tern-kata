@@ -217,7 +217,7 @@ func ghChecks(rollup []ghRollup, events map[int64]string) []ghCheck {
 			if worst[r.state()] > worst[newest[i].state()] {
 				newest[i] = r
 			}
-		// A run that has not started yet has no time and is the newest.
+		// A queued run has the time it was queued; one without a time has not started either and is the newest.
 		case r.StartedAt.IsZero() || !newest[i].StartedAt.IsZero() && r.StartedAt.After(newest[i].StartedAt):
 			newest[i] = r
 		}
