@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	kataclient "go.kenn.io/kata/pkg/client"
-	g "go.kenn.io/kata/pkg/client/generated"
+	gen "go.kenn.io/kata/pkg/client/generated"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -103,7 +103,7 @@ func (f leadFixture) prepared(title, file string) (uid, ref string) {
 	ref = f.ref(uid)
 	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadPrepared, Ref: ref, Files: []string{file}, Design: leadDesignFor(file)})
 	if check := f.entry(uid).DesignCheck; check != "" {
-		f.comment(uid, "tester", "Check-1", "Read the design against the code; every point of the list holds.", g.Confirm, check)
+		f.comment(uid, "tester", "Check-1", "Read the design against the code; every point of the list holds.", gen.Confirm, check)
 	}
 	return uid, ref
 }
@@ -305,15 +305,15 @@ func TestCrunchVerifyTakesOnlyAConfirmedClaimThatNamesTheCommit(t *testing.T) {
 
 	const confirmed = "Checked the work and ran its tests myself; both are fine."
 	old := f.comment(uid, "tester", "worker-1", "Done: the change is made and its tests pass.", "", "")
-	f.comment(uid, "tester", "lead-1", confirmed, g.Confirm, old)
+	f.comment(uid, "tester", "lead-1", confirmed, gen.Confirm, old)
 	f.refused(finish, "does not name the commit")
 
-	f.comment(uid, "tester", "lead-1", "On a second look the tests do not cover the change at all.", g.Refute, old)
+	f.comment(uid, "tester", "lead-1", "On a second look the tests do not cover the change at all.", gen.Refute, old)
 	f.refused(finish, "not confirmed")
 
-	fresh := f.comment(uid, "tester", "worker-1", "Done in "+sha[:10]+": the tests now cover the change.", g.Supersede, old)
+	fresh := f.comment(uid, "tester", "worker-1", "Done in "+sha[:10]+": the tests now cover the change.", gen.Supersede, old)
 	f.refused(finish, "not confirmed")
-	f.comment(uid, "tester", "lead-1", confirmed, g.Confirm, fresh)
+	f.comment(uid, "tester", "lead-1", confirmed, gen.Confirm, fresh)
 	f.ok(finish)
 	if got := f.entry(uid); got.Stage != model.CrunchClosed {
 		t.Errorf("entry %+v", got)
@@ -489,12 +489,12 @@ func TestACrunchPersonsCloseStandsAndAnAgentsNeedsATest(t *testing.T) {
 	sha := f.work(entry, "two.txt")
 	f.must(f.client.CloseCrunchIssue(kataclient.WithTeammate(f.ctx, "worker-1"), agent, "tester",
 		[]model.CloseEvidence{{Kind: model.EvidenceCommit, Value: sha}}))
-	f.call(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+	text := f.call(model.CrunchLeadCall{Verb: model.CrunchLeadNext}).Text
 	got := f.entry(agent)
 	if got.Stage != model.CrunchWorking || got.Commit != sha || f.state(agent).Status != "open" {
 		t.Fatalf("an agent's close without a test: %+v", got)
 	}
-	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "names no test") || !strings.Contains(text, "start "+agentRef+" --again") {
+	if !strings.Contains(text, "names no test") || !strings.Contains(text, "start "+agentRef+" --again") {
 		t.Errorf("next: %s", text)
 	}
 }
@@ -514,7 +514,7 @@ func TestCrunchFailTakesBackAnAgentsCloseAndAVerifiedRunCloseHandsOver(t *testin
 	uid, ref, entry = v.started("Two", model.CrunchRunCloses)
 	sha := v.work(entry, "two.txt")
 	claim := v.comment(uid, "tester", "worker-1", "Done in "+sha+": the change is made and its tests pass.", "", "")
-	v.comment(uid, "tester", "lead-1", "Checked the work and ran its tests myself; both are fine.", g.Confirm, claim)
+	v.comment(uid, "tester", "lead-1", "Checked the work and ran its tests myself; both are fine.", gen.Confirm, claim)
 	v.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
 	state = v.state(uid)
 	if got := v.entry(uid); got.Stage != model.CrunchHanded || !got.Finished || state.Status != "open" || state.VerifyRequired != nil {
@@ -540,13 +540,12 @@ func TestACrunchRefutedDesignIsPreparedAgain(t *testing.T) {
 	ref := f.ref(uid)
 	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadPrepared, Ref: ref, Files: []string{"a.txt"}, Design: leadDesignFor("a.txt")})
 	f.refused(model.CrunchLeadCall{Verb: model.CrunchLeadStart, Ref: ref, Closer: model.CrunchAgentCloses}, "cannot start now")
-	f.comment(uid, "tester", "Check-1", "The acceptance it names cannot be tested as it is written here.", g.Refute, f.entry(uid).DesignCheck)
+	f.comment(uid, "tester", "Check-1", "The acceptance it names cannot be tested as it is written here.", gen.Refute, f.entry(uid).DesignCheck)
 	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "was refuted") {
 		t.Errorf("next: %s", text)
 	}
-	runs, err := ReadCrunchRuns(f.file)
-	if err != nil || runs[0].Issue(uid) != nil {
-		t.Errorf("runs %+v, %v", runs, err)
+	if got := f.entry(uid); !got.Refuted || got.DesignCheck != "" {
+		t.Errorf("entry %+v", got)
 	}
 }
 
@@ -580,7 +579,7 @@ func TestCrunchVerifyRefusesAnotherConfirmerAndPutsTheSettingBack(t *testing.T) 
 	const confirmed = "Checked the work and ran its tests myself; both are fine."
 	claim := f.comment(uid, "tester", "worker-1", "Done in "+sha+": the change is made and its tests pass.", "", "")
 	// kata takes any other name, so only the run can tell who was to confirm.
-	f.comment(uid, "tester", "worker-2", confirmed, g.Confirm, claim)
+	f.comment(uid, "tester", "worker-2", confirmed, gen.Confirm, claim)
 	f.must(f.client.CloseCrunchIssue(kataclient.WithTeammate(f.ctx, "worker-1"), uid, "tester", []model.CloseEvidence{
 		{Kind: model.EvidenceCommit, Value: sha}, {Kind: model.EvidenceTest, Value: "go test ./..."},
 		{Kind: EvidenceConfirmedClaim, Value: "c:" + strings.ToLower(claim)}}))
@@ -681,9 +680,9 @@ func TestCommitsOnADetachedHeadCountAsWork(t *testing.T) {
 func TestARepeatedCrunchCommentIsPostedOnce(t *testing.T) {
 	f := newLeadFixture(t, model.CrunchFlags{})
 	uid := f.add("One")
-	first, err := f.client.CommentCrunch(f.ctx, uid, "tester", "Crunch design\n\nx")
+	first, err := f.client.CommentCrunch(f.ctx, "run", uid, "tester", "Crunch design\n\nx")
 	f.must(err)
-	again, err := f.client.CommentCrunch(f.ctx, uid, "tester", "Crunch design\n\nx")
+	again, err := f.client.CommentCrunch(f.ctx, "run", uid, "tester", "Crunch design\n\nx")
 	f.must(err)
 	if first != again {
 		t.Errorf("comments %s and %s", first, again)
@@ -750,5 +749,51 @@ func TestCrunchClaimsAsTheLeadSoThatItsSubagentsCanTakeTheClaim(t *testing.T) {
 	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFail, Ref: ref, Reason: "tests", Text: "they fail"})
 	if owner, teammate := holder(); owner != "" || teammate != nil {
 		t.Errorf("released Issue is held by %q, teammate %v", owner, teammate)
+	}
+}
+
+// An answer can leave work that was set aside with nothing to change. A close as done would be refused for want of a commit, so
+// `next` has the lead close it as needing no change.
+func TestACrunchAnswerThatLeavesNothingToChangeClosesTheWorkSetAside(t *testing.T) {
+	f := newLeadFixture(t, model.CrunchFlags{})
+	uid, ref, _ := f.started("One", model.CrunchAgentCloses)
+	// Keeps the run going past the close.
+	f.prepared("Two", "b.txt")
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadQuestion, Ref: ref, Question: model.CrunchQuestion{Text: "Still wanted?"}})
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadAnswer, QuestionID: "Q1", Text: "No, it works already."})
+	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "--audit-no-change") {
+		t.Fatalf("next: %s", text)
+	}
+	shown, err := f.client.crunchShow(f.ctx, uid)
+	f.must(err)
+	body := closeBody(model.CloseIssueCmd{Actor: "tester", Reason: model.ReasonAuditNoChange, Message: "Nothing to change: it works already, as the person said.",
+		Evidence: []model.CloseEvidence{{Kind: model.EvidenceAudit, Value: "ran the program"}}})
+	_, err = f.client.CloseIssueWithResponse(kataclient.WithTeammate(f.ctx, "lead-1"), &gen.CloseIssueRequestOptions{
+		PathParams: &gen.CloseIssuePath{ProjectID: shown.Issue.ProjectID, Ref: uid}, Body: &body})
+	f.must(err)
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+	if got := f.entry(uid); got.Stage != model.CrunchClosed {
+		t.Fatalf("entry %+v", got)
+	}
+}
+
+func TestANewCrunchLeadTakesTheSubagentMarksOfTheOneBeforeOff(t *testing.T) {
+	f := newLeadFixture(t, model.CrunchFlags{})
+	uid, ref, _ := f.started("One", model.CrunchAgentCloses)
+	f.must(f.client.patchCrunch(f.ctx, uid, "tester", map[string]any{"omp.subagent_id": "Crunch-one", "omp.delegate_session_id": "omp:s"}))
+	marks := func() []any {
+		shown, err := f.client.crunchShow(f.ctx, uid)
+		f.must(err)
+		return []any{shown.Issue.Metadata["omp.subagent_id"], shown.Issue.Metadata["omp.delegate_session_id"]}
+	}
+	// The same lead printing the brief again may still have its subagent.
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadStart, Ref: ref, Again: true})
+	if got := marks(); got[0] != "Crunch-one" {
+		t.Fatalf("same lead: %v", got)
+	}
+	f.change(func(r *model.CrunchRun) { r.LeadBlock = "8" })
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadStart, Ref: ref, Again: true})
+	if got := marks(); got[0] != nil || got[1] != nil {
+		t.Errorf("new lead: %v", got)
 	}
 }

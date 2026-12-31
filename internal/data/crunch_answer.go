@@ -40,7 +40,7 @@ func (g *Gateway) settleCrunchAnswer(ctx context.Context, file, workspace, runUI
 	}
 	q := *run.Question(id)
 	err = g.onCrunchDaemon(ctx, workspace, func(ctx context.Context, c *Client) error {
-		_, err := c.CommentCrunch(ctx, q.IssueUID, run.Actor, model.CrunchAnswerComment(q))
+		_, err := c.CommentCrunch(ctx, run.IssueUID, q.IssueUID, run.Actor, model.CrunchAnswerComment(q))
 		return err
 	})
 	if err == nil {
@@ -139,7 +139,7 @@ func (g *Gateway) settleCrunchPage(ctx context.Context, file string, cmd model.A
 			return nil, "", cmp.Or(err, errors.New(cmp.Or(strings.Join(changed, " "), "no question was left to take")))
 		}
 		if err != nil {
-			changed, err = append(changed, fmt.Sprintf("The others could not be answered: %v.", err)), nil
+			changed = append(changed, fmt.Sprintf("The others could not be answered: %v.", err))
 		}
 		note = strings.Join(changed, " ")
 	default:

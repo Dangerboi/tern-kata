@@ -62,8 +62,9 @@ func TestPlanCrunchWorksAParentAfterItsChildren(t *testing.T) {
 		why   string
 	}{
 		{"finished and not merged", orderIssue("c", childOf("p"), func(c *model.CrunchCandidate) { c.Finished = true }), nil, "waits for d#c to be merged"},
-		{"owned by another session", orderIssue("c", childOf("p"), func(c *model.CrunchCandidate) { c.Owner = "sam" }), nil, ""},
-		{"skipped", orderIssue("c", childOf("p")), []model.CrunchIssue{orderEntry("c", model.CrunchSkipped)}, ""},
+		{"owned by another session", orderIssue("c", childOf("p"), func(c *model.CrunchCandidate) { c.Owner = "sam" }), nil, "waits for its child d#c: owned by sam"},
+		{"skipped", orderIssue("c", childOf("p")), []model.CrunchIssue{orderEntry("c", model.CrunchSkipped)}, "waits for d#c, which was skipped"},
+		{"below the floor", orderIssue("c", childOf("p"), func(c *model.CrunchCandidate) { c.Priority = nil }), nil, "waits for its child d#c, below the priority floor"},
 	} {
 		plan := model.PlanCrunch(model.CrunchRun{Issues: c.entry}, []model.CrunchCandidate{orderIssue("p"), c.child})
 		if got := waitingWhy(plan, "p"); got != c.why || slices.Contains(refsOf(plan.Prepare), "p") != (c.why == "") {

@@ -650,7 +650,7 @@ Usage:
   tern-kata crunch-lead asked
   tern-kata crunch-lead answer <id> --text <text>|--recommended
   tern-kata crunch-lead start <ref> [--closes agent|run] [--confirmer <name>] [--again] [--brief-file <file>]
-  tern-kata crunch-lead finish <ref> --commit <sha> [--test <command>]...
+  tern-kata crunch-lead finish <ref> [--commit <sha>] [--test <command>]...
   tern-kata crunch-lead pr <ref> --title <title> --body-file <file>
   tern-kata crunch-lead fail <ref> --reason <word> --message <text>
   tern-kata crunch-lead hand-over <ref> --message <text>
@@ -861,7 +861,9 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 paused one "crunch" resumes it, with the flags it was started with
   crunch pause                  start nothing more; agents at work finish, and "crunch" resumes
   crunch stop                   start nothing more and end the run once the Issues being worked
-                                are finished, with a summary on the run's Issue
+                                are finished and the lead has accepted every closed one (or the
+                                lead is gone or does not answer), with a summary on the run's
+                                Issue
   crunch status [--json]        print the run and what it can do now, in run order, with the
                                 reason for every Issue that waits or is left out; --json prints
                                 {run, plan}
@@ -871,7 +873,8 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 {run, plan}); prepared, question, hold, asked and answer record
                                 the designs and the person's answers; start, finish, fail,
                                 hand-over and provider-error move an Issue, and pr pushes a
-                                finished one's branch and opens its pull request. start --again
+                                finished one's branch and opens its pull request. finish also
+                                accepts a closed Issue whose report the lead has read. start --again
                                 prints the brief of an Issue being worked whose subagent is
                                 gone, without using up its try. --design-file,
                                 --file and --brief-file read a file, - standard input, of at most

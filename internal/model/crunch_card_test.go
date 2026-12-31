@@ -407,3 +407,15 @@ func TestAStartAnswerReachesAPaneThatDoesNotKnowItsDaemonsUID(t *testing.T) {
 		t.Errorf("notice %q, runs %v", m.Notice, m.CrunchRuns)
 	}
 }
+
+func TestTheCardNamesTheClosesThatWaitToBeAccepted(t *testing.T) {
+	run := crunchRun(model.CrunchRunning)
+	run.Issues = append(run.Issues, model.CrunchIssue{UID: "c", Ref: "work#c", Title: "C", Stage: model.CrunchClosed, Owed: model.CrunchOwesAccept})
+	var rows []string
+	for _, r := range openRun(t, run).CrunchRows() {
+		rows = append(rows, strings.TrimSpace(r.Ref+" "+r.Title+" "+r.Detail))
+	}
+	if want := []string{"To be accepted (1)", "#c C closed, waits for the lead's `finish`"}; !slices.Equal(rows, want) {
+		t.Errorf("rows %q", rows)
+	}
+}

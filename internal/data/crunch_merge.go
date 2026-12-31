@@ -383,7 +383,7 @@ func (g *Gateway) mergeCrunchPR(ctx context.Context, path string, run model.Crun
 	var theirs bool
 	if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 		state, err := c.ReadCrunchIssue(ctx, t.UID)
-		theirs = err == nil && (state.Status != "open" || state.Owner != "" && state.Owner != run.Claimant())
+		theirs = err == nil && (state.Status != "open" || crunchForeign(run, t, state))
 		return err
 	}); err != nil || theirs {
 		return false, err
@@ -475,7 +475,7 @@ func (g *Gateway) finishMergedCrunchPR(ctx context.Context, path string, run mod
 	now := g.now().UTC().Truncate(time.Second)
 	if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 		var err error
-		done, err = c.closeMergedCrunchPR(ctx, t.UID, run.Actor, run.Claimant(), t, mergeCommit, now)
+		done, err = c.closeMergedCrunchPR(ctx, run, t, mergeCommit, now)
 		if err != nil && ctx.Err() == nil && !DaemonUnreachable(err) && !unreachable(err) {
 			// Kata will not close it (it wants a confirmation, say), which trying again does not change.
 			refused = err
@@ -509,11 +509,11 @@ func (g *Gateway) finishMergedCrunchPR(ctx context.Context, path string, run mod
 }
 
 // closeMergedCrunchPR closes uid with its merged pull request as evidence and takes off what handed it over or held it open.
-// done is false, with nothing written, while the Issue is another actor's: claimant is the one whose claim is the run's own. The
+// done is false, with nothing written, while the Issue is claimed by a session that is not the run's (crunchForeign). The
 // finished mark stays, as closed, on the commit GitHub put into the base, so that a checkout that lacks it still knows to wait; a
 // squash or a rebase leaves the branch's own commit out for good. Calling it again is harmless.
-func (c *Client) closeMergedCrunchPR(ctx context.Context, uid, actor, claimant string, t model.CrunchIssue, mergeCommit string, at time.Time) (done bool, err error) {
-	url := t.PR.URL
+func (c *Client) closeMergedCrunchPR(ctx context.Context, run model.CrunchRun, t model.CrunchIssue, mergeCommit string, at time.Time) (done bool, err error) {
+	url, uid, actor := t.PR.URL, t.UID, run.Actor
 	shown, err := c.crunchShow(ctx, uid)
 	if _, gone := errors.AsType[errNoSuchIssue](err); gone {
 		return true, nil
@@ -522,7 +522,9 @@ func (c *Client) closeMergedCrunchPR(ctx context.Context, uid, actor, claimant s
 		return false, err
 	}
 	if shown.Issue.Status == "open" {
-		if owner := derefString(shown.Issue.Owner); owner != "" && owner != claimant {
+		claim := CrunchIssueState{Owner: derefString(shown.Issue.Owner)}
+		claim.claimMarks(shown.Issue.Metadata)
+		if crunchForeign(run, t, claim) {
 			return false, nil
 		}
 		evidence := []model.CloseEvidence{{Kind: model.EvidencePR, Value: url}}
@@ -548,14 +550,14 @@ func (c *Client) closeMergedCrunchPR(ctx context.Context, uid, actor, claimant s
 	return true, nil
 }
 
-// onOpenCrunchIssue runs write on the Issue uid while it is open and nobody else's.
-func (g *Gateway) onOpenCrunchIssue(ctx context.Context, run model.CrunchRun, uid string, write func(context.Context, *Client) error) error {
+// onOpenCrunchIssue runs write on the Issue of t while it is open and nobody else's.
+func (g *Gateway) onOpenCrunchIssue(ctx context.Context, run model.CrunchRun, t model.CrunchIssue, write func(context.Context, *Client) error) error {
 	return g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
-		state, err := c.ReadCrunchIssue(ctx, uid)
+		state, err := c.ReadCrunchIssue(ctx, t.UID)
 		if _, gone := errors.AsType[errNoSuchIssue](err); gone {
 			return nil
 		}
-		if err != nil || state.Status != "open" || state.Owner != "" && state.Owner != run.Claimant() {
+		if err != nil || state.Status != "open" || crunchNotOurs(run, t, state) {
 			return err
 		}
 		return write(ctx, c)
@@ -565,7 +567,7 @@ func (g *Gateway) onOpenCrunchIssue(ctx context.Context, run model.CrunchRun, ui
 // handCrunchPR hands an Issue whose pull request the person closed or merged in a way that does not finish it back to them. state
 // is what became of the pull request, reason says it in words and rest what follows from it.
 func (g *Gateway) handCrunchPR(ctx context.Context, path string, run model.CrunchRun, t model.CrunchIssue, state, reason, rest string) error {
-	if err := g.onOpenCrunchIssue(ctx, run, t.UID, func(ctx context.Context, c *Client) error {
+	if err := g.onOpenCrunchIssue(ctx, run, t, func(ctx context.Context, c *Client) error {
 		if err := c.patchCrunch(ctx, t.UID, run.Actor, map[string]any{model.WorkPRStateKey: state}); err != nil {
 			return err
 		}
@@ -602,7 +604,7 @@ func (g *Gateway) parkCrunchPR(ctx context.Context, path string, run model.Crunc
 
 // parkClaimedCrunchPR is parkCrunchPR under a claim. Kata is written first, so that a call that fails is repeated.
 func (g *Gateway) parkClaimedCrunchPR(ctx context.Context, path string, run model.CrunchRun, t model.CrunchIssue, note, message string) error {
-	if err := g.onOpenCrunchIssue(ctx, run, t.UID, func(ctx context.Context, c *Client) error {
+	if err := g.onOpenCrunchIssue(ctx, run, t, func(ctx context.Context, c *Client) error {
 		if message != "" {
 			return c.HandOverCrunchIssue(ctx, t.UID, run.Claimant(), message)
 		}

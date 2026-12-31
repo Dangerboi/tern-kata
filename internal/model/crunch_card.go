@@ -640,6 +640,10 @@ func crunchPauseWords(p CrunchPause) string {
 	switch p {
 	case CrunchPauseAsked:
 		return "you paused it"
+	case CrunchPauseLeadSilent:
+		return "the lead does not answer"
+	case CrunchPauseLeadUnreached:
+		return "its lead cannot be reached"
 	case CrunchPauseLeadGone:
 		return "its lead is gone"
 	case CrunchPauseQuota:
@@ -673,6 +677,27 @@ func CrunchStateText(run CrunchRun) string {
 		return "Stopping: the Issues being worked finish first."
 	}
 	return "Running."
+}
+
+// CrunchNeeds are the lines that say what a run waits for from its lead or the person, none when it waits for neither.
+func CrunchNeeds(run CrunchRun) []string {
+	var out []string
+	if open := run.Unaccepted(); len(open) > 0 {
+		refs := make([]string, len(open))
+		for i, t := range open {
+			refs[i] = t.Ref
+		}
+		out = append(out, "Waits for the lead to accept the close of "+crunchPlain(strings.Join(refs, ", "))+
+			": it reads each report and runs `tern-kata crunch-lead finish <ref>` in its session, or sends it back.")
+	}
+	if run.State == CrunchStopping && run.Unheard != "" {
+		end := "closing the lead's terminal ends the run"
+		if run.Flags.FullAgents {
+			end = "with the lead's terminal closed, the run ends once their agents are done"
+		}
+		out = append(out, "The lead does not answer. "+crunchPlain(run.Unheard)+" The Issues being worked stay the run's; "+end+".")
+	}
+	return out
 }
 
 // CrunchFlagLines are the run's flags in words.

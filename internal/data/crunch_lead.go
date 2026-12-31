@@ -105,7 +105,10 @@ func (g *Gateway) newCrunchCall(ctx context.Context, cmd model.CrunchLeadCall) (
 	if err := c.update(func(r *model.CrunchRun) error {
 		// A worker's report says nothing about the lead.
 		if cmd.Worker == "" {
-			r.LeadSeen = &now
+			r.Heard(now)
+			if cmd.Session != "" && !r.OwnSession(cmd.Session) {
+				r.LeadSessions = append(r.LeadSessions, cmd.Session)
+			}
 		}
 		return nil
 	}); err != nil {
@@ -218,9 +221,17 @@ func (c *crunchCall) find() (uid, ref, title string, err error) {
 	return issues[i].UID, issues[i].Ref, issues[i].Title, nil
 }
 
-func crunchTold(r *model.CrunchRun, uid string) {
+// crunchRead records that the lead was told how the Issue ended. A close it has to accept stays owed.
+func crunchRead(r *model.CrunchRun, uid string) {
+	if t := r.Issue(uid); t != nil && t.Owed == model.CrunchOwesReading {
+		t.Owed = ""
+	}
+}
+
+// crunchAccept records that the lead accepts how the Issue ended.
+func crunchAccept(r *model.CrunchRun, uid string) {
 	if t := r.Issue(uid); t != nil {
-		t.LeadTold = true
+		t.Owed = ""
 	}
 }
 
@@ -271,6 +282,9 @@ func (c *crunchCall) state() (string, model.CrunchPlan, error) {
 		b.WriteString("\nIssues of the run:\n")
 		for _, t := range c.run.Issues {
 			fmt.Fprintf(&b, "- %s %s", t.Ref, t.Stage)
+			if t.Owed == model.CrunchOwesAccept {
+				b.WriteString(", waits for `finish` to accept it")
+			}
 			if t.Stage.Held() && t.Worktree != "" {
 				who := "subagent " + t.Agent
 				if c.run.Flags.FullAgents {
@@ -322,7 +336,7 @@ func (c *crunchCall) state() (string, model.CrunchPlan, error) {
 
 // releaseInherited lets go of the Issues an earlier lead started and did nothing on, no commit and no change in the worktree,
 // and puts them back to prepared, not counted. It returns their refs. One whose worktree cannot be read is kept, to be
-// continued.
+// continued, and one that was started again meanwhile or is claimed by another session is left alone.
 func (c *crunchCall) releaseInherited(agents map[string]model.AgentEntry) ([]string, error) {
 	var released []string
 	for _, t := range slices.Clone(c.run.Issues) {
@@ -333,65 +347,117 @@ func (c *crunchCall) releaseInherited(agents map[string]model.AgentEntry) ([]str
 		if untouched, err := crunchUntouched(c.ctx, t.Worktree, t.Branch, t.StartCommit); err != nil || !untouched {
 			continue
 		}
+		// Reserved as a start reserves it, so that none begins between the release in Kata and the record.
+		now := c.g.now()
+		err := c.update(func(r *model.CrunchRun) error {
+			e := r.Issue(t.UID)
+			if e == nil || !e.SameHold(t) || crunchStarting(*e, now) {
+				return errCrunchUnchanged
+			}
+			e.StartSign = &now
+			return nil
+		})
+		if errors.Is(err, errCrunchUnchanged) {
+			continue
+		}
+		if err != nil {
+			return released, err
+		}
+		foreign := false
 		if err := c.kata(func(ctx context.Context, k *Client) error {
+			state, err := k.ReadCrunchIssue(ctx, t.UID)
+			if err != nil {
+				return err
+			}
 			if err := restoreCrunchVerify(ctx, k, c.run.Actor, t); err != nil {
 				return err
 			}
+			if foreign = crunchForeign(c.run, t, state); foreign {
+				return nil
+			}
 			return k.ReleaseCrunchIssue(ctx, t.UID, c.run.Claimant())
 		}); err != nil {
-			return released, err
+			return released, errors.Join(err, c.update(func(r *model.CrunchRun) error {
+				if e := r.Issue(t.UID); e != nil {
+					e.StartSign = nil
+				}
+				return nil
+			}))
 		}
 		if err := c.update(func(r *model.CrunchRun) error {
-			if err := r.PutBack(t.UID); err != nil {
-				return err
+			if foreign {
+				return r.Pass(t.UID, c.g.now())
 			}
-			crunchTold(r, t.UID)
-			return nil
+			return r.PutBack(t)
 		}); err != nil {
 			return released, err
 		}
-		released = append(released, t.Ref)
+		if !foreign {
+			released = append(released, t.Ref)
+		}
 	}
 	return released, nil
 }
 
-// endedElsewhere says which Issues ended without a command of the lead. The caller records them as told, once the answer that
-// says so is complete.
+// endedElsewhere says which Issues ended without a command of the lead: each close it has yet to accept, every time, and
+// every other such end once. uids are the latter, which the caller records as read once the answer that says so is complete.
 func (c *crunchCall) endedElsewhere() (lines, uids []string) {
+	stop := "Stop its subagent if one is running"
+	if c.run.Flags.FullAgents {
+		stop = "If its agent still runs, tell it to stop"
+	}
 	for _, t := range c.run.Issues {
-		if t.Stage != model.CrunchClosed && t.Stage != model.CrunchPassed || t.LeadTold {
-			continue
-		}
-		who, stop := "subagent", "Stop its subagent if one is running"
-		if c.run.Flags.FullAgents {
-			who, stop = "agent", "If its agent still runs, tell it to stop"
-		}
-		line := fmt.Sprintf("%s was taken over by another owner. %s; leave its worktree as it is.", t.Ref, stop)
+		var line string
 		switch {
-		case t.Stage != model.CrunchClosed:
-		case t.PR != nil:
+		case t.Owed == "":
+			continue
+		case t.Owed == model.CrunchOwesAccept && t.ClosedPrepared:
+			line = fmt.Sprintf("%s was closed before the run started it. Read why on the Issue, then run `%s finish %s`; if it has to be worked after all, `kata reopen %s --comment \"<the gap>\"`, and the run takes it up again.", t.Ref, crunchLeadCmd, t.Ref, t.Ref)
+		case t.Owed == model.CrunchOwesAccept && c.run.State == model.CrunchPaused:
+			// A paused run starts nothing, so a close cannot be sent back before the person resumes it.
+			line = fmt.Sprintf("%s is closed. Read the report against the design's Acceptance, then run `%s finish %s`; when it falls short, leave it for now and tell the person: it can be sent back once they resume the run with `tern-kata crunch`.", t.Ref, crunchLeadCmd, t.Ref)
+		case t.Owed == model.CrunchOwesAccept && c.run.Flags.FullAgents:
+			line = fmt.Sprintf("%s is closed. Read the report against the design's Acceptance, then run `%s finish %s`; when it falls short, `kata reopen %s --comment \"<the gap>\"` and `%s start %s --again --brief-file <file>`. If its agent still runs it goes on, so send it the gap.", t.Ref, crunchLeadCmd, t.Ref, t.Ref, crunchLeadCmd, t.Ref)
+		case t.Owed == model.CrunchOwesAccept:
+			line = fmt.Sprintf("%s is closed. Read the report against the design's Acceptance, then run `%s finish %s`; when it falls short, `kata reopen %s --comment \"<the gap>\"` and `%s start %s --again`.", t.Ref, crunchLeadCmd, t.Ref, t.Ref, crunchLeadCmd, t.Ref)
+		case t.Stage == model.CrunchPassed:
+			line = fmt.Sprintf("%s was taken over by another owner. %s; leave its worktree as it is.", t.Ref, stop)
+		case t.PR != nil && t.Reason == model.CrunchMergedReason:
 			line = fmt.Sprintf("%s is closed: its pull request %s is through.", t.Ref, t.PR.URL)
+		case t.StartedAt == nil:
+			line = fmt.Sprintf("%s was closed before the run started it; there is nothing to do on it.", t.Ref)
 		default:
-			// The run's own subagents close their Issues, so this may be one of them.
-			line = fmt.Sprintf("%s was closed in Kata, and the run accepts the close. If your %s closed it, read its report against the design; when it falls short, `kata reopen %s --comment \"<the gap>\"` and `%s start %s --again`. If someone else closed it: %s; leave the worktree as it is.", t.Ref, who, t.Ref, crunchLeadCmd, t.Ref, stop)
+			line = fmt.Sprintf("%s was closed by the person or by another session, so it is not yours to accept. %s; leave its worktree as it is.", t.Ref, stop)
 		}
 		lines = append(lines, line)
-		uids = append(uids, t.UID)
+		if t.Owed == model.CrunchOwesReading {
+			uids = append(uids, t.UID)
+		}
 	}
 	return lines, uids
 }
 
-// told records that the answer under way names the ended Issues, unless it is read as data, which does not carry the words.
-func (c *crunchCall) told(uids []string) error {
-	if len(uids) == 0 || c.cmd.JSON {
+// told records that the answer under way names the ended Issues and the refused closes, unless it is read as data, which does
+// not carry the words.
+func (c *crunchCall) told(ended, refused []string) error {
+	if len(ended)+len(refused) == 0 || c.cmd.JSON {
 		return nil
 	}
 	return c.update(func(r *model.CrunchRun) error {
-		for _, uid := range uids {
-			crunchTold(r, uid)
+		for _, uid := range ended {
+			crunchRead(r, uid)
+		}
+		for _, uid := range refused {
+			crunchRefusalTold(r, uid)
 		}
 		return nil
 	})
+}
+
+func crunchRefusalTold(r *model.CrunchRun, uid string) {
+	if t := r.Issue(uid); t != nil && t.Reopened != "" {
+		t.RefusalTold = true
+	}
 }
 
 // checkDesigns reads the second agent's answers to the designs waiting for one: a confirmation lets the Issue start, a
@@ -449,7 +515,9 @@ func (c *crunchCall) checkDesigns() ([]string, error) {
 			case "confirm":
 				entry.DesignCheck = ""
 			case "refute":
-				r.Issues = slices.DeleteFunc(r.Issues, func(e model.CrunchIssue) bool { return e.UID == t.UID })
+				if err := r.Refute(t.UID); err != nil {
+					return err
+				}
 				lines = append(lines, fmt.Sprintf("The design of %s was refuted: read the comment, correct it and run `%s prepared` again.", t.Ref, crunchLeadCmd))
 			}
 		}
@@ -500,6 +568,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 	}
 	ended, uids := c.endedElsewhere()
 	news = append(news, ended...)
+	var refusals []string
 	for _, ref := range released {
 		news = append(news, ref+" is prepared again and not counted: the earlier lead had done nothing on it.")
 	}
@@ -508,8 +577,28 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		b.WriteString(line + "\n")
 	}
 
-	if running && plan.Done || c.run.State == model.CrunchStopping && len(plan.Working) == 0 {
-		summary, ended, err := c.g.endCrunch(c.ctx, c.cmd.RunUID)
+	// An Issue no subagent works on is told of here: a prepared one is open again, to be started like any other, and one with a
+	// pull request goes on waiting for it.
+	for _, t := range c.run.Issues {
+		if t.Reopened == "" || t.RefusalTold {
+			continue
+		}
+		var then string
+		switch t.Stage {
+		case model.CrunchPrepared:
+			then = "is worked like any other"
+		case model.CrunchMerging:
+			then = "goes on waiting for its pull request"
+		default:
+			continue
+		}
+		fmt.Fprintf(&b, "%s was closed as done, but %s. It is open again and %s.\n", t.Ref, oneLine(t.Reopened), then)
+		refusals = append(refusals, t.UID)
+	}
+
+	// A close that waits to be accepted keeps the run going.
+	if len(plan.Unaccepted) == 0 && (running && plan.NoWork() || c.run.State == model.CrunchStopping && len(plan.Working) == 0) {
+		summary, ended, err := c.g.endCrunch(c.ctx, c.cmd.RunUID, crunchEnd{})
 		if err != nil {
 			return "", none, err
 		}
@@ -536,6 +625,11 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		plan.Stuck = slices.DeleteFunc(slices.Clone(plan.Stuck), func(s model.CrunchLeft) bool { return s.UID == uid })
 	}
 	for _, t := range c.run.Issues {
+		refusedNews := t.Reopened != "" && !t.RefusalTold && c.run.State != model.CrunchPaused
+		if t.Stage == model.CrunchAside && refusedNews {
+			needs = append(needs, fmt.Sprintf("%s: reopened, as %s. It stays set aside until its question is answered: have its subagent %s commit what is sound and stop.", t.Ref, oneLine(t.Reopened), t.Agent))
+			refusals = append(refusals, t.UID)
+		}
 		if t.Stage != model.CrunchWorking && t.Stage != model.CrunchClaiming {
 			continue
 		}
@@ -586,9 +680,10 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		case crunchInherited(c.run, t):
 			needs = append(needs, fmt.Sprintf("%s: started by the earlier lead. Run %s.", t.Ref, again))
 			continue
-		case t.Reopened != "":
+		case refusedNews:
 			needs = append(needs, fmt.Sprintf("%s: reopened, as %s. Send the gap to its subagent %s; if that one is not running, run %s.", t.Ref, oneLine(t.Reopened), t.Agent, again))
 			unstick(t.UID)
+			refusals = append(refusals, t.UID)
 		case t.Worktree == "" && !crunchStarting(t, c.g.now()):
 			needs = append(needs, fmt.Sprintf("%s: its start did not finish. Run %s.", t.Ref, again))
 			continue
@@ -636,14 +731,14 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		}
 	}
 	if running && len(plan.Check) > 0 {
-		number("Have these designs checked, each by a subagent that did not write it, against the list: current code, files, change, testable acceptance, blockers, open questions. It answers the design comment:")
+		number("Have these designs checked, each by a subagent that did not write it, against the list: current code, files, change, testable acceptance, blockers, open questions. It answers the design comment. In its task name the Issue by the id listed here and nothing more: a ref with a `#` there claims the Issue for the checker, which may then close it:")
 		for _, issue := range plan.Check {
 			t := c.run.Issue(issue.UID)
 			if t == nil {
 				continue
 			}
-			_, short, _ := strings.Cut(issue.Ref, "#")
-			fmt.Fprintf(&b, "   - %s: `kata comment %s --teammate Check-%s --confirm c:%s -m \"<evidence, 40 characters or more>\"`, or `--refute` with what is wrong\n", issue.Ref, issue.Ref, short, strings.ToLower(t.DesignCheck))
+			short := shortIDOf(issue.Ref)
+			fmt.Fprintf(&b, "   - %s: `kata comment %s --teammate Check-%s --confirm c:%s -m \"<evidence, 40 characters or more>\"`, or `--refute` with what is wrong\n", short, short, short, strings.ToLower(t.DesignCheck))
 		}
 	}
 	if running && len(plan.Prepare) > 0 {
@@ -655,6 +750,17 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		for _, issue := range plan.Prepare {
 			// Without the Project, so that a lead that copies the line into a task does not claim the Issue with it.
 			fmt.Fprintf(&b, "   - %s %s\n", shortIDOf(issue.Ref), oneLine(issue.Title))
+		}
+		// Kept, so that one closed without ever getting an entry is still in the summary.
+		if err := c.update(func(r *model.CrunchRun) error {
+			for _, issue := range plan.Prepare {
+				if !slices.ContainsFunc(r.Offered, func(o model.CrunchOffer) bool { return o.UID == issue.UID }) {
+					r.Offered = append(r.Offered, model.CrunchOffer{UID: issue.UID, Ref: issue.Ref, Title: issue.Title})
+				}
+			}
+			return nil
+		}); err != nil {
+			return "", none, err
 		}
 	}
 	if running && len(plan.Ask) > 0 {
@@ -672,9 +778,9 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 				return q.IssueUID == issue.UID && q.State == model.CrunchAnswered
 			})
 		}) {
-			start = "Start these together, one background subagent each. One whose answer leaves nothing to change is not started: close it with `kata close` and the evidence that shows it. For the others, run the command, then brief the subagent with what it prints:"
+			start = "Start these together, one background subagent each. One whose answer leaves nothing to change, with nothing committed for it, is not started: close it with `kata close <ref> --audit-no-change --evidence \"no-change-audit:<what you checked>\" -m \"<40 characters or more>\"`, not `--done`, which wants a commit once work on it began. For the others, run the command, then brief the subagent with what it prints:"
 			if full {
-				start = "Start these. One whose answer leaves nothing to change is not started: close it with `kata close` and the evidence that shows it. For each of the others, write its task to a file and run the command, which starts an agent in a terminal of its own:"
+				start = "Start these. One whose answer leaves nothing to change, with nothing committed for it, is not started: close it with `kata close <ref> --audit-no-change --evidence \"no-change-audit:<what you checked>\" -m \"<40 characters or more>\"`, not `--done`, which wants a commit once work on it began. For each of the others, write its task to a file and run the command, which starts an agent in a terminal of its own:"
 			}
 		}
 		number("%s", start)
@@ -718,7 +824,9 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		}
 	}
 	if step == 0 {
-		if running {
+		if len(plan.Unaccepted) > 0 {
+			b.WriteString("Read each report named above and run `finish`, then run `" + crunchLeadCmd + " next` again.\n")
+		} else if running {
 			b.WriteString("Nothing can be done now.\n")
 		} else {
 			b.WriteString("There is nothing for you to do until the person resumes or ends the run.\n")
@@ -727,7 +835,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 			fmt.Fprintf(&b, "- %s: %s\n", w.Ref, oneLine(w.Why))
 		}
 	}
-	if err := c.told(uids); err != nil {
+	if err := c.told(uids, refusals); err != nil {
 		return "", none, err
 	}
 	return b.String(), plan, nil
@@ -738,9 +846,9 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 func (c *crunchCall) closeMerged(issues []model.CrunchCandidate) ([]string, error) {
 	var lines []string
 	for _, issue := range issues {
-		refused := ""
+		refused, closed := "", false
 		if err := c.kata(func(ctx context.Context, k *Client) error {
-			refused = ""
+			refused, closed = "", false
 			state, err := k.ReadCrunchIssue(ctx, issue.UID)
 			if err != nil {
 				return err
@@ -762,15 +870,17 @@ func (c *crunchCall) closeMerged(issues []model.CrunchCandidate) ([]string, erro
 			case !done:
 				refused = "its work is merged, but the run may not close it"
 			default:
+				closed = true
 				lines = append(lines, fmt.Sprintf("%s is closed: an earlier run's work is merged now.", issue.Ref))
 			}
 			return nil
 		}); err != nil {
 			return nil, err
 		}
-		if refused == "" {
+		if refused == "" && !closed {
 			continue
 		}
+		// An entry, so that the summary lists what became of it.
 		if err := c.update(func(r *model.CrunchRun) error {
 			if r.Issue(issue.UID) != nil {
 				return nil
@@ -778,22 +888,23 @@ func (c *crunchCall) closeMerged(issues []model.CrunchCandidate) ([]string, erro
 			if err := r.Prepare(issue.UID, issue.Ref, issue.Title, nil, nil); err != nil {
 				return err
 			}
-			if err := r.Release(issue.UID, refused, c.g.now()); err != nil {
-				return err
+			if closed {
+				return r.Close(issue.UID, "", "", c.g.now())
 			}
-			r.Issue(issue.UID).LeadTold = true
-			return nil
+			return r.Release(issue.UID, refused, c.g.now())
 		}); err != nil {
 			return nil, err
 		}
-		lines = append(lines, fmt.Sprintf("%s is left to the person: %s. Tell them.", issue.Ref, refused))
+		if refused != "" {
+			lines = append(lines, fmt.Sprintf("%s is left to the person: %s. Tell them.", issue.Ref, refused))
+		}
 	}
 	return lines, nil
 }
 
 // askStep prints the questions of one form and records which they are, for `asked`.
 func (c *crunchCall) askStep(plan model.CrunchPlan, number func(string, ...any), b *strings.Builder) error {
-	number("Ask the person in one `ask` form for all of these. Make the first choice one that accepts all recommendations, preselect nothing and require no field. A form that timed out or was dismissed is no answer. When it closes, run `%s answer <id> --text T` for each question the person answered (`--recommended` in place of --text when they accept the recommendation), and then `%s asked` once.", crunchLeadCmd, crunchLeadCmd)
+	number("Ask the person in one `ask` form for all of these. Make the first choice one that accepts all recommendations, preselect nothing (no `checked` or `selected`: a form that times out sends what is preselected, which would answer for the person) and require no field. A form that timed out or was dismissed is no answer. When it closes, run `%s answer <id> --text T` for each question the person answered (`--recommended` in place of --text when they accept the recommendation), and then `%s asked` once.", crunchLeadCmd, crunchLeadCmd)
 	for _, id := range plan.Ask {
 		q := c.run.Question(id)
 		if q == nil {
@@ -866,7 +977,7 @@ func (c *crunchCall) prepared() (string, error) {
 	// The closing line keeps a design from ending in a block that reads as one of the run's own.
 	body := crunchDesignHead + strings.TrimSpace(c.cmd.Design) + "\n\n(Design written by the lead of " + c.run.IssueRef + ".)\n"
 	if err := c.kata(func(ctx context.Context, k *Client) (err error) {
-		comment, err = k.CommentCrunch(ctx, uid, c.run.Actor, body)
+		comment, err = k.CommentCrunch(ctx, c.cmd.RunUID, uid, c.run.Actor, body)
 		return err
 	}); err != nil {
 		return "", err
@@ -875,9 +986,9 @@ func (c *crunchCall) prepared() (string, error) {
 		return "", err
 	}
 	if c.run.Flags.Verify {
-		_, short, _ := strings.Cut(ref, "#")
-		return fmt.Sprintf("%s is prepared, and its design is a comment on it. With --verify another subagent, which did not write it, checks it against the list and answers `kata comment %s --teammate Check-%s --confirm c:%s -m \"<evidence, 40 characters or more>\"`, or `--refute` with what is wrong. It does not start before that.\n",
-			ref, ref, short, strings.ToLower(comment)), nil
+		short := shortIDOf(ref)
+		return fmt.Sprintf("%s is prepared, and its design is a comment on it. With --verify another subagent, which did not write it, checks it against the list and answers `kata comment %s --teammate Check-%s --confirm c:%s -m \"<evidence, 40 characters or more>\"`, or `--refute` with what is wrong. In its task name the Issue by the id %s and nothing more: a ref with a `#` there claims the Issue for the checker, which may then close it. It does not start before that.\n",
+			ref, short, short, strings.ToLower(comment), short), nil
 	}
 	return fmt.Sprintf("%s is prepared, and its design is a comment on it.\n", ref), nil
 }
@@ -933,7 +1044,7 @@ func (c *crunchCall) question() (string, error) {
 	}
 	q.State, q.Asked, q.Answer = model.CrunchWaiting, 0, ""
 	if err := c.kata(func(ctx context.Context, k *Client) error {
-		q.Comment, err = k.CommentCrunch(ctx, uid, c.run.Actor, model.CrunchQuestionComment(q))
+		q.Comment, err = k.CommentCrunch(ctx, c.cmd.RunUID, uid, c.run.Actor, model.CrunchQuestionComment(q))
 		return err
 	}); err != nil {
 		return "", err
@@ -1046,7 +1157,7 @@ func crunchAgentName(ref, previous string) string {
 }
 
 // crunchStartSignEvery is how often a `start` that runs renews its sign of life in the record, which holds others off it.
-const crunchStartSignEvery = 20 * time.Second
+var crunchStartSignEvery = 20 * time.Second
 
 // crunchUnrecorded is what the lead is told of an Issue whose agent may run without a record.
 func crunchUnrecorded(t model.CrunchIssue) string {
@@ -1116,7 +1227,10 @@ func (c *crunchCall) start() (string, error) {
 	if crunchStarting(t, c.g.now()) {
 		return "", fmt.Errorf("a start of %s is under way; `%s next` says where it stands", t.Ref, crunchLeadCmd)
 	}
-	if t.Stage == model.CrunchClosed && c.cmd.Again {
+	if t.Stage == model.CrunchClosed && t.StartedAt != nil && c.cmd.Again {
+		if c.run.State == model.CrunchPaused {
+			return "", fmt.Errorf("the run is %s, so it starts nothing", c.run.State)
+		}
 		if t, err = c.takeBackReopened(t); err != nil {
 			return "", err
 		}
@@ -1196,11 +1310,14 @@ func (c *crunchCall) takeBackReopened(t model.CrunchIssue) (model.CrunchIssue, e
 	if state.Status != "open" {
 		return t, nil
 	}
+	if crunchTheirs(c.run, t, state) {
+		return t, fmt.Errorf("%s was reopened and claimed by the person or another session (owner %s), so it is not the run's to take back: `%s finish %s` lets it be", t.Ref, oneLine(state.Owner), crunchLeadCmd, t.Ref)
+	}
 	if err := c.update(func(r *model.CrunchRun) error {
-		if err := r.Reopen(t.UID, "the lead reopened it"); err != nil {
+		if err := r.Reopen(t.UID, "the lead reopened it", c.g.now()); err != nil {
 			return err
 		}
-		r.Issue(t.UID).LeadTold = false
+		crunchRefusalTold(r, t.UID)
 		return nil
 	}); err != nil {
 		return t, err
@@ -1236,7 +1353,7 @@ func (c *crunchCall) pass(r *model.CrunchRun, uid string) error {
 	if err := r.Pass(uid, c.g.now()); err != nil {
 		return err
 	}
-	crunchTold(r, uid)
+	crunchRead(r, uid)
 	return nil
 }
 
@@ -1275,6 +1392,9 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 
 	sign := c.g.now()
 	if err := c.update(func(r *model.CrunchRun) error {
+		if r.EndingAt != nil && !crunchAged(sign, *r.EndingAt, model.TeamPendingMaxAge) {
+			return errors.New("the run is ending, so it starts nothing")
+		}
 		t := r.Issue(before.UID)
 		if t == nil || t.Stage != before.Stage || crunchStarting(*t, sign) {
 			return fmt.Errorf("%s changed while this start was under way; `%s next` says where it stands", before.Ref, crunchLeadCmd)
@@ -1365,16 +1485,26 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 	}
 	switch {
 	case !took && owner != "" && owner != run.Claimant():
-		if err := c.update(func(r *model.CrunchRun) error { return c.pass(r, before.UID) }); err != nil {
-			return "", err
-		}
-		if err := c.kata(func(ctx context.Context, k *Client) error {
-			return restoreCrunchVerify(ctx, k, run.Actor, before)
-		}); err != nil {
+		if err := c.passOver(before); err != nil {
 			return "", err
 		}
 		return crunchPassedText(before.Ref, owner), nil
-	case !took && before.Stage == model.CrunchPrepared:
+	case !took && before.Stage != model.CrunchPrepared:
+		// The actor has it: under a teammate of the run, or under another session's.
+		var state CrunchIssueState
+		if err := c.kata(func(ctx context.Context, k *Client) (err error) {
+			state, err = k.ReadCrunchIssue(ctx, before.UID)
+			return err
+		}); err != nil {
+			return "", err
+		}
+		if crunchForeign(run, before, state) {
+			if err := c.passOver(before); err != nil {
+				return "", err
+			}
+			return crunchPassedText(before.Ref, cmp.Or(state.Teammate, state.Owner)), nil
+		}
+	case !took:
 		if err := c.update(func(r *model.CrunchRun) error { return r.Unclaim(before.UID) }); err != nil {
 			return "", err
 		}
@@ -1433,6 +1563,7 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 		t.StartCommit, t.LeadBlock = startCommit, r.LeadBlock
 		if c.agent != nil {
 			t.Block = c.agent.Block
+			crunchAgentNamed(t, *c.agent)
 		}
 		t.ForgetLooks()
 		if t.VerifyBefore == nil {
@@ -1453,6 +1584,11 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 			// Set before the call: a write that lands and whose answer is lost has to be taken back too.
 			verifySet = before.Stage == model.CrunchPrepared
 			if err := k.SetCrunchVerify(ctx, t.UID, run.Actor, new(true)); err != nil {
+				return err
+			}
+		}
+		if before.LeadBlock != "" && before.LeadBlock != run.LeadBlock {
+			if err := k.ClearCrunchDelegate(ctx, t.UID, run.Claimant()); err != nil {
 				return err
 			}
 		}
@@ -1493,11 +1629,15 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 
 // pauseForCheckout pauses the run when its checkout cannot host any worktree, as every start would fail the same way.
 func (c *crunchCall) pauseForCheckout(cause error) error {
+	paused := false
 	if err := c.update(func(r *model.CrunchRun) error {
-		r.PauseFor(model.CrunchPauseCheckout, truncateRunes(oneLine(cause.Error()), crunchNoteRunes))
+		paused = r.PauseFor(model.CrunchPauseCheckout, truncateRunes(oneLine(cause.Error()), crunchNoteRunes))
 		return nil
 	}); err != nil {
 		return errors.Join(cause, err)
+	}
+	if !paused {
+		return fmt.Errorf("%w. The run is %s; tell the person, who fixes the checkout", cause, c.run.State)
 	}
 	return fmt.Errorf("%w. The run is paused; tell the person, who fixes the checkout and resumes it with `tern-kata crunch`", cause)
 }
@@ -1528,8 +1668,7 @@ func (c *crunchCall) startRefused(before model.CrunchIssue, cause error, fail fu
 		if err := r.Release(before.UID, note, c.g.now()); err != nil {
 			return err
 		}
-		t = r.Issue(before.UID)
-		t.Tried, t.LeadTold = true, true
+		r.Issue(before.UID).Tried = true
 		return nil
 	}); uerr != nil {
 		return "", errors.Join(err, uerr)
@@ -1641,12 +1780,8 @@ func (c *crunchCall) finish() (string, error) {
 		return "", err
 	}
 	switch {
-	case t.Stage == model.CrunchClosed && !t.LeadTold:
-		// The close was judged and accepted before the lead asked.
-		if err := c.update(func(r *model.CrunchRun) error { crunchTold(r, t.UID); return nil }); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("%s is closed already, and the run accepts it.\n", t.Ref) + c.checkoutNote(), nil
+	case t.Stage == model.CrunchClosed:
+		return c.accept(t)
 	case t.Stage.Ended():
 		return "", fmt.Errorf("%s is %s already; there is nothing to finish", t.Ref, t.Stage)
 	case t.Stage == model.CrunchAside:
@@ -1676,11 +1811,10 @@ func (c *crunchCall) finish() (string, error) {
 	switch {
 	case state.Status != "open":
 		text, err = c.finishClosed(t, state)
-	case state.Owner != "" && state.Owner != c.run.Claimant():
-		if err = c.update(func(r *model.CrunchRun) error { return c.pass(r, t.UID) }); err == nil {
-			err = c.kata(func(ctx context.Context, k *Client) error { return restoreCrunchVerify(ctx, k, c.run.Actor, t) })
-			text = fmt.Sprintf("%s is owned by %s now, so the run passes on it and leaves its worktree.\n", t.Ref, oneLine(state.Owner))
-		}
+	case crunchForeign(c.run, t, state):
+		text, err = c.passOn(t, state)
+	case strings.TrimSpace(c.cmd.Commit) == "":
+		err = fmt.Errorf("%s is still open: name the commit that finishes it with --commit", t.Ref)
 	default:
 		sha, why, checkErr := crunchCheckCommit(c.ctx, crunchDir(c.run, t), t.Branch, cmp.Or(t.StartCommit, t.Base), c.cmd.Commit)
 		switch {
@@ -1691,13 +1825,27 @@ func (c *crunchCall) finish() (string, error) {
 		default:
 			// A reopen that was stopped before the claim leaves the Issue unowned.
 			if state.Owner == "" {
+				foreign := false
 				if err := c.kata(func(ctx context.Context, k *Client) error {
-					if _, _, err := k.ClaimCrunchIssue(ctx, t.UID, c.run.Claimant()); err != nil {
+					claimed, _, err := k.ClaimCrunchIssue(ctx, t.UID, c.run.Claimant())
+					if err != nil {
 						return err
+					}
+					// Another session may have claimed it since it was read.
+					if !claimed {
+						if state, err = k.ReadCrunchIssue(ctx, t.UID); err != nil {
+							return err
+						}
+						if foreign = crunchForeign(c.run, t, state); foreign {
+							return nil
+						}
 					}
 					return k.SetCrunchTeammate(ctx, t.UID, c.run.Claimant(), c.run.LeadTeammate)
 				}); err != nil {
 					return "", err
+				}
+				if foreign {
+					return c.passOn(t, state)
 				}
 			}
 			required := state.VerifyRequired != nil && *state.VerifyRequired
@@ -1717,6 +1865,72 @@ func (c *crunchCall) finish() (string, error) {
 	return text + c.checkoutNote(), nil
 }
 
+// passOn leaves an Issue another session has claimed to it, with its worktree.
+func (c *crunchCall) passOn(t model.CrunchIssue, state CrunchIssueState) (string, error) {
+	if err := c.passOver(t); err != nil {
+		return "", err
+	}
+	owner := state.Owner
+	if state.Teammate != "" {
+		owner += ", teammate " + state.Teammate
+	}
+	return fmt.Sprintf("%s is claimed by another session now (%s), so the run passes on it and leaves its worktree.\n", t.Ref, oneLine(owner)), nil
+}
+
+// passOver takes the run's hands off an Issue another session has: Kata first, so that a repeat finishes what a failed call
+// left, then the record.
+func (c *crunchCall) passOver(t model.CrunchIssue) error {
+	if err := c.kata(func(ctx context.Context, k *Client) error { return restoreCrunchVerify(ctx, k, c.run.Actor, t) }); err != nil {
+		return err
+	}
+	return c.update(func(r *model.CrunchRun) error { return c.pass(r, t.UID) })
+}
+
+// accept is `finish` on an Issue that ended as closed: the lead has read its report and takes it as it is. One that is open
+// again is only taken so when another has it; else it is for the lead to start again.
+func (c *crunchCall) accept(t model.CrunchIssue) (string, error) {
+	var state CrunchIssueState
+	if err := c.kata(func(ctx context.Context, k *Client) (err error) {
+		state, err = k.ReadCrunchIssue(ctx, t.UID)
+		if _, gone := errors.AsType[errNoSuchIssue](err); gone {
+			state = CrunchIssueState{Status: "closed"}
+			return nil
+		}
+		return err
+	}); err != nil {
+		return "", err
+	}
+	if state.Status == "open" && t.ClosedPrepared {
+		return "", fmt.Errorf("%s is open again: `%s next` takes it up", t.Ref, crunchLeadCmd)
+	}
+	if state.Status == "open" && !crunchTheirs(c.run, t, state) {
+		if c.run.State == model.CrunchPaused {
+			return "", fmt.Errorf("%s is open again, and the run is paused: after the person resumes it, `%s start %s --again` takes it up", t.Ref, crunchLeadCmd, t.Ref)
+		}
+		return "", fmt.Errorf("%s is open again: `%s start %s --again` takes it up", t.Ref, crunchLeadCmd, t.Ref)
+	}
+	// A close is accepted once: another close of the Issue is judged like the first.
+	if crunchClosedDone(state) && t.ClosedAt != nil && !state.ClosedAt.Equal(*t.ClosedAt) {
+		text, err := c.finishClosed(t, state)
+		if err != nil {
+			return "", err
+		}
+		return text + c.checkoutNote(), nil
+	}
+	if t.Owed == "" && state.Status != "open" {
+		return "", fmt.Errorf("%s is closed already; there is nothing to finish", t.Ref)
+	}
+	if err := c.update(func(r *model.CrunchRun) error { crunchAccept(r, t.UID); return nil }); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s is accepted as closed.\n", t.Ref) + c.checkoutNote(), nil
+}
+
+// judgedAnew is the answer when the Issue was closed again while its close was judged: nothing was done about it.
+func judgedAnew(ref string) error {
+	return fmt.Errorf("%s was closed again while its close was judged, so nothing was done: run the command again", ref)
+}
+
 // finishClosed takes a close that was made already: one as done is judged, and reopened when it falls short.
 // overruleClose judges a close as done in a run with --pr. One that is not the person's is refused, and the state that is returned
 // is that of the Issue reopened; passed answers when another session has it by then.
@@ -1725,8 +1939,12 @@ func (c *crunchCall) overruleClose(t model.CrunchIssue, state CrunchIssueState) 
 	if err != nil || v.Accepted {
 		return state, "", err
 	}
-	if c.run, err = c.g.applyCrunchClose(c.ctx, c.run, t, v); err != nil {
+	var stale bool
+	if c.run, stale, err = c.g.applyCrunchClose(c.ctx, c.run, t, v); err != nil {
 		return state, "", err
+	}
+	if stale {
+		return state, "", judgedAnew(t.Ref)
 	}
 	if entry := c.run.Issue(t.UID); entry != nil && entry.Stage == model.CrunchPassed {
 		return state, fmt.Sprintf("%s is another session's now, so the run passes on it and leaves its worktree.\n", t.Ref), nil
@@ -1737,16 +1955,16 @@ func (c *crunchCall) overruleClose(t model.CrunchIssue, state CrunchIssueState) 
 
 func (c *crunchCall) finishClosed(t model.CrunchIssue, state CrunchIssueState) (string, error) {
 	if state.ClosedReason != string(model.ReasonDone) {
-		if err := c.update(func(r *model.CrunchRun) error {
-			if err := r.Close(t.UID, "", c.g.now()); err != nil {
-				return err
-			}
-			crunchTold(r, t.UID)
-			return nil
-		}); err != nil {
+		if err := c.kata(func(ctx context.Context, k *Client) error { return restoreCrunchVerify(ctx, k, c.run.Actor, t) }); err != nil {
 			return "", err
 		}
-		if err := c.kata(func(ctx context.Context, k *Client) error { return restoreCrunchVerify(ctx, k, c.run.Actor, t) }); err != nil {
+		if err := c.update(func(r *model.CrunchRun) error {
+			if err := r.Close(t.UID, "", "", c.g.now()); err != nil {
+				return err
+			}
+			r.SawClose(t.UID, state.ClosedAt)
+			return nil
+		}); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("%s was closed in Kata as %s, so the run is through with it.\n", t.Ref, oneLine(state.ClosedReason)), nil
@@ -1755,21 +1973,36 @@ func (c *crunchCall) finishClosed(t model.CrunchIssue, state CrunchIssueState) (
 	if err != nil {
 		return "", err
 	}
-	if c.run, err = c.g.applyCrunchClose(c.ctx, c.run, t, v); err != nil {
+	var stale bool
+	if c.run, stale, err = c.g.applyCrunchClose(c.ctx, c.run, t, v); err != nil {
 		return "", err
 	}
+	if stale {
+		return "", judgedAnew(t.Ref)
+	}
 	if after := c.run.Issue(t.UID); after != nil && after.Stage == model.CrunchPassed {
+		if err := c.told([]string{t.UID}, nil); err != nil {
+			return "", err
+		}
 		return fmt.Sprintf("%s is another session's now, so the run passes on it and leaves its worktree.\n", t.Ref), nil
 	}
 	if !v.Accepted {
+		if err := c.update(func(r *model.CrunchRun) error { crunchRefusalTold(r, t.UID); return nil }); err != nil {
+			return "", err
+		}
+		if after := c.run.Issue(t.UID); after != nil && after.Stage == model.CrunchAside {
+			return "", fmt.Errorf("%s was closed as done, but %s. It is open again and stays set aside until its question is answered", t.Ref, v.Missing)
+		}
 		return "", fmt.Errorf("%s was closed as done, but %s. It is open again: have the agent commit the work on %s and close it with that commit and `--test`, then run `finish`", t.Ref, v.Missing, t.Branch)
 	}
-	if err := c.update(func(r *model.CrunchRun) error { crunchTold(r, t.UID); return nil }); err != nil {
+	if err := c.update(func(r *model.CrunchRun) error { crunchAccept(r, t.UID); return nil }); err != nil {
 		return "", err
 	}
 	switch {
 	case v.ByPerson:
 		return fmt.Sprintf("%s was closed by the person, so the run is through with it.\n", t.Ref), nil
+	case v.Owed == model.CrunchOwesReading:
+		return fmt.Sprintf("%s was closed by another session, so the run is through with it.\n", t.Ref), nil
 	case v.Commit == "":
 		return fmt.Sprintf("%s is closed.\n", t.Ref), nil
 	}
@@ -1842,9 +2075,15 @@ func (c *crunchCall) closeFinished(t model.CrunchIssue, sha string, verify bool)
 	if err := c.markClosed(t, sha); err != nil {
 		return "", err
 	}
+	var closed time.Time
 	if err := c.kata(func(ctx context.Context, k *Client) error {
 		err := k.CloseCrunchIssue(ctx, t.UID, c.run.Actor, evidence)
 		if err == nil {
+			shown, err := k.crunchShow(ctx, t.UID)
+			if err != nil {
+				return err
+			}
+			closed = derefTime(shown.Issue.ClosedAt)
 			return restoreCrunchVerify(ctx, k, c.run.Actor, t)
 		}
 		// A mark left on an Issue someone closes later would hold its dependents back for this commit.
@@ -1853,10 +2092,10 @@ func (c *crunchCall) closeFinished(t model.CrunchIssue, sha string, verify bool)
 		return "", fmt.Errorf("close %s: %w", t.Ref, err)
 	}
 	if err := c.update(func(r *model.CrunchRun) error {
-		if err := r.Close(t.UID, sha, c.g.now()); err != nil {
+		if err := r.Close(t.UID, sha, "", c.g.now()); err != nil {
 			return err
 		}
-		crunchTold(r, t.UID)
+		r.SawClose(t.UID, closed)
 		return nil
 	}); err != nil {
 		return "", err
@@ -1892,10 +2131,10 @@ func (c *crunchCall) checkoutNote() string {
 	return fmt.Sprintf("Changed in the checkout %s since the run started: %s. Leave these files as they are and tell the person.\n", c.run.Checkout, strings.Join(changed, ", "))
 }
 
-// held is the entry of an Issue whose claim the run holds.
+// held is the entry of an Issue whose claim the run holds, or of one it worked that was closed and waits to be accepted.
 func (c *crunchCall) held() (model.CrunchIssue, error) {
 	t, err := c.entry()
-	if err == nil && !t.Stage.Held() {
+	if err == nil && !t.Stage.Held() && !(t.Stage == model.CrunchClosed && t.Owed == model.CrunchOwesAccept && t.StartedAt != nil && !t.ClosedPrepared) {
 		err = fmt.Errorf("%s is %s: the run holds no claim on it", t.Ref, t.Stage)
 	}
 	return t, err
@@ -1912,26 +2151,44 @@ func (c *crunchCall) openToGiveUp(t model.CrunchIssue) (done string, err error) 
 		return "", err
 	}
 	if state.Status == "open" {
-		return "", nil
+		if crunchForeign(c.run, t, state) {
+			return c.passOn(t, state)
+		}
+		if t.Stage == model.CrunchClosed {
+			_, err = c.takeBackReopened(t)
+		}
+		return "", err
 	}
 	if state.ClosedReason != string(model.ReasonDone) {
+		if t.Stage == model.CrunchClosed {
+			return "", fmt.Errorf("%s was closed as %s: `%s finish %s` accepts that", t.Ref, oneLine(state.ClosedReason), crunchLeadCmd, t.Ref)
+		}
 		return c.finishClosed(t, state)
 	}
 	v, err := c.g.judgeCrunchClose(c.ctx, c.run, t, state, nil)
 	if err != nil {
 		return "", err
 	}
-	if v.ByPerson {
+	// The person's close stands, and another session's is its own.
+	if v.Owed == model.CrunchOwesReading {
 		return c.finishClosed(t, state)
 	}
 	v.Accepted, v.Missing = false, "the lead did not accept it"
-	if c.run, err = c.g.applyCrunchClose(c.ctx, c.run, t, v); err != nil {
+	var stale bool
+	if c.run, stale, err = c.g.applyCrunchClose(c.ctx, c.run, t, v); err != nil {
 		return "", err
 	}
+	if stale {
+		return "", judgedAnew(t.Ref)
+	}
 	if after := c.run.Issue(t.UID); after == nil || !after.Stage.Held() {
+		if err := c.told([]string{t.UID}, nil); err != nil {
+			return "", err
+		}
 		return fmt.Sprintf("%s is another session's now, so the run passes on it and leaves its worktree.\n", t.Ref), nil
 	}
-	return "", nil
+	// The lead refused it, so it needs no telling.
+	return "", c.update(func(r *model.CrunchRun) error { crunchRefusalTold(r, t.UID); return nil })
 }
 
 // giveUpRefused is `fail` for a prepared Issue whose worktree was refused: there is no claim to release.
@@ -1940,8 +2197,7 @@ func (c *crunchCall) giveUpRefused(t model.CrunchIssue, reason string) (string, 
 		if err := r.Release(t.UID, reason+": "+t.Reason, c.g.now()); err != nil {
 			return err
 		}
-		entry := r.Issue(t.UID)
-		entry.Tried, entry.LeadTold = true, true
+		r.Issue(t.UID).Tried = true
 		return nil
 	}); err != nil {
 		return "", err

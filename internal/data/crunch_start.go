@@ -68,6 +68,9 @@ func crunchProgress(run model.CrunchRun, state model.CrunchState) map[string]any
 	if run.Pause != "" {
 		progress["pause"], progress["pause_note"] = run.Pause, run.PauseNote
 	}
+	if needs := model.CrunchNeeds(run); len(needs) > 0 && state != crunchEndedState {
+		progress["waits_for"] = needs
+	}
 	return progress
 }
 
@@ -354,6 +357,9 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 					t.LeadBlock = cmp.Or(r.LeadBlock, "unrecorded")
 				}
 			}
+			if r.LeadTeammate != "" {
+				r.PastTeammates = append(r.PastTeammates, r.LeadTeammate)
+			}
 			r.LeadBlock, r.LeadAddress, r.LeadTeammate, r.LeadStarting = "", "", "", &now
 		}
 		return nil
@@ -459,7 +465,7 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 	if err == nil {
 		g.publishCrunchState(ctx, run)
 		if cmd.Stop && !crunchBusy(run) {
-			if out.Summary, out.Ended, err = g.endCrunch(ctx, run.IssueUID); err != nil {
+			if out.Summary, out.Ended, err = g.endCrunch(ctx, run.IssueUID, crunchEnd{holdUntold: true}); err != nil {
 				err = fmt.Errorf("The run is stopping, but could not be ended now: %w", err)
 			}
 		}

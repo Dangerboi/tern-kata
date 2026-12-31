@@ -314,8 +314,8 @@ func (c *crunchCall) pr() (string, error) {
 	switch {
 	case state.Status != "open":
 		return "", fmt.Errorf("%s is closed in Kata, so nothing is pushed for it", t.Ref)
-	case state.Owner != "" && state.Owner != c.run.Claimant():
-		return "", fmt.Errorf("%s is owned by %s now, so nothing is pushed for it", t.Ref, oneLine(state.Owner))
+	case crunchForeign(c.run, t, state):
+		return "", fmt.Errorf("%s is claimed by another session now (owner %s), so nothing is pushed for it", t.Ref, oneLine(state.Owner))
 	}
 	head, err := crunchPushable(c.ctx, t)
 	if err != nil {
@@ -449,7 +449,6 @@ func (c *crunchCall) pr() (string, error) {
 		if err := r.Park(t.UID, note, c.g.now()); err != nil {
 			return err
 		}
-		crunchTold(r, t.UID)
 		return nil
 	}); err != nil {
 		return "", err

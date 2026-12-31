@@ -203,7 +203,8 @@ func crunchChangedSince(ctx context.Context, dir string, before map[string]strin
 			}
 		}
 		// Each commit is a line "\x01<sha>" and then its files.
-		out, err := crunchGit(ctx, top, "log", "--no-merges", "--no-renames", "--name-only", "--pretty=format:%x01%H", old+".."+head, "--")
+		// What a remote has already is somebody's work that was pulled, as a lead pushes nothing.
+		out, err := crunchGit(ctx, top, "log", "--no-merges", "--no-renames", "--name-only", "--pretty=format:%x01%H", old+".."+head, "--not", "--remotes", "--")
 		if err != nil {
 			return nil, err
 		}

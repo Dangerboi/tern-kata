@@ -413,7 +413,7 @@ func TestStoppingACrunchRunParksItsOpenPullRequests(t *testing.T) {
 	h.open(uid)
 	runUID := h.record().IssueUID
 	h.edit(func(r *model.CrunchRun) error { return r.Stop() })
-	summary, ended, err := h.gateway.endCrunch(context.Background(), runUID)
+	summary, ended, err := h.gateway.endCrunch(context.Background(), runUID, crunchEnd{})
 	if err != nil || !ended {
 		t.Fatalf("ended %v, %v", ended, err)
 	}

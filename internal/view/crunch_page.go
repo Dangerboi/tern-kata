@@ -52,6 +52,9 @@ func crunchPage(m model.Model) tern.Element {
 		tone = ui.ToneWarning
 	}
 	children := ui.Nodes(pageHead("heading", model.CrunchPageTitle, count), toneText("state", tone, model.CrunchStateText(run)))
+	for i, line := range model.CrunchNeeds(run) {
+		children = append(children, toneText("needs"+strconv.Itoa(i), ui.ToneWarning, line))
+	}
 	if reason := m.CrunchPageRefusal(model.CrunchOwnWords); reason != "" && reason != model.CrunchNoQuestionReason && reason != model.CrunchSendingReason {
 		children = append(children, toneText("off", ui.ToneMuted, reason))
 	}

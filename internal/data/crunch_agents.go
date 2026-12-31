@@ -32,6 +32,14 @@ func crunchAgentIn(e model.AgentEntry, t model.CrunchIssue) bool {
 	return t.Worktree != "" && e.IssueUID == t.UID && e.Worktree != "" && worktree.SamePath(e.Worktree, t.Worktree)
 }
 
+// crunchAgentNamed records the name the agent e writes under, so that its claim and its close read as the run's. Every agent the
+// Issue had stays named: a replaced one may have closed it before it went.
+func crunchAgentNamed(t *model.CrunchIssue, e model.AgentEntry) {
+	if name := e.Teammate + "-" + e.Block; e.Teammate != "" && !slices.Contains(t.Teammates, name) {
+		t.Teammates = append(t.Teammates, name)
+	}
+}
+
 // crunchAgents is the running agent of each Issue of the run that has one, by the Issue's uid. Tern is asked only when
 // agents.json names an agent in one of the worktrees. A terminal missing from Tern's list is not gone by that: the drive retires
 // its entry by the rule for Team and the lead (headlessExited), and until then its agent counts as running.
@@ -172,6 +180,7 @@ func (c *crunchCall) startWorker(t model.CrunchIssue, title, checkout string, ma
 		}
 		current.Replaced = current.Replaced || c.replacing
 		current.Block, current.Launching = entry.Block, false
+		crunchAgentNamed(current, entry)
 		return nil
 	}); err != nil {
 		state, stateErr := c.g.stateDir()

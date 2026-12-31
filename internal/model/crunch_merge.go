@@ -282,12 +282,12 @@ func crunchSensitive(p string) bool {
 
 // planMerging puts each Issue whose pull request is still to be merged under Mend, when the lead has something to do, or else under
 // Waiting. It reports whether there is any, which keeps the run from being done.
-func planMerging(run *CrunchRun, plan *CrunchPlan) (merging bool) {
+func planMerging(run *CrunchRun, plan *CrunchPlan) {
 	for _, t := range run.Issues {
 		if t.Stage != CrunchMerging {
 			continue
 		}
-		merging = true
+		plan.Merging = append(plan.Merging, t.Ref)
 		if do := crunchMend(t); do != "" {
 			plan.Mend = append(plan.Mend, CrunchLeft{UID: t.UID, Ref: t.Ref, Why: do})
 			continue
@@ -298,7 +298,6 @@ func planMerging(run *CrunchRun, plan *CrunchPlan) (merging bool) {
 		}
 		plan.Waiting = append(plan.Waiting, CrunchLeft{UID: t.UID, Ref: t.Ref, Why: why})
 	}
-	return merging
 }
 
 // crunchMend says what the lead has to do for an Issue whose pull request cannot merge as it is, "" when there is nothing.

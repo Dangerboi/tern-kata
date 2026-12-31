@@ -630,7 +630,7 @@ func TestCrunchClosesAnIssueThatHadVerifyRequiredAfterTheMerge(t *testing.T) {
 	required := true
 	f.must(f.client.SetCrunchVerify(f.ctx, uid, "tester", &required))
 	waiting := f.entry(uid)
-	done, err := f.client.closeMergedCrunchPR(f.ctx, uid, "tester", "tester", waiting, "", f.gateway.now())
+	done, err := f.client.closeMergedCrunchPR(f.ctx, f.record(), waiting, "", f.gateway.now())
 	if err != nil || !done || f.state(uid).Status != "closed" {
 		t.Fatalf("%v %v", done, err)
 	}

@@ -382,3 +382,14 @@ func TestCrunchStatusPrintsTheRunAndItsPlan(t *testing.T) {
 		t.Errorf("no run: %q, %v", out, err)
 	}
 }
+
+func TestCrunchStatusSaysWhatTheRunWaitsForFromItsLead(t *testing.T) {
+	run := crunchRun(model.CrunchRunning)
+	run.Issues = []model.CrunchIssue{{UID: "x", Ref: "demo#xx00", Stage: model.CrunchClosed, Owed: model.CrunchOwesAccept}}
+	f := newCrunchFake()
+	f.runs[3] = run
+	out, err := f.run(t, "status")
+	if err != nil || !strings.Contains(out, "demo#xx00: it reads each report and runs `tern-kata crunch-lead finish <ref>`") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}

@@ -64,7 +64,7 @@ func TestEachSignOfWorkKeepsACrunchAgentUnstuck(t *testing.T) {
 		{"a change to a changed file", func() { write("one and two") }},
 		{"a commit", func() { f.work(f.issue, "draft.txt") }},
 		{"a comment", func() {
-			_, err := f.client.CommentCrunch(f.ctx, f.uid, "tester", "half way")
+			_, err := f.client.CommentCrunch(f.ctx, "run", f.uid, "tester", "half way")
 			f.must(err)
 		}},
 		{"activity", func() { f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadActivity, Agent: f.issue.Agent}) }},

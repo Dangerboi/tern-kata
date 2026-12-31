@@ -25,7 +25,7 @@ const crunchFileLimit = 256 << 10
 
 const crunchLeadUsage = "usage: tern-kata crunch-lead state|next [--json] | prepared <ref> --files <a,b> --design-file <file> [--hold <q,q>] | " +
 	"question <ref> --file <q.json> [--replaces <id>] | hold <ref> --for <q,q> | asked | answer <id> --text <text>|--recommended | " +
-	"start <ref> [--closes agent|run] [--confirmer <name>] [--again] [--brief-file <file>] | finish <ref> --commit <sha> [--test <command>]... | " +
+	"start <ref> [--closes agent|run] [--confirmer <name>] [--again] [--brief-file <file>] | finish <ref> [--commit <sha>] [--test <command>]... | " +
 	"pr <ref> --title <title> --body-file <file> | fail <ref> --reason <word> --message <text> | hand-over <ref> --message <text> | provider-error --status <n> --message <text> [--agent <name>] | " +
 	"recover <ref> | activity --agent <name> [--running]"
 
@@ -47,7 +47,7 @@ var crunchLeadForms = []crunchLeadForm{
 	{model.CrunchLeadAsked, "", nil, nil},
 	{model.CrunchLeadAnswer, "<id>", nil, []string{"text", "recommended"}},                        // one of the two
 	{model.CrunchLeadStart, "<ref>", nil, []string{"closes", "confirmer", "again", "brief-file"}}, // work set aside keeps its closer
-	{model.CrunchLeadFinish, "<ref>", []string{"commit"}, []string{"test"}},
+	{model.CrunchLeadFinish, "<ref>", nil, []string{"commit", "test"}},                            // a close that waits to be accepted names no commit
 	{model.CrunchLeadPR, "<ref>", []string{"title", "body-file"}, nil},
 	{model.CrunchLeadFail, "<ref>", []string{"reason", "message"}, nil},
 	{model.CrunchLeadHandOver, "<ref>", []string{"message"}, nil},
@@ -224,6 +224,8 @@ func planCrunchLead(args []string, lookup func(string) (string, bool)) (LaunchPl
 			call.Agent = call.Worker
 		}
 	}
+	// tern-kata's omp extension sets it for the lead's shell, as kata reads it.
+	call.Session, _ = lookup("KATA_TRANSCRIPT_SESSION_ID")
 	return plan, nil
 }
 
