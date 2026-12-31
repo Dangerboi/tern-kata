@@ -25,7 +25,7 @@ const crunchFileLimit = 256 << 10
 
 const crunchLeadUsage = "usage: tern-kata crunch-lead state|next [--json] | prepared <ref> --files <a,b> --design-file <file> [--hold <q,q>] | " +
 	"question <ref> --file <q.json> [--replaces <id>] | hold <ref> --for <q,q> | asked | answer <id> --text <text>|--recommended | " +
-	"start <ref> [--closes agent|run] [--confirmer <name>] [--brief-file <file>] | finish <ref> --commit <sha> [--test <command>]... | " +
+	"start <ref> [--closes agent|run] [--confirmer <name>] [--again] [--brief-file <file>] | finish <ref> --commit <sha> [--test <command>]... | " +
 	"pr <ref> --title <title> --body-file <file> | fail <ref> --reason <word> --message <text> | hand-over <ref> --message <text> | provider-error --status <n> --message <text> [--agent <name>] | " +
 	"recover <ref> | activity --agent <name> [--running]"
 
@@ -45,8 +45,8 @@ var crunchLeadForms = []crunchLeadForm{
 	{model.CrunchLeadQuestion, "<ref>", []string{"file"}, []string{"replaces"}},
 	{model.CrunchLeadHold, "<ref>", []string{"for"}, nil},
 	{model.CrunchLeadAsked, "", nil, nil},
-	{model.CrunchLeadAnswer, "<id>", nil, []string{"text", "recommended"}},               // one of the two
-	{model.CrunchLeadStart, "<ref>", nil, []string{"closes", "confirmer", "brief-file"}}, // work set aside keeps its closer
+	{model.CrunchLeadAnswer, "<id>", nil, []string{"text", "recommended"}},                        // one of the two
+	{model.CrunchLeadStart, "<ref>", nil, []string{"closes", "confirmer", "again", "brief-file"}}, // work set aside keeps its closer
 	{model.CrunchLeadFinish, "<ref>", []string{"commit"}, []string{"test"}},
 	{model.CrunchLeadPR, "<ref>", []string{"title", "body-file"}, nil},
 	{model.CrunchLeadFail, "<ref>", []string{"reason", "message"}, nil},
@@ -69,6 +69,7 @@ var crunchLeadFlags = []tableFlag{
 	{"recommended", false, "the answer was the recommended one", func(p *LaunchPlan, _ string) { p.Lead.Call.Recommended = true }},
 	{"closes", true, "who closes the Issue: agent or run", func(p *LaunchPlan, v string) { p.Lead.Closes = v }},
 	{"confirmer", true, "who confirms the work when the lead does it itself", func(p *LaunchPlan, v string) { p.Lead.Call.Confirmer = v }},
+	{"again", false, "redo the start of an Issue being worked and print its brief", func(p *LaunchPlan, _ string) { p.Lead.Call.Again = true }},
 	{"brief-file", true, "the task of the Issue's agent in a run with full agents, - for standard input", func(p *LaunchPlan, v string) { p.Lead.BriefFile = v }},
 	{"commit", true, "the finished commit", func(p *LaunchPlan, v string) { p.Lead.Call.Commit = v }},
 	{"test", true, "a test that passed; may be given again", func(p *LaunchPlan, v string) { p.Lead.Call.Tests = append(p.Lead.Call.Tests, v) }},
@@ -279,7 +280,7 @@ func runCrunchLead(plan LaunchPlan, workspace string, stdin io.Reader, send func
 	if call.RunUID == "" {
 		return subcommandError{fmt.Errorf("tern-kata crunch-lead is only for a Crunch run's lead: %s is not set", crunchRunEnv)}
 	}
-	call.Workspace = workspace
+	call.Workspace, call.JSON = workspace, plan.JSON
 	if lead.DesignFile != "" {
 		design, err := readCrunchFile("--design-file", lead.DesignFile, stdin)
 		if err != nil {

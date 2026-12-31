@@ -165,7 +165,16 @@ func (c *crunchCall) recover() (string, error) {
 		}
 		return fmt.Sprintf("This is the one recovery of %s. Its agent no longer runs: run %s.\n", t.Ref, anew), nil
 	}
-	_, brief, _ := strings.Cut(crunchBrief(c.run, t, t.Worktree), "\n")
+	// `verify.required` may be from before the run, which the brief has to tell all the same.
+	var state CrunchIssueState
+	if err := c.kata(func(ctx context.Context, k *Client) (err error) {
+		state, err = k.ReadCrunchIssue(ctx, t.UID)
+		return err
+	}); err != nil {
+		return "", err
+	}
+	verify := c.run.Flags.Verify || state.VerifyRequired != nil && *state.VerifyRequired
+	_, brief, _ := strings.Cut(crunchBrief(c.run, t, t.Worktree, verify, t.Reopened), "\n")
 	return fmt.Sprintf("This is the one recovery of %s. If `history://%s` shows its subagent alive, tell it to go on (write `agent://%s`). "+
 		"If it is gone or does not answer, stop it and start a new background subagent in the same worktree, which goes on from the commits and changes there:\n\n%s",
 		t.Ref, t.Agent, t.Agent, brief), nil

@@ -38,8 +38,10 @@ func TestEachCrunchMoveLeavesOnlyItsStages(t *testing.T) {
 		"begin":     {[]CrunchStage{CrunchClaiming, CrunchAside}, func(r *CrunchRun) error { return r.Begin("a", CrunchBegin{}, crunchNow) }, CrunchWorking},
 		"close":     {held, func(r *CrunchRun) error { return r.Close("a", "c1", crunchNow) }, CrunchClosed},
 		"hand over": {held, func(r *CrunchRun) error { return r.HandOver("a", "why", "c1", true, crunchNow) }, CrunchHanded},
-		"pass":      {held, func(r *CrunchRun) error { return r.Pass("a", crunchNow) }, CrunchPassed},
+		"pass":      {append([]CrunchStage{CrunchPrepared}, held...), func(r *CrunchRun) error { return r.Pass("a", crunchNow) }, CrunchPassed},
 		"fail":      {held, func(r *CrunchRun) error { _, err := r.Fail("a", "tests", "", crunchNow); return err }, CrunchSkipped},
+		"put back":  {[]CrunchStage{CrunchClaiming, CrunchWorking}, func(r *CrunchRun) error { return r.PutBack("a") }, CrunchPrepared},
+		"reopen":    {append([]CrunchStage{CrunchClosed}, held...), func(r *CrunchRun) error { return r.Reopen("a", "why") }, CrunchWorking},
 		"hold":      {[]CrunchStage{CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside}, func(r *CrunchRun) error { return r.Hold("a", nil) }, ""},
 		"question": {[]CrunchStage{"", CrunchPrepared, CrunchWorking, CrunchAside}, func(r *CrunchRun) error {
 			_, err := r.AddQuestion(CrunchQuestion{IssueUID: "a"})
@@ -355,5 +357,42 @@ func TestAReleasedIssueIsSkippedWithoutCountingAsAFailure(t *testing.T) {
 	}
 	if err := r.Release("a", "again", now); err == nil {
 		t.Error("releasing an ended issue was allowed")
+	}
+}
+
+func TestAClaimChecksAgainWhatMayHaveBeenRecordedSinceThePlan(t *testing.T) {
+	for name, change := range map[string]func(r *CrunchRun){
+		"a question about it": func(r *CrunchRun) {
+			r.Questions = []CrunchQuestion{{ID: "Q1", IssueUID: "a", State: CrunchWaiting}}
+		},
+		"held for a question": func(r *CrunchRun) {
+			r.Questions = []CrunchQuestion{{ID: "Q1", IssueUID: "b", State: CrunchUnanswered}}
+			r.Issues[0].HeldFor = []string{"Q1"}
+		},
+		"as many at once as allowed": func(r *CrunchRun) {
+			r.Flags.Parallel = 1
+			r.Issues = append(r.Issues, CrunchIssue{UID: "b", Stage: CrunchWorking})
+		},
+		"the limit taken by a claim under way": func(r *CrunchRun) {
+			r.Flags.Limit = 2
+			r.Started = 1
+			r.Issues = append(r.Issues, CrunchIssue{UID: "b", Stage: CrunchClaiming})
+		},
+	} {
+		r := crunchRunAt(CrunchPrepared)
+		change(r)
+		if err := r.Claim("a"); !isMoveError(err) || r.Issue("a").Stage != CrunchPrepared {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestPuttingAnUntouchedIssueBackGivesItsPlaceUnderTheLimitBack(t *testing.T) {
+	r := crunchRunAt(CrunchClaiming)
+	if err := r.Begin("a", CrunchBegin{Worktree: "tree"}, crunchNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.PutBack("a"); err != nil || r.Started != 0 || r.Issue("a").StartedAt != nil || r.Issue("a").Tried {
+		t.Fatalf("put back: %v, started %d, %+v", err, r.Started, r.Issue("a"))
 	}
 }

@@ -108,7 +108,7 @@ func (g *Gateway) lookAtCrunchPR(ctx context.Context, path string, run model.Cru
 	}
 	switch {
 	case pr.State == "MERGED":
-		return false, g.finishMergedCrunchPR(ctx, path, run, t)
+		return false, g.finishMergedCrunchPR(ctx, path, run, t, pr.MergeCommit)
 	case pr.State == "CLOSED":
 		return false, g.handClosedCrunchPR(ctx, path, run, t)
 	case t.Stage == model.CrunchParked:
@@ -246,7 +246,9 @@ func (g *Gateway) mergeCrunchPR(ctx context.Context, path string, run model.Crun
 
 	refusal := g.ghMergePR(ctx, run.Checkout, t.PR.Repo, t.PR.Number, repo.Methods[0], t.PR.Head)
 	if refusal == nil {
-		return true, g.finishMergedCrunchPR(ctx, path, run, t)
+		// Only the pull request says which commit GitHub made of it; without the answer no mark is left.
+		done, _ := g.ghPR(ctx, run.Checkout, t.PR.Repo, t.PR.Number)
+		return true, g.finishMergedCrunchPR(ctx, path, run, t, done.MergeCommit)
 	}
 	// An answer can be lost after GitHub merged, and a refusal can be about what changed since the read.
 	after, err := g.ghPR(ctx, run.Checkout, t.PR.Repo, t.PR.Number)
@@ -254,7 +256,7 @@ func (g *Gateway) mergeCrunchPR(ctx context.Context, path string, run model.Crun
 	case err != nil:
 		return false, crunchGitHubError{err}
 	case after.State == "MERGED":
-		return true, g.finishMergedCrunchPR(ctx, path, run, t)
+		return true, g.finishMergedCrunchPR(ctx, path, run, t, after.MergeCommit)
 	case errors.Is(refusal, context.DeadlineExceeded) || strings.Contains(refusal.Error(), "HTTP 5"):
 		return false, crunchGitHubError{refusal}
 	// The next look reads what there is now and says what to do about it.
@@ -274,19 +276,20 @@ func (g *Gateway) mergeCrunchPR(ctx context.Context, path string, run model.Crun
 
 // finishMergedCrunchPR closes the Issue of a merged pull request. The base is fetched first: once Kata says closed, its
 // dependents start, and they have to start from a base that has this work.
-func (g *Gateway) finishMergedCrunchPR(ctx context.Context, path string, run model.CrunchRun, t model.CrunchIssue) error {
+func (g *Gateway) finishMergedCrunchPR(ctx context.Context, path string, run model.CrunchRun, t model.CrunchIssue, mergeCommit string) error {
 	if err := g.fetchCrunchBase(ctx, run.Checkout, run.BaseRemote, run.BaseBranch); err != nil {
 		return crunchGitHubError{err}
 	}
 	var done bool
 	var refused error
+	now := g.now().UTC().Truncate(time.Second)
 	if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 		var err error
-		done, err = c.closeMergedCrunchPR(ctx, t.UID, run.Actor, t.PR.URL)
+		done, err = c.closeMergedCrunchPR(ctx, t.UID, run.Actor, run.Claimant(), t, mergeCommit, now)
 		if err != nil && ctx.Err() == nil && !DaemonUnreachable(err) && !unreachable(err) {
 			// Kata will not close it (it wants a confirmation, say), which trying again does not change.
 			refused = err
-			done, err = false, c.HandOverCrunchIssue(ctx, t.UID, run.Actor,
+			done, err = false, c.HandOverCrunchIssue(ctx, t.UID, run.Claimant(),
 				fmt.Sprintf("Its pull request is merged, but Kata would not close it: %s. %s", model.Reason(refused), t.PR.URL))
 		}
 		return err
@@ -296,7 +299,6 @@ func (g *Gateway) finishMergedCrunchPR(ctx context.Context, path string, run mod
 	if !done && refused == nil {
 		return nil
 	}
-	now := g.now().UTC().Truncate(time.Second)
 	_, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
 		entry := r.Issue(t.UID)
 		if entry == nil || entry.Stage != model.CrunchMerging && entry.Stage != model.CrunchParked {
@@ -317,8 +319,11 @@ func (g *Gateway) finishMergedCrunchPR(ctx context.Context, path string, run mod
 }
 
 // closeMergedCrunchPR closes uid with its merged pull request as evidence and takes off what handed it over or held it open.
-// done is false, with nothing written, while the Issue is another actor's. Calling it again is harmless.
-func (c *Client) closeMergedCrunchPR(ctx context.Context, uid, actor, url string) (done bool, err error) {
+// done is false, with nothing written, while the Issue is another actor's: claimant is the one whose claim is the run's own. The
+// finished mark stays, as closed, on the commit GitHub put into the base, so that a checkout that lacks it still knows to wait; a
+// squash or a rebase leaves the branch's own commit out for good. Calling it again is harmless.
+func (c *Client) closeMergedCrunchPR(ctx context.Context, uid, actor, claimant string, t model.CrunchIssue, mergeCommit string, at time.Time) (done bool, err error) {
+	url := t.PR.URL
 	shown, err := c.crunchShow(ctx, uid)
 	if _, gone := errors.AsType[errNoSuchIssue](err); gone {
 		return true, nil
@@ -327,7 +332,7 @@ func (c *Client) closeMergedCrunchPR(ctx context.Context, uid, actor, url string
 		return false, err
 	}
 	if shown.Issue.Status == "open" {
-		if owner := derefString(shown.Issue.Owner); owner != "" && owner != actor {
+		if owner := derefString(shown.Issue.Owner); owner != "" && owner != claimant {
 			return false, nil
 		}
 		if err := c.CloseCrunchIssue(ctx, uid, actor, []model.CloseEvidence{{Kind: model.EvidencePR, Value: url}}); err != nil {
@@ -336,8 +341,11 @@ func (c *Client) closeMergedCrunchPR(ctx context.Context, uid, actor, url string
 	} else if derefString(shown.Issue.ClosedReason) != string(model.ReasonDone) {
 		return true, nil
 	}
-	if err := c.patchCrunch(ctx, uid, actor, map[string]any{model.WorkPRStateKey: "merged",
-		crunchFinishedKey: nil, model.WorkAttentionKey: nil, model.WorkAttentionMsgKey: nil}); err != nil {
+	patch := map[string]any{model.WorkPRStateKey: "merged", crunchFinishedKey: nil, model.WorkAttentionKey: nil, model.WorkAttentionMsgKey: nil}
+	if mergeCommit != "" {
+		patch[crunchFinishedKey] = CrunchMark{Commit: mergeCommit, Branch: t.Branch, Checkout: t.Checkout, At: at, Closed: true}
+	}
+	if err := c.patchCrunch(ctx, uid, actor, patch); err != nil {
 		return false, err
 	}
 	if _, _, err := c.updateLabels(ctx, shown.Issue.ProjectID, uid, actor, nil, []string{needsReviewLabel}); err != nil {
@@ -353,7 +361,7 @@ func (g *Gateway) onOpenCrunchIssue(ctx context.Context, run model.CrunchRun, ui
 		if _, gone := errors.AsType[errNoSuchIssue](err); gone {
 			return nil
 		}
-		if err != nil || state.Status != "open" || state.Owner != "" && state.Owner != run.Actor {
+		if err != nil || state.Status != "open" || state.Owner != "" && state.Owner != run.Claimant() {
 			return err
 		}
 		return write(ctx, c)
@@ -367,7 +375,7 @@ func (g *Gateway) handClosedCrunchPR(ctx context.Context, path string, run model
 		if err := c.patchCrunch(ctx, t.UID, run.Actor, map[string]any{model.WorkPRStateKey: "closed"}); err != nil {
 			return err
 		}
-		return c.HandOverCrunchIssue(ctx, t.UID, run.Actor, fmt.Sprintf("The Crunch run stopped here: %s without being merged. %s Branch %s in %s.",
+		return c.HandOverCrunchIssue(ctx, t.UID, run.Claimant(), fmt.Sprintf("The Crunch run stopped here: %s without being merged. %s Branch %s in %s.",
 			reason, t.PR.URL, t.Branch, t.Worktree))
 	}); err != nil {
 		return err
@@ -391,9 +399,9 @@ func (g *Gateway) handClosedCrunchPR(ctx context.Context, path string, run model
 func (g *Gateway) parkCrunchPR(ctx context.Context, path string, run model.CrunchRun, t model.CrunchIssue, note, message string) error {
 	if err := g.onOpenCrunchIssue(ctx, run, t.UID, func(ctx context.Context, c *Client) error {
 		if message != "" {
-			return c.HandOverCrunchIssue(ctx, t.UID, run.Actor, message)
+			return c.HandOverCrunchIssue(ctx, t.UID, run.Claimant(), message)
 		}
-		return c.ReleaseCrunchIssue(ctx, t.UID, run.Actor)
+		return c.ReleaseCrunchIssue(ctx, t.UID, run.Claimant())
 	}); err != nil {
 		return err
 	}

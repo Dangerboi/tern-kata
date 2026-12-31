@@ -231,7 +231,8 @@ func startCrunch(plan LaunchPlan, project model.Project, resume bool, workspace 
 		}
 	}
 	b.WriteString(".\n")
-	b.WriteString("Without --pr, finished work stays on its branch, and Issues that wait for it do not start until it is merged.\n")
+	b.WriteString("It pushes nothing and opens no pull request: finished work stays on its branch, and Issues that wait for it do not start until it is merged.\n")
+	b.WriteString("Where this repository's rules do not count a local commit as done, the work is handed to you with its branch, and the run closes only Issues that need no new work.\n")
 	b.WriteString("Follow it with `tern-kata crunch status`; `tern-kata crunch pause` or `tern-kata crunch stop` holds or ends it.\n")
 	if started.Note != "" {
 		fmt.Fprintf(&b, "Note: %s\n", model.NoteSentence(started.Note))
@@ -292,6 +293,7 @@ var crunchPauseWords = map[model.CrunchPause]string{
 	model.CrunchPauseModel:       "the agent's model is not available",
 	model.CrunchPauseKata:        "kata could not be reached",
 	model.CrunchPauseGitHub:      "GitHub could not be reached",
+	model.CrunchPauseCheckout:    "no worktree can be made from the checkout",
 	model.CrunchPauseSameFailure: "several Issues in a row failed for the same reason",
 }
 
@@ -368,6 +370,9 @@ func writeCrunchPlan(b *strings.Builder, plan model.CrunchPlan, questions []mode
 				priority = "P" + strconv.Itoa(*c.Priority)
 			}
 			lines[i] = crunchLine(c.Ref + " " + priority + " " + c.Title)
+			if settle := model.CrunchToSettle(c.Labels); settle != "" {
+				lines[i] += " (" + settle + ")"
+			}
 		}
 		return lines
 	}
@@ -392,6 +397,7 @@ func writeCrunchPlan(b *strings.Builder, plan model.CrunchPlan, questions []mode
 	writeCrunchList(b, "To mend", left(plan.Mend))
 	writeCrunchList(b, "To start", candidates(plan.Start))
 	writeCrunchList(b, "To prepare", candidates(plan.Prepare))
+	writeCrunchList(b, "Designs to check", candidates(plan.Check))
 	writeCrunchList(b, "To ask you", ask)
 	writeCrunchList(b, "Merged, to close", candidates(plan.Close))
 	writeCrunchList(b, "Waiting", left(plan.Waiting))
@@ -414,6 +420,7 @@ type crunchCandidateJSON struct {
 
 type crunchPlanJSON struct {
 	Prepare    []crunchCandidateJSON `json:"prepare"`
+	Check      []crunchCandidateJSON `json:"check"`
 	Start      []crunchCandidateJSON `json:"start"`
 	Ask        []string              `json:"ask"`
 	Holds      map[string][]string   `json:"holds"`
@@ -442,7 +449,7 @@ func writeCrunchJSON(out io.Writer, run *model.CrunchRun, plan model.CrunchPlan)
 		Run  *model.CrunchRun `json:"run"`
 		Plan crunchPlanJSON   `json:"plan"`
 	}{run, crunchPlanJSON{
-		Prepare: candidates(plan.Prepare), Start: candidates(plan.Start), Ask: append([]string{}, plan.Ask...), Holds: holds,
+		Prepare: candidates(plan.Prepare), Check: candidates(plan.Check), Start: candidates(plan.Start), Ask: append([]string{}, plan.Ask...), Holds: holds,
 		Close: candidates(plan.Close), Working: append([]string{}, plan.Working...), Waiting: append([]model.CrunchLeft{}, plan.Waiting...),
 		LeftOut: append([]model.CrunchLeft{}, plan.LeftOut...), BelowFloor: plan.BelowFloor, Done: plan.Done,
 	}})

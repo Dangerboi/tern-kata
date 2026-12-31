@@ -16,6 +16,12 @@ import (
 // first, so that of two answers only the first is written on the Issue and the second is told what that one was; a comment that
 // cannot be written puts the question back.
 func (g *Gateway) settleCrunchAnswer(ctx context.Context, file, workspace, runUID, id, text string) (model.CrunchQuestion, model.CrunchRun, error) {
+	// A `question` that replaces this one must not be half saved meanwhile.
+	unlock, err := lockCrunchQuestions(file)
+	if err != nil {
+		return model.CrunchQuestion{}, model.CrunchRun{}, err
+	}
+	defer unlock()
 	var held []string
 	run, err := UpdateCrunchRun(file, runUID, func(r *model.CrunchRun) error {
 		held = held[:0]

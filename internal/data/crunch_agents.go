@@ -119,11 +119,11 @@ func (c *crunchCall) stopAgentNote(t model.CrunchIssue) string {
 
 // startWorker starts the agent of the Issue t in the worktree the run made, through the code `tern-kata start` uses, and saves its
 // block. mayRun says that it failed and an agent may run all the same, so nothing it works with may be taken back.
-func (c *crunchCall) startWorker(t model.CrunchIssue, title, checkout string, made worktree.Result) (text string, mayRun bool, err error) {
+func (c *crunchCall) startWorker(t model.CrunchIssue, title, checkout string, made worktree.Result, verify bool, refused string) (text string, mayRun bool, err error) {
 	started := c.g.startAgent(c.ctx, model.StartAgent{Placement: model.AgentBackground, IssueUID: t.UID, IssueRef: t.Ref, IssueTitle: title,
 		ProjectID: c.run.ProjectID, ProjectName: c.run.Project, Workspace: checkout, WorkBranch: made.Branch, Actor: c.run.Actor,
 		Coordinator: c.run.LeadAddress, Worker: &model.CrunchWorker{RunUID: c.run.IssueUID, Name: t.Agent, Brief: c.cmd.Brief,
-			Lines: crunchBriefLines(c.run, t, made.StartDir), LeadAddress: c.run.LeadAddress, Worktree: made}})
+			Lines: crunchBriefLines(c.run, t, made.StartDir, verify, refused), LeadAddress: c.run.LeadAddress, Worktree: made}})
 	if err := started.Err; err != nil {
 		if agentMayRun(c.ctx, err) {
 			return "", true, fmt.Errorf("the start of the agent for %s failed and it may run all the same: close its terminal, then run `%s next`: %w", t.Ref, crunchLeadCmd, err)
@@ -149,17 +149,17 @@ func (c *crunchCall) startWorker(t model.CrunchIssue, title, checkout string, ma
 	if started.Note != "" {
 		fmt.Fprintf(&b, "Note: %s\n", started.Note)
 	}
-	b.WriteString(crunchConfirmLine(c.run, t))
+	b.WriteString(crunchConfirmLine(t, verify))
 	return b.String(), false, nil
 }
 
 // workerGoesOn answers the start of an Issue set aside whose agent still runs: it gets the answer by message, and no second one.
-func crunchWorkerGoesOn(run model.CrunchRun, t model.CrunchIssue, e model.AgentEntry) string {
+func crunchWorkerGoesOn(run model.CrunchRun, t model.CrunchIssue, e model.AgentEntry, verify bool) string {
 	text := fmt.Sprintf("%s goes on. Its agent still runs (%s): send it what the person decided.\n", t.Ref, crunchAgentWhere(e))
 	if decided := crunchDecided(run, t.UID); decided != "" {
 		text += decided
 	}
-	return text + crunchConfirmLine(run, t)
+	return text + crunchConfirmLine(t, verify)
 }
 
 // crunchWorkerPrompt is the first message of the agent a run starts for one Issue. sender and messageFrom are as in AgentPrompt.

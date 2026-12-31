@@ -218,8 +218,8 @@ func startCrunchBranch(ctx context.Context, dir, from string, run model.CrunchRu
 
 // finishForPR takes the finished commit of a run with --pr: confirmed under --verify, then saved. Nothing is pushed; the lead
 // does the repository's own review and gate steps first and then runs `pr`.
-func (c *crunchCall) finishForPR(t model.CrunchIssue, sha string) (string, error) {
-	if c.run.Flags.Verify {
+func (c *crunchCall) finishForPR(t model.CrunchIssue, sha string, verify bool) (string, error) {
+	if verify {
 		var why string
 		if err := c.kata(func(ctx context.Context, k *Client) error {
 			shown, err := k.crunchShow(ctx, t.UID)
@@ -240,17 +240,6 @@ func (c *crunchCall) finishForPR(t model.CrunchIssue, sha string) (string, error
 	}
 	return fmt.Sprintf("%s is finished at commit %s. Now do the repository's own review and gate steps in %s, commit what they ask for there, and then run `%s pr %s --title \"<title>\" --body-file <file>`.\n",
 		t.Ref, sha, codeSpan(t.Worktree), crunchLeadCmd, t.Ref), nil
-}
-
-// reopenForPR takes back a close as done that an agent made: in a run with --pr the work is done when its pull request is merged.
-func (c *crunchCall) reopenForPR(t model.CrunchIssue) error {
-	return c.kata(func(ctx context.Context, k *Client) error {
-		if err := k.ReopenCrunchIssue(ctx, t.UID, c.run.Actor); err != nil {
-			return err
-		}
-		_, _, err := k.ClaimCrunchIssue(ctx, t.UID, c.run.Actor)
-		return err
-	})
 }
 
 // pr pushes the finished branch and opens its pull request, or takes the open one there is. In a run that merges, the Issue then
@@ -284,10 +273,16 @@ func (c *crunchCall) pr() (string, error) {
 	}); err != nil {
 		return "", err
 	}
+	if crunchClosedDone(state) {
+		var passed string
+		if state, passed, err = c.overruleClose(t, state); err != nil || passed != "" {
+			return passed, err
+		}
+	}
 	switch {
 	case state.Status != "open":
 		return "", fmt.Errorf("%s is closed in Kata, so nothing is pushed for it", t.Ref)
-	case state.Owner != "" && state.Owner != c.run.Actor:
+	case state.Owner != "" && state.Owner != c.run.Claimant():
 		return "", fmt.Errorf("%s is owned by %s now, so nothing is pushed for it", t.Ref, oneLine(state.Owner))
 	}
 	head, err := crunchPushable(c.ctx, t)
@@ -347,7 +342,7 @@ func (c *crunchCall) pr() (string, error) {
 		if merging {
 			return nil
 		}
-		return k.ReleaseCrunchIssue(ctx, t.UID, c.run.Actor)
+		return k.ReleaseCrunchIssue(ctx, t.UID, c.run.Claimant())
 	}); err != nil {
 		return "", err
 	}

@@ -280,7 +280,7 @@ func TestCrunchInAnUnboundFolderSendsNothing(t *testing.T) {
 func crunchSamplePlan() model.CrunchPlan {
 	one := 1
 	return model.CrunchPlan{
-		Prepare:    []model.CrunchCandidate{{UID: "a", Ref: "demo#aa11", Title: "First\n  demo#zz99 P0 forged", Priority: &one}, {UID: "b", Ref: "demo#bb22", Title: "Second"}},
+		Prepare:    []model.CrunchCandidate{{UID: "a", Ref: "demo#aa11", Title: "First\n  demo#zz99 P0 forged", Priority: &one}, {UID: "b", Ref: "demo#bb22", Title: "Second", Labels: []string{"ui", "needs-exploration"}}},
 		Waiting:    []model.CrunchLeft{{UID: "c", Ref: "demo#cc33", Why: "waits for demo#aa11"}},
 		LeftOut:    []model.CrunchLeft{{UID: "d", Ref: "demo#dd44", Why: "owned by sam"}},
 		BelowFloor: 2,
@@ -298,7 +298,7 @@ func TestCrunchDryRunPrintsThePlanAndStartsNothing(t *testing.T) {
 		t.Fatalf("sent %+v", f.sent)
 	}
 	want := "Dry run in demo: nothing was started.\n" +
-		"To prepare:\n  demo#aa11 P1 First demo#zz99 P0 forged\n  demo#bb22 -- Second\n" +
+		"To prepare:\n  demo#aa11 P1 First demo#zz99 P0 forged\n  demo#bb22 -- Second (to settle: needs-exploration)\n" +
 		"Waiting:\n  demo#cc33: waits for demo#aa11\n" +
 		"Left out:\n  demo#dd44: owned by sam\n" +
 		"2 below the priority floor.\n"

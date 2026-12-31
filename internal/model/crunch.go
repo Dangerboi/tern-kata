@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -33,6 +34,7 @@ const (
 	CrunchPauseLogin       CrunchPause = "agent_login"
 	CrunchPauseModel       CrunchPause = "agent_model"
 	CrunchPauseKata        CrunchPause = "kata_outage"
+	CrunchPauseCheckout    CrunchPause = "checkout"
 	CrunchPauseSameFailure CrunchPause = "same_failure"
 	CrunchPauseGitHub      CrunchPause = "github_outage"
 )
@@ -154,8 +156,22 @@ type CrunchIssue struct {
 	Block     string     `json:"block,omitempty"`
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	// StartSign is renewed by a `start` while it runs; a claim whose sign is old was left by one that died.
+	StartSign *time.Time `json:"start_sign,omitempty"`
+	// Reopened says why the close of the Issue was refused and it was reopened.
+	Reopened string `json:"reopened,omitempty"`
+	// DesignCheck is the comment of the second agent's check of the design under `--verify`.
+	DesignCheck string `json:"design_check,omitempty"`
 
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// CrunchPublished is what was last written on the run's Issue about its progress, and when.
+type CrunchPublished struct {
+	At    time.Time   `json:"at"`
+	State CrunchState `json:"state"`
+	Pause CrunchPause `json:"pause,omitempty"`
+	Body  string      `json:"body"`
 }
 
 // CrunchForm is one form of questions for the person: their ids, and whether nothing else could start when it was shown.
@@ -249,13 +265,21 @@ type CrunchRaise struct {
 	From     string `json:"from"`
 }
 
+// Claimant is the actor the run claims its Issues as: the lead's, so that what works beside it in the lead's session, such as
+// kata-plugin, sees the claims as the lead's own and can pass them on to its subagents.
+func (r CrunchRun) Claimant() string {
+	return cmp.Or(r.LeadActor, r.Actor)
+}
+
 // CrunchRun is one record of crunch.json.
 type CrunchRun struct {
-	IssueUID  string      `json:"issue_uid"`
-	IssueRef  string      `json:"issue_ref"`
-	ProjectID int64       `json:"project_id"`
-	Project   string      `json:"project"`
-	Actor     string      `json:"actor"`
+	IssueUID  string `json:"issue_uid"`
+	IssueRef  string `json:"issue_ref"`
+	ProjectID int64  `json:"project_id"`
+	Project   string `json:"project"`
+	Actor     string `json:"actor"`
+	// LeadActor is the actor the lead and its subagents write as, when agent.toml gives them one; see Claimant.
+	LeadActor string      `json:"lead_actor,omitempty"`
 	Flags     CrunchFlags `json:"flags"`
 	State     CrunchState `json:"state"`
 	Pause     CrunchPause `json:"pause,omitempty"`
@@ -267,6 +291,13 @@ type CrunchRun struct {
 	// Checkout is the folder the lead works in; CheckoutBefore maps each file that had changes there at the start to its content hash.
 	Checkout       string            `json:"checkout,omitempty"`
 	CheckoutBefore map[string]string `json:"checkout_before,omitempty"`
+	// CheckoutUnread says the checkout could not be read at the start, so what changed since cannot be told.
+	CheckoutUnread bool `json:"checkout_unread,omitempty"`
+	// LeadStarting is set while a lead is being started; meanwhile a resume starts none.
+	LeadStarting *time.Time `json:"lead_starting,omitempty"`
+	// Stopped says that the person stopped the run.
+	Stopped   bool             `json:"stopped,omitempty"`
+	Published *CrunchPublished `json:"published,omitempty"`
 
 	Issues    []CrunchIssue    `json:"issues,omitempty"`
 	Questions []CrunchQuestion `json:"questions,omitempty"`
@@ -382,8 +413,14 @@ type CrunchCandidate struct {
 	Merged       bool
 	ChangesAsked bool
 	PRURL        string
+	// Unreadable says why the run cannot read enough of the Issue to take it, "" when it can.
+	Unreadable string
+	// ClosedBlockers are those of BlockedBy that are closed.
+	ClosedBlockers []string
 	// Unmerged are the refs of its closed blockers whose finished work is not merged, so work on it would start without their code.
 	Unmerged []string
+	// UnmergedChildren are the refs of its children closed as done whose finished work is not merged.
+	UnmergedChildren []string
 	// RunIssue marks a Crunch run's own Issue, Plan one the todo mirror made, InTeam a child of a parent with a Team here.
 	RunIssue bool
 	Plan     bool
@@ -406,7 +443,9 @@ type CrunchPlan struct {
 	Ask   []string            `json:"ask,omitempty"`
 	Holds map[string][]string `json:"holds,omitempty"`
 	// Close are Issues of earlier runs whose finished work has been merged since.
-	Close   []CrunchCandidate `json:"close,omitempty"`
+	Close []CrunchCandidate `json:"close,omitempty"`
+	// Check are Issues whose design waits for a second agent's check.
+	Check   []CrunchCandidate `json:"check,omitempty"`
 	Working []string          `json:"working,omitempty"`
 	Waiting []CrunchLeft      `json:"waiting,omitempty"`
 	LeftOut []CrunchLeft      `json:"left_out,omitempty"`

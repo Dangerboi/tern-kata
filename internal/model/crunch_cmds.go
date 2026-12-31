@@ -145,6 +145,8 @@ type CrunchLeadCall struct {
 	Worker string
 	// Running says that a tool call of the agent has been going on for a while.
 	Running bool
+	// Again redoes a `start` of an Issue being worked; JSON says the answer is read as data, which carries no words.
+	Again, JSON bool
 }
 
 func (CrunchLeadCall) cmd() {}
