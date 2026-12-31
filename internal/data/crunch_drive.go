@@ -576,6 +576,11 @@ func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.Cru
 	if err != nil {
 		return "", err
 	}
+	if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
+		return c.handBackReopened(ctx, &run)
+	}); err != nil {
+		return "", err
+	}
 	summary := model.CrunchSummary(run, model.PlanCrunch(run, issues))
 	why := "The Crunch run ended with no Issue left that it can work on."
 	if run.Stopped {
@@ -606,4 +611,36 @@ func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.Cru
 		return c.CloseCrunchIssue(ctx, run.IssueUID, run.Actor, []model.CloseEvidence{{Kind: model.EvidenceExternal, Value: why}})
 	})
 	return summary, err
+}
+
+// handBackReopened hands to the person each Issue the run lists as closed and that is open again, so that the summary does not call
+// it closed and no claim of the run stays on it. An Issue another actor took is left as it is.
+func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun) error {
+	for i := range run.Issues {
+		t := &run.Issues[i]
+		if t.Stage != model.CrunchClosed {
+			continue
+		}
+		state, err := c.ReadCrunchIssue(ctx, t.UID)
+		if _, gone := errors.AsType[errNoSuchIssue](err); gone {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if state.Status != "open" {
+			continue
+		}
+		reason := "It was reopened after the run closed it."
+		if t.Branch != "" {
+			reason = fmt.Sprintf("It was reopened after the run closed it; its work is on the branch %s.", t.Branch)
+		}
+		if state.Owner == "" || state.Owner == run.Claimant() {
+			if err := c.HandOverCrunchIssue(ctx, t.UID, run.Claimant(), reason); err != nil {
+				return err
+			}
+		}
+		t.Stage, t.Reason, t.Finished = model.CrunchHanded, reason, false
+	}
+	return nil
 }
