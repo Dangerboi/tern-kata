@@ -417,7 +417,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		if c.run.Flags.Parallel > 0 {
 			at = fmt.Sprintf("at most %d at once", c.run.Flags.Parallel)
 		}
-		number("Prepare these, exploring with subagents, %s. Change no code. Start each such subagent's task with the line `Kata: untracked`: a task that names an Issue otherwise claims it, and the run leaves a claimed Issue out. For each, write a design file and run `%s prepared <ref> --files a,b --design-file F [--hold Q1]`; a decision only the person can take goes in `%s question <ref> --file Q.json` with the keys text, findings, options and recommendation:", at, crunchLeadCmd, crunchLeadCmd)
+		number("Prepare these, exploring with subagents, %s. Change no code. In such a subagent's task give an Issue's id alone, the part after `#`: a full ref there claims the Issue for the subagent, and the run leaves a claimed Issue out. For each, write a design file and run `%s prepared <ref> --files a,b --design-file F [--hold Q1]`; a decision only the person can take goes in `%s question <ref> --file Q.json` with the keys text, findings, options and recommendation:", at, crunchLeadCmd, crunchLeadCmd)
 		for _, issue := range plan.Prepare {
 			fmt.Fprintf(&b, "   - %s %s\n", issue.Ref, oneLine(issue.Title))
 		}
