@@ -163,15 +163,18 @@ type CrunchIssue struct {
 	// ClosedAt is when the close recorded on the Issue was made, which tells it from a later one. Nil when the run did not read it.
 	ClosedAt *time.Time `json:"closed_at,omitempty"`
 	// ClosedPrepared says that the Issue was closed while it was prepared: open again, it is worked like any other.
-	ClosedPrepared bool            `json:"closed_prepared,omitempty"`
-	Commit         string          `json:"commit,omitempty"`
-	Finished       bool            `json:"finished,omitempty"`
-	Tried          bool            `json:"tried,omitempty"`
-	Reason         string          `json:"reason,omitempty"`
-	Confirmer      string          `json:"confirmer,omitempty"`
-	VerifyBefore   *bool           `json:"verify_before,omitempty"`
-	PR             *CrunchPR       `json:"pr,omitempty"`
-	Progress       *CrunchProgress `json:"progress,omitempty"`
+	ClosedPrepared bool   `json:"closed_prepared,omitempty"`
+	Commit         string `json:"commit,omitempty"`
+	Finished       bool   `json:"finished,omitempty"`
+	// PRPending says that `finish` took the work and no `pr` followed yet. Commit alone does not: a run made before this
+	// field kept the finished commit of an Issue it reopened.
+	PRPending    bool            `json:"pr_pending,omitempty"`
+	Tried        bool            `json:"tried,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+	Confirmer    string          `json:"confirmer,omitempty"`
+	VerifyBefore *bool           `json:"verify_before,omitempty"`
+	PR           *CrunchPR       `json:"pr,omitempty"`
+	Progress     *CrunchProgress `json:"progress,omitempty"`
 	// Block is the terminal of its own agent in a run with full agents.
 	Block string `json:"block,omitempty"`
 	// Teammates are the names its agents of their own write under, so that the claim and the close of one are the run's.
@@ -210,6 +213,14 @@ type CrunchPublished struct {
 type CrunchForm struct {
 	IDs  []string `json:"ids"`
 	Last bool     `json:"last,omitempty"`
+	// Posed says that the lead's turn ended normally after `next` printed the form, so a lead that asks in its chat has asked.
+	Posed bool `json:"posed,omitempty"`
+}
+
+// CrunchWait is a wait inside a turn that the lead's program reports: when it began and when it was last reported.
+type CrunchWait struct {
+	Since time.Time `json:"since"`
+	Said  time.Time `json:"said"`
 }
 
 type CrunchQuestionState string
@@ -282,6 +293,8 @@ type CrunchPR struct {
 	// from then on the run can no longer be held back from merging it.
 	ClaimID  string     `json:"claim_id,omitempty"`
 	CalledAt *time.Time `json:"called_at,omitempty"`
+	// UnfoundSince is since when GitHub has said merged with no merge commit of it in the base.
+	UnfoundSince *time.Time `json:"unfound_since,omitempty"`
 	// BlockedSince is since when GitHub's rules have blocked the merge with nothing running; DeniedSince since when GitHub has
 	// refused to let the run read it. Unwatched says that the run is through with a pull request whose Issue it handed over or
 	// skipped.
@@ -299,12 +312,14 @@ type CrunchProgress struct {
 	ActiveAt  *time.Time `json:"active_at,omitempty"`
 	Running   *time.Time `json:"running,omitempty"`
 	Recovered bool       `json:"recovered,omitempty"`
-	// Report is the agent's comment that was the Issue's last at the latest look, "" for none; Told the last one the lead was told of.
+	// Report is the newest comment of the agent at the latest look, "" for none; Told the last one the lead was told of.
 	Report string `json:"report,omitempty"`
 	Told   string `json:"told,omitempty"`
 	// Mend is the head of the pull request the lead was last told to put right, and MendLead the block of that lead.
 	Mend     string `json:"mend,omitempty"`
 	MendLead string `json:"mend_lead,omitempty"`
+	// MendAt is when the lead was first told of Mend: what the agent wrote before is no report on it.
+	MendAt *time.Time `json:"mend_at,omitempty"`
 }
 
 // CrunchOutage is a row of failed calls: when the first and the latest of them failed.
@@ -375,9 +390,9 @@ type CrunchRun struct {
 	// LeadSessions are the sessions of its program that `crunch-lead` was run in: kata-plugin names the one that delegated a
 	// claim.
 	LeadSessions []string `json:"lead_sessions,omitempty"`
-	// LeadWaits is what the lead's program says of it: it waits inside a turn, for a question form or for its subagents, and
-	// runs no command until that ends, so it does not count as silent meanwhile.
-	LeadWaits bool `json:"lead_waits,omitempty"`
+	// LeadWait is what the lead's program says of it: it waits inside a turn, for a question form or for its subagents, and
+	// runs no command until that ends. LeadExcused says how long that keeps it from counting as silent.
+	LeadWait *CrunchWait `json:"lead_wait,omitempty"`
 	// WakeAgents says that a provider error reached an agent of its own while the run was paused for another reason, so the
 	// agents are told to go on once it runs.
 	WakeAgents bool `json:"wake_agents,omitempty"`

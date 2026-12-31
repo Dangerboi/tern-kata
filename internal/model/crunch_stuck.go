@@ -111,7 +111,7 @@ func (r *CrunchRun) Work(t *CrunchIssue) CrunchWork {
 }
 
 // AwaitsPR reports whether `finish` took the work and only the lead's `pr` is to come, through however long a gate that takes.
-func (t *CrunchIssue) AwaitsPR() bool { return t.Stage == CrunchWorking && t.Commit != "" }
+func (t *CrunchIssue) AwaitsPR() bool { return t.Stage == CrunchWorking && t.PRPending }
 
 // Mending reports whether the lead was told to put this head of the pull request right, and no open question stops the work.
 func (r *CrunchRun) Mending(t *CrunchIssue) bool {
@@ -132,13 +132,16 @@ func (t *CrunchIssue) ReportTold() {
 }
 
 // MendTold records that the lead led from leadBlock was told to put the pull request right, from when its agent is looked at.
-func (t *CrunchIssue) MendTold(leadBlock string) {
+func (t *CrunchIssue) MendTold(leadBlock string, now time.Time) {
 	if t.Stage != CrunchMerging || t.PR == nil {
 		return
 	}
 	p := t.progress()
 	if p.Mend != t.PR.Head || p.MendLead != leadBlock {
 		t.ForgetLooks()
+		if p.Mend != t.PR.Head {
+			p.MendAt = &now
+		}
 		p.Mend, p.MendLead = t.PR.Head, leadBlock
 	}
 }

@@ -543,6 +543,8 @@ func TestACrunchReportHoldsOffTheStuckRuleOnlyUntilTheLeadIsTold(t *testing.T) {
 	}
 
 	f.report(uid, entry.Teammates[0], "A note on where I am.")
+	// A comment of another session before the next look does not hide it.
+	f.report(uid, "old-lead-3", "Thanks.")
 	f.looks(&at, 3)
 	if got := f.entry(uid); work(f, got) != model.CrunchReported {
 		t.Fatalf("an unread report: %+v", got.Progress)

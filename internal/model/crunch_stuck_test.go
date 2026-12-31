@@ -158,7 +158,7 @@ func TestOnlyAnIssueAnAgentIsToWorkOnIsStuck(t *testing.T) {
 		{UID: "quiet", Stage: CrunchWorking, Progress: still()},
 		{UID: "unread", Stage: CrunchWorking, Progress: unread},
 		{UID: "told", Stage: CrunchWorking, Progress: told},
-		{UID: "finished", Stage: CrunchWorking, Commit: "abc", Progress: still()},
+		{UID: "finished", Stage: CrunchWorking, Commit: "abc", PRPending: true, Progress: still()},
 		{UID: "mending", Stage: CrunchMerging, Commit: "abc", PR: behind(), Progress: mending},
 		{UID: "no mend told", Stage: CrunchMerging, Commit: "abc", PR: behind(), Progress: still()},
 		{UID: "aside", Stage: CrunchAside, Progress: still()},
@@ -197,7 +197,7 @@ func TestAReportStopsTheStuckRuleOnlyUntilTheLeadIsTold(t *testing.T) {
 func TestAMendIsRecoveredLikeFirstWork(t *testing.T) {
 	run, issue := stuckRun()
 	issue.Stage, issue.Commit, issue.PR = CrunchMerging, "abc", &CrunchPR{Head: "abc", Failing: []string{"test"}}
-	issue.MendTold(run.LeadBlock)
+	issue.MendTold(run.LeadBlock, time.Now())
 	if run.AgentIssue("Crunch-ab12") == nil {
 		t.Fatal("the activity of the agent that mends is dropped")
 	}

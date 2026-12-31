@@ -786,6 +786,11 @@ const BACKGROUND = Symbol("background work");
 const ACTIVITY_EVENT = /^(?:tool|message|turn)_/;
 /** How often one agent's activity is reported at most, and how long a tool call lasts before it is reported as running. */
 export const ACTIVITY_MS = 60_000;
+/**
+ * How long an agent that ended its turn for background work counts as at work: several times what makes a quiet one stuck,
+ * and no longer, as a dev server in the background ends never.
+ */
+export const BACKGROUND_MS = 60 * 60_000;
 
 /**
  * Reports, under the agent's name, that a Crunch agent does something (`crunch-lead activity`), at most once a minute for each
@@ -828,6 +833,10 @@ export function createActivity(
       timer = undefined;
       try {
         const now = Date.now();
+        for (const [id, open] of calls) {
+          const since = open.get(BACKGROUND);
+          if (since !== undefined && now - since >= BACKGROUND_MS && open.delete(BACKGROUND) && open.size === 0) calls.delete(id);
+        }
         for (const name of new Set([...calls.keys()].map(nameOf))) if (running(name, now)) tell(name);
         arm();
       } catch {

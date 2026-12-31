@@ -26,8 +26,49 @@ const (
 	ghMaxFiles = 3000
 )
 
+// netUntilKey carries the time by which the calls to GitHub under a context, all together, have to be over.
+type netUntilKey struct{}
+
+// withNetUntil ends every `gh` call and fetch made under ctx by until. Calls to Kata are not held to it, so that no write is
+// cut off halfway.
+func withNetUntil(ctx context.Context, until time.Time) context.Context {
+	return context.WithValue(ctx, netUntilKey{}, until)
+}
+
+// netContext is the context for one call to GitHub under ctx.
+func netContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if until, ok := ctx.Value(netUntilKey{}).(time.Time); ok {
+		return context.WithDeadline(ctx, until)
+	}
+	return ctx, func() {}
+}
+
+// ghDeniedError is a failure whose GraphQL answer says by its kind that GitHub will not show what was asked for.
+type ghDeniedError struct{ error }
+
+// ghFailed is the error of a `gh` that printed out and then failed, saying said.
+func ghFailed(args []string, out []byte, said string) error {
+	err := fmt.Errorf("gh %s: %s", ghVerb(args), said)
+	var answer struct {
+		Errors []struct {
+			Type string `json:"type"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(out, &answer) == nil {
+		for _, e := range answer.Errors {
+			switch e.Type {
+			case "NOT_FOUND", "FORBIDDEN", "INSUFFICIENT_SCOPES":
+				return ghDeniedError{err}
+			}
+		}
+	}
+	return err
+}
+
 // runGH runs `gh` in dir and returns what it printed.
 func (g *Gateway) runGH(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	ctx, until := netContext(ctx)
+	defer until()
 	ctx, cancel := context.WithTimeout(ctx, ghTimeout)
 	defer cancel()
 	if g.gh != nil {
@@ -47,7 +88,7 @@ func (g *Gateway) runGH(ctx context.Context, dir string, args ...string) ([]byte
 		case ctx.Err() != nil:
 			return nil, fmt.Errorf("gh %s did not answer: %w", ghVerb(args), ctx.Err())
 		}
-		return nil, fmt.Errorf("gh %s: %s", ghVerb(args), cmp.Or(ghSaid(stderr.String()), err.Error()))
+		return nil, ghFailed(args, stdout.Bytes(), cmp.Or(ghSaid(stderr.String()), err.Error()))
 	}
 	return stdout.Bytes(), nil
 }
@@ -384,13 +425,24 @@ func ghAPIArgs(repo, path string, extra ...string) []string {
 	return append(append(args, extra...), "repos/"+repo+"/"+path)
 }
 
+// ghComparison is how the commit head stands to base: how many of its commits head lacks and where head left it.
+type ghComparison struct {
+	BehindBy  *int `json:"behind_by"`
+	MergeBase struct {
+		SHA string `json:"sha"`
+	} `json:"merge_base_commit"`
+}
+
+func (g *Gateway) ghCompare(ctx context.Context, dir, repo, base, head string) (compared ghComparison, err error) {
+	path := "compare/" + escapeRef(base) + "..." + escapeRef(head) + "?per_page=1"
+	err = g.ghJSON(ctx, dir, &compared, ghAPIArgs(repo, path)...)
+	return compared, err
+}
+
 // ghBehindBy is how many commits of the branch base the commit head lacks.
 func (g *Gateway) ghBehindBy(ctx context.Context, dir, repo, base, head string) (int, error) {
-	var compared struct {
-		BehindBy *int `json:"behind_by"`
-	}
-	path := "compare/" + escapeRef(base) + "..." + escapeRef(head) + "?per_page=1"
-	if err := g.ghJSON(ctx, dir, &compared, ghAPIArgs(repo, path)...); err != nil {
+	compared, err := g.ghCompare(ctx, dir, repo, base, head)
+	if err != nil {
 		return 0, err
 	}
 	if compared.BehindBy == nil {

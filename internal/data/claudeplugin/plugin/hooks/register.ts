@@ -241,6 +241,8 @@ async function reportError($: EngineInterface, agentId: string | undefined, stat
 // A lead takes no message and runs no command while a call of its own holds its turn: the question form, or a wait for a
 // subagent. The run counts no silence meanwhile. A lead's calls only; reports go out in the order they were made.
 let holding = 0;
+let holds = 0;
+const HOLD_SAY_MS = 60_000;
 let reports: Promise<unknown> = Promise.resolve();
 // Background work that will wake a turn which has ended, as the last Stop named it, and whether that turn completed.
 let background = false;
@@ -255,6 +257,15 @@ function sayHolding($: EngineInterface, over: boolean): void {
   if (!crunch) return;
   const bin = crunch.bin;
   reports = reports.then(() => crunchLead($, bin, "waiting", over ? ["--over"] : []));
+}
+
+// The run drops a wait it hears nothing of, so it is said again each minute the lead holds.
+function sayWhileHeld($: EngineInterface, hold: number): void {
+  $.clock.after(HOLD_SAY_MS, () => {
+    if (holding === 0 || hold !== holds) return;
+    sayHolding($, false);
+    sayWhileHeld($, hold);
+  });
 }
 
 async function startCrunch($: EngineInterface): Promise<void> {
@@ -421,7 +432,10 @@ export const register: Register = (on) => {
     if (e.tool !== "AskUserQuestion") answered($, e.tool, e, e.tool_use_id);
     observe(e.agentId, { type: "tool_execution_start", toolCallId: e.tool_use_id });
     const held = crunch !== undefined && crunch.worker === "" && e.agentId === undefined && holdsTurn(e.tool, e);
-    if (held && holding++ === 0) sayHolding($, false);
+    if (held && holding++ === 0) {
+      sayHolding($, false);
+      sayWhileHeld($, ++holds);
+    }
     try {
       return await next(e);
     } finally {

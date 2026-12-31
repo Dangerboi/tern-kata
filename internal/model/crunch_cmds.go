@@ -63,7 +63,7 @@ func (s CrunchStateSet) MergeUnderWay() string {
 	if len(s.Merging) == 0 {
 		return ""
 	}
-	return " A merge of " + strings.Join(s.Merging, ", ") + " was already under way and still happens."
+	return " A merge of " + strings.Join(s.Merging, ", ") + " had already been started: this does not hold it back, and only the pull request says whether it went through."
 }
 
 func (CrunchStateSet) msg() {}
@@ -132,6 +132,8 @@ const (
 	CrunchLeadActivity      CrunchLeadVerb = "activity"
 	// CrunchLeadWaiting is the lead's program saying that the lead waits inside a turn, or with Over that it no longer does.
 	CrunchLeadWaiting CrunchLeadVerb = "waiting"
+	// CrunchLeadTurnOver is the lead's program saying that the lead's turn ended, with Cut not normally.
+	CrunchLeadTurnOver CrunchLeadVerb = "turn-over"
 )
 
 // CrunchLeadCall asks the gateway to do what the lead of the run RunUID asked. Only the fields its verb takes are set.
@@ -166,6 +168,8 @@ type CrunchLeadCall struct {
 	Running bool
 	// Over says that the wait a `waiting` reported has ended.
 	Over bool
+	// Cut says that the turn a `turn-over` reports was cut short, by the person or by an error.
+	Cut bool
 	// Again redoes a `start` of an Issue being worked; JSON says the answer is read as data, which carries no words.
 	Again, JSON bool
 }

@@ -47,6 +47,8 @@ func (g *Gateway) crunchLead(ctx context.Context, cmd model.CrunchLeadCall) mode
 		return g.crunchActivity(cmd)
 	case model.CrunchLeadWaiting:
 		return g.crunchLeadWaiting(cmd)
+	case model.CrunchLeadTurnOver:
+		return g.crunchTurnOver(cmd)
 	}
 	c, err := g.newCrunchCall(ctx, cmd)
 	if err == nil {
@@ -92,6 +94,34 @@ func (g *Gateway) crunchLead(ctx context.Context, cmd model.CrunchLeadCall) mode
 	return out
 }
 
+// crunchTurnOver records how the lead's turn ended. A form that `next` printed in it has been put to the person after a
+// normal end; after any other it has not, and the next `next` prints it again. Like `waiting` it is no command of the lead.
+func (g *Gateway) crunchTurnOver(cmd model.CrunchLeadCall) model.CrunchLeadAnswered {
+	var out model.CrunchLeadAnswered
+	if cmd.Worker != "" {
+		out.Err = errors.New("`crunch-lead turn-over` is for the run's lead")
+		return out
+	}
+	path, err := g.crunchRunsPath()
+	if err == nil {
+		_, err = UpdateCrunchRun(path, cmd.RunUID, func(r *model.CrunchRun) error {
+			switch {
+			case r.Asking == nil || r.Asking.Posed:
+				return errCrunchUnchanged
+			case cmd.Cut:
+				r.Asking = nil
+			default:
+				r.Asking.Posed = true
+			}
+			return nil
+		})
+	}
+	if !errors.Is(err, errCrunchUnchanged) && !errors.Is(err, ErrNoCrunchRun) {
+		out.Err = err
+	}
+	return out
+}
+
 // crunchLeadWaiting records what the lead's program says of a wait inside a turn. Like `activity` it asks no daemon and is
 // no command of the lead. When a wait ends, the lead has its 30 minutes anew for a message that reached it meanwhile.
 func (g *Gateway) crunchLeadWaiting(cmd model.CrunchLeadCall) model.CrunchLeadAnswered {
@@ -104,12 +134,10 @@ func (g *Gateway) crunchLeadWaiting(cmd model.CrunchLeadCall) model.CrunchLeadAn
 	if err == nil {
 		now := g.now().UTC().Truncate(time.Second)
 		_, err = UpdateCrunchRun(path, cmd.RunUID, func(r *model.CrunchRun) error {
-			if r.LeadWaits == !cmd.Over {
+			if !cmd.Over {
+				r.Waits(now)
+			} else if !r.WaitOver(now) {
 				return errCrunchUnchanged
-			}
-			r.LeadWaits = !cmd.Over
-			if cmd.Over && r.ToldAt != nil {
-				r.ToldAt = &now
 			}
 			return nil
 		})
@@ -411,7 +439,7 @@ func (c *crunchCall) releaseInherited(agents map[string]model.AgentEntry) ([]str
 			if err := restoreCrunchVerify(ctx, k, c.run.Actor, t); err != nil {
 				return err
 			}
-			if foreign = crunchForeign(c.run, t, state); foreign {
+			if foreign = crunchForeign(c.run, t, state, c.g.now()); foreign {
 				return nil
 			}
 			return k.ReleaseCrunchIssue(ctx, t.UID, c.run.Claimant())
@@ -939,7 +967,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		if err := c.update(func(r *model.CrunchRun) error {
 			for _, uid := range mends {
 				if t := r.Issue(uid); t != nil {
-					t.MendTold(r.LeadBlock)
+					t.MendTold(r.LeadBlock, c.g.now().UTC().Truncate(time.Second))
 				}
 			}
 			for _, uid := range reports {
@@ -1182,7 +1210,7 @@ func (c *crunchCall) question() (string, error) {
 	}
 	if t := c.run.Issue(uid); t != nil && t.Stage == model.CrunchMerging && t.PR != nil {
 		if crunchCallOut(t.PR, c.g.now()) {
-			text += fmt.Sprintf("A merge of the pull request of %s is already under way, which the question does not stop.\n", ref)
+			text += fmt.Sprintf("A merge of the pull request of %s may already be under way, which the question does not stop.\n", ref)
 		} else {
 			text += fmt.Sprintf("The pull request of %s is not merged until it is answered: if a subagent mends its branch, have it commit what is sound and stop.\n", ref)
 		}
@@ -1219,7 +1247,11 @@ func (c *crunchCall) hold() (string, error) {
 	if err := c.update(func(r *model.CrunchRun) error { return r.Hold(t.UID, c.cmd.Questions) }); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s waits for %s.\n", t.Ref, strings.Join(c.cmd.Questions, ", ")), nil
+	text := fmt.Sprintf("%s waits for %s.\n", t.Ref, strings.Join(c.cmd.Questions, ", "))
+	if t.PR != nil && crunchCallOut(t.PR, c.g.now()) {
+		text += fmt.Sprintf("A merge of the pull request of %s may already be under way, which this does not stop.\n", t.Ref)
+	}
+	return text, nil
 }
 
 func (c *crunchCall) asked() (string, error) {
@@ -1435,7 +1467,7 @@ func (c *crunchCall) takeBackReopened(t model.CrunchIssue) (model.CrunchIssue, e
 	if state.Status != "open" {
 		return t, nil
 	}
-	if crunchTheirs(c.run, t, state) {
+	if crunchTheirs(c.run, t, state, c.g.now()) {
 		return t, fmt.Errorf("%s was reopened and claimed by the person or another session (owner %s), so it is not the run's to take back: `%s finish %s` lets it be", t.Ref, oneLine(state.Owner), crunchLeadCmd, t.Ref)
 	}
 	if err := c.update(func(r *model.CrunchRun) error {
@@ -1628,7 +1660,7 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 		}); err != nil {
 			return "", err
 		}
-		if crunchForeign(run, before, state) {
+		if crunchForeign(run, before, state, c.g.now()) {
 			if err := c.passOver(before); err != nil {
 				return "", err
 			}
@@ -1952,7 +1984,7 @@ func (c *crunchCall) finish() (string, error) {
 	switch {
 	case state.Status != "open":
 		text, err = c.finishClosed(t, state)
-	case crunchForeign(c.run, t, state):
+	case crunchForeign(c.run, t, state, c.g.now()):
 		text, err = c.passOn(t, state)
 	case strings.TrimSpace(c.cmd.Commit) == "":
 		err = fmt.Errorf("%s is still open: name the commit that finishes it with --commit", t.Ref)
@@ -1977,7 +2009,7 @@ func (c *crunchCall) finish() (string, error) {
 						if state, err = k.ReadCrunchIssue(ctx, t.UID); err != nil {
 							return err
 						}
-						if foreign = crunchForeign(c.run, t, state); foreign {
+						if foreign = crunchForeign(c.run, t, state, c.g.now()); foreign {
 							return nil
 						}
 					}
@@ -2044,7 +2076,7 @@ func (c *crunchCall) accept(t model.CrunchIssue) (string, error) {
 	if state.Status == "open" && t.ClosedPrepared {
 		return "", fmt.Errorf("%s is open again: `%s next` takes it up", t.Ref, crunchLeadCmd)
 	}
-	if state.Status == "open" && !crunchTheirs(c.run, t, state) {
+	if state.Status == "open" && !crunchTheirs(c.run, t, state, c.g.now()) {
 		if c.run.State == model.CrunchPaused {
 			return "", fmt.Errorf("%s is open again, and the run is paused: after the person resumes it, `%s start %s --again` takes it up", t.Ref, crunchLeadCmd, t.Ref)
 		}
@@ -2296,7 +2328,7 @@ func (c *crunchCall) openToGiveUp(t model.CrunchIssue) (done string, err error) 
 		return "", err
 	}
 	if state.Status == "open" {
-		if crunchForeign(c.run, t, state) {
+		if crunchForeign(c.run, t, state, c.g.now()) {
 			return c.passOn(t, state)
 		}
 		if t.Stage == model.CrunchClosed {

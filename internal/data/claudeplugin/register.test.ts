@@ -406,8 +406,13 @@ async function crunchSession(worker: string) {
     await hook($, e, async () => ({}));
     await settle();
   };
+  // A call that runs until `running` resolves.
+  const hold = async (event: string, e: unknown, running: Promise<void>) => {
+    await hooks.get(event)!($, e, async () => running.then(() => ({})));
+    await settle();
+  };
   await fire("session.start", {});
-  return { calls, fire, timers };
+  return { calls, fire, hold, timers };
 }
 
 test("a Crunch lead says when its turn is held by the question form or a subagent it waits for", async () => {
@@ -416,6 +421,23 @@ test("a Crunch lead says when its turn is held by the question form or a subagen
   await s.fire("tool.run", { tool: "AskUserQuestion", tool_use_id: "q", questions: [] });
   await s.fire("tool.run", { tool: "Agent", tool_use_id: "b" });
   expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting", "waiting --over", "waiting", "waiting --over"]);
+});
+
+// The run drops a wait it hears nothing of, so the lead's program says it again each minute, until the wait is over.
+test("a Crunch lead says each minute that its turn is still held", async () => {
+  const s = await crunchSession("");
+  const running = Promise.withResolvers<void>();
+  const held = s.hold("tool.run", { tool: "Agent", tool_use_id: "b" }, running.promise);
+  await settle();
+  for (let minute = 0; minute < 2; minute++) {
+    for (const tick of s.timers.splice(0)) tick();
+    await settle();
+  }
+  running.resolve();
+  await held;
+  for (const tick of s.timers.splice(0)) tick();
+  await settle();
+  expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting", "waiting", "waiting", "waiting --over"]);
 });
 
 test("a Crunch agent that ends its turn for a background command stays at work", async () => {

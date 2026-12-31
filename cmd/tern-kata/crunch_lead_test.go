@@ -85,6 +85,8 @@ func TestCrunchLeadSendsEveryVerbAsItsCall(t *testing.T) {
 		{[]string{"recover", "aa11"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadRecover, Ref: "aa11"}},
 		{[]string{"waiting"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadWaiting}},
 		{[]string{"waiting", "--over"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadWaiting, Over: true}},
+		{[]string{"turn-over"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadTurnOver}},
+		{[]string{"turn-over", "--cut"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadTurnOver, Cut: true}},
 		{[]string{"activity", "--agent", "Crunch-aa11"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadActivity, Agent: "Crunch-aa11"}},
 		{[]string{"activity", "--running", "--agent", "Crunch-aa11"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadActivity, Agent: "Crunch-aa11", Running: true}},
 	} {

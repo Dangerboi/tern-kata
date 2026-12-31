@@ -179,6 +179,8 @@ func (g *Gateway) prepareCrunchPR(ctx context.Context, dir string, run *model.Cr
 
 // fetchCrunchBase brings the tracking ref of the remote's branch up to date. The checkout's own branches and files stay.
 func (g *Gateway) fetchCrunchBase(ctx context.Context, dir, remote, branch string) error {
+	ctx, cancel := netContext(ctx)
+	defer cancel()
 	return crunchGitWrite(ctx, dir, crunchFetchTimeout, "fetch", "--no-tags", "--", remote,
 		"+refs/heads/"+branch+":refs/remotes/"+remote+"/"+branch)
 }
@@ -314,7 +316,7 @@ func (c *crunchCall) pr() (_ string, err error) {
 	switch {
 	case state.Status != "open":
 		return "", fmt.Errorf("%s is closed in Kata, so nothing is pushed for it", t.Ref)
-	case crunchForeign(c.run, t, state):
+	case crunchForeign(c.run, t, state, c.g.now()):
 		return "", fmt.Errorf("%s is claimed by another session now (owner %s), so nothing is pushed for it", t.Ref, oneLine(state.Owner))
 	}
 	head, err := crunchPushable(c.ctx, t)
@@ -390,7 +392,7 @@ func (c *crunchCall) pr() (_ string, err error) {
 			return "", err
 		}
 		if release == nil {
-			return "", crunchPRBusy(t)
+			return "", c.g.crunchPRBusy(t)
 		}
 		defer func() { err = errors.Join(err, release()) }()
 		now, err := c.g.ghPR(c.ctx, c.run.Checkout, old.Repo, old.Number)
@@ -494,13 +496,17 @@ func (c *crunchCall) pr() (_ string, err error) {
 // crunchPRFree refuses while a drive is merging or parking the Issue's pull request.
 func (g *Gateway) crunchPRFree(t model.CrunchIssue) error {
 	if t.PR != nil && crunchClaimed(t.PR, g.now()) {
-		return crunchPRBusy(t)
+		return g.crunchPRBusy(t)
 	}
 	return nil
 }
 
-func crunchPRBusy(t model.CrunchIssue) error {
-	return fmt.Errorf("the run is merging or parking the pull request of %s: run `pr` again in a minute", t.Ref)
+func (g *Gateway) crunchPRBusy(t model.CrunchIssue) error {
+	after := "in a minute"
+	if t.PR != nil && t.PR.MergingAt != nil {
+		after += ". Work that was cut off is let go of within " + crunchClaimLeft(t.PR, g.now())
+	}
+	return fmt.Errorf("the run is merging or parking the pull request of %s: run `pr` again %s", t.Ref, after)
 }
 
 // crunchPushable is the commit `pr` may push: the head of the Issue's branch in its worktree, with nothing uncommitted, at the
@@ -583,7 +589,8 @@ func (g *Gateway) lookUpCrunchPR(ctx context.Context, run model.CrunchRun, prURL
 	g.prSeen.mu.Lock()
 	answer, known := g.prSeen.seen[key]
 	g.prSeen.mu.Unlock()
-	if known && (answer.merged || g.now().Sub(answer.at) < crunchPRLook) {
+	// A merge is remembered for good only with its commit, which GitHub may name later.
+	if known && (answer.merged && answer.commit != "" || g.now().Sub(answer.at) < crunchPRLook) {
 		return answer
 	}
 	seen := func(answer crunchPRAnswer) crunchPRAnswer {

@@ -279,7 +279,7 @@ func (r *CrunchRun) PutBack(seen CrunchIssue) error {
 	t.Stage = CrunchPrepared
 	t.StartedAt, t.StartSign, t.VerifyBefore, t.LeadBlock = nil, nil, nil, ""
 	t.Block, t.Progress = "", nil
-	t.Launching, t.Replaced = false, false
+	t.Launching, t.Replaced, t.PRPending = false, false, false
 	t.forgetRefusal()
 	return nil
 }
@@ -325,6 +325,7 @@ func (r *CrunchRun) Reopen(uid, why string, closed time.Time) error {
 	case CrunchClosed:
 		t.PR, t.Reason, t.Commit = nil, "", ""
 	}
+	t.PRPending = false
 	t.Stage, t.EndedAt, t.Owed = CrunchWorking, nil, ""
 	if slices.ContainsFunc(r.Questions, func(q CrunchQuestion) bool {
 		return q.IssueUID == uid && (q.State == CrunchWaiting || q.State == CrunchUnanswered)
@@ -371,7 +372,7 @@ func (r *CrunchRun) Begin(uid string, start CrunchBegin, now time.Time) error {
 func (t *CrunchIssue) end(stage CrunchStage, now time.Time) {
 	t.Stage, t.Owed, t.ClosedPrepared, t.ClosedAt = stage, "", false, nil
 	t.EndedAt = &now
-	t.StartSign = nil
+	t.StartSign, t.PRPending = nil, false
 	t.forgetRefusal()
 }
 
@@ -428,7 +429,7 @@ func (r *CrunchRun) Finish(uid, commit string) error {
 	if err != nil {
 		return err
 	}
-	t.Commit = commit
+	t.Commit, t.PRPending = commit, true
 	t.forgetRefusal()
 	return nil
 }
@@ -533,7 +534,7 @@ func (r *CrunchRun) CloseMerged(uid string, now time.Time) error {
 	}
 	t.end(CrunchClosed, now)
 	// The lead reported the work when it was handed over, so it owes no acceptance.
-	t.Finished, t.Reason, t.Commit = false, "", ""
+	t.Finished, t.Reason, t.Commit, t.PRPending = false, "", "", false
 	// It is told once that the pull request is through: its subagent may still be at work on it.
 	if t.PR != nil {
 		t.Reason, t.Owed = CrunchMergedReason, CrunchOwesReading
@@ -635,6 +636,10 @@ func (r *CrunchRun) Resume() error {
 	r.resetFailures()
 	for i := range r.Issues {
 		r.Issues[i].ForgetLooks()
+		// The merge's time limits count no time across a pause.
+		if pr := r.Issues[i].PR; pr != nil {
+			pr.LookedAt = nil
+		}
 	}
 	return nil
 }
@@ -655,9 +660,64 @@ func (r *CrunchRun) forgetUnheard() {
 	r.ToldAt, r.UnsentSince, r.UnsentWhy, r.Unheard = nil, nil, "", ""
 }
 
+const (
+	// CrunchWaitFresh is how long one report of a wait holds; the lead's program repeats it every minute.
+	CrunchWaitFresh = 3 * time.Minute
+	// CrunchWaitMost is how long one wait keeps the lead from counting as silent.
+	CrunchWaitMost = 4 * time.Hour
+)
+
+// Waits records that the lead's program says it waits inside a turn.
+func (r *CrunchRun) Waits(now time.Time) {
+	if w := r.LeadWait; w != nil && now.Sub(w.Said) < CrunchWaitFresh {
+		w.Said = now
+		return
+	}
+	r.LeadWait = &CrunchWait{Since: now, Said: now}
+}
+
+// WaitOver records that the wait ended, from when a message that reached the lead meanwhile counts anew. It reports
+// whether there was a wait.
+func (r *CrunchRun) WaitOver(now time.Time) bool {
+	if r.LeadWait == nil {
+		return false
+	}
+	r.LeadWait = nil
+	if r.ToldAt != nil {
+		r.ToldAt = &now
+	}
+	return true
+}
+
+// LeadExcused reports whether a wait keeps the lead from counting as silent: it was reported lately, it has not lasted for
+// hours, and no agent is stuck, which only the lead can see to.
+func (r *CrunchRun) LeadExcused(now time.Time) bool {
+	w := r.LeadWait
+	return w != nil && now.Sub(w.Said) < CrunchWaitFresh && now.Sub(w.Since) < CrunchWaitMost && len(r.stuckIssues()) == 0
+}
+
+// LeadSilent reports whether a message that reached the lead has gone unanswered for patience, the time it was excused
+// apart. A wait whose end was never reported stops counting by itself.
+func (r *CrunchRun) LeadSilent(now time.Time, patience time.Duration) bool {
+	if r.ToldAt == nil || r.LeadExcused(now) {
+		return false
+	}
+	since := *r.ToldAt
+	if w := r.LeadWait; w != nil && len(r.stuckIssues()) == 0 {
+		held := w.Said
+		if most := w.Since.Add(CrunchWaitMost); held.After(most) {
+			held = most
+		}
+		if held.After(since) {
+			since = held
+		}
+	}
+	return now.Sub(since) >= patience
+}
+
 // Heard records a command of the lead. A pause for its silence lifts with it, as nothing else was wrong.
 func (r *CrunchRun) Heard(now time.Time) {
-	r.LeadSeen, r.LeadWaits = &now, false
+	r.LeadSeen, r.LeadWait = &now, nil
 	r.forgetUnheard()
 	if r.State == CrunchPaused && r.Pause == CrunchPauseLeadSilent {
 		r.State, r.Pause, r.PauseNote = CrunchRunning, "", ""

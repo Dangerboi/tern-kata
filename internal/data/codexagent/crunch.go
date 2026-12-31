@@ -22,8 +22,11 @@ type Crunch struct {
 
 	since time.Time
 	files map[string]*rolloutSeen
-	// waits is what the run was last told of the lead waiting inside a turn.
-	waits bool
+	// waits says that the lead's session file shows a wait inside a turn, told that the run was last told so, at said.
+	waits, told bool
+	said        time.Time
+	// over is the lead's last turn whose end the run was told of.
+	over string
 }
 
 // rolloutSeen is what was last read of one session file and reported of it.
@@ -32,31 +35,32 @@ type rolloutSeen struct {
 	name, agent   string
 	written, sent time.Time
 	pending       bool
-	// failed is the turn whose error was reported or given up on; tries counts the reports of the turn trying.
+	// failed is the turn whose error was reported or given up on; tries counts the reports of the turn trying, and retry
+	// is when the next is due, zero for none.
 	failed, trying string
 	tries          int
+	retry          time.Time
 }
 
-// reportTries is how often the report of one turn's error is tried: a run that has ended refuses it for good.
-const reportTries = 3
+// reportWaits are the waits before each further try to report one turn's error: what refuses it at once may not a little
+// later, and a run that has ended refuses it for good.
+var reportWaits = []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute}
 
 // earlierRun is how long before the watch's first look a turn may have failed and still be this Codex's.
 const earlierRun = 10 * time.Second
 
-// sayWaits tells the run when the lead starts or stops waiting inside a turn. A report that fails is made again at the
-// next write of its session file.
-func (c *Crunch) sayWaits(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error), waits bool) {
-	// A mark an earlier Codex left goes with the lead's next command.
-	if c.waits == waits {
-		return
-	}
+// sayWaits tells the run that the lead waits inside a turn, again every minute while it does, and once when it stops. The
+// run drops a wait it hears nothing of, so no report here has to arrive.
+func (c *Crunch) sayWaits(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error), now time.Time) {
 	args := []string{"crunch-lead", "waiting"}
-	if !waits {
+	switch {
+	case !c.waits && !c.told, c.waits && c.told && now.Sub(c.said) < activityEvery:
+		return
+	case !c.waits:
 		args = append(args, "--over")
 	}
-	if _, err := run(ctx, c.Bin, args...); err == nil {
-		c.waits = waits
-	}
+	c.told, c.said = c.waits, now
+	_, _ = run(ctx, c.Bin, args...)
 }
 
 // activityEvery is how often one agent's activity is reported at most, and how long a tool call lasts before it is reported as
@@ -87,27 +91,43 @@ func (c *Crunch) look(ctx context.Context, run func(ctx context.Context, name st
 			continue
 		}
 		written := info.ModTime()
-		if !written.Equal(seen.written) {
+		if due := !seen.retry.IsZero() && !now.Before(seen.retry); due || !written.Equal(seen.written) {
 			calls := openCalls(rollout)
 			seen.written, seen.pending = written, len(calls) > 0
-			if c.Worker == "" && rollout == main {
-				c.sayWaits(ctx, run, waitsInTurn(calls))
+			lead := c.Worker == "" && rollout == main
+			if lead {
+				c.waits = waitsInTurn(calls)
 			}
-			// A turn that failed before this watch began is an earlier run's, also when the file was written since.
-			if turn, err := LastTurn(rollout); err == nil && turn.Message != "" && turn.ID != seen.failed && written.After(c.since) &&
-				(turn.At.IsZero() || turn.At.After(c.since.Add(-earlierRun))) {
-				args := []string{"crunch-lead", "provider-error", "--status", strconv.Itoa(turn.Status), "--message", turn.Message}
-				if seen.agent != "" {
-					args = append(args, "--agent", seen.agent)
+			retry := seen.retry
+			seen.retry = time.Time{}
+			turn, err := LastTurn(rollout)
+			// A turn that ended before this watch began is an earlier run's, also when the file was written since.
+			ours := err == nil && written.After(c.since) && (turn.At.IsZero() || turn.At.After(c.since.Add(-earlierRun)))
+			if lead && ours && (turn.Event == "task_complete" || turn.Event == "turn_aborted") && turn.ID != c.over {
+				c.over = turn.ID
+				args := []string{"crunch-lead", "turn-over"}
+				if turn.Event == "turn_aborted" || turn.Message != "" {
+					args = append(args, "--cut")
 				}
+				_, _ = run(ctx, c.Bin, args...)
+			}
+			if ours && turn.Message != "" && turn.ID != seen.failed {
 				if turn.ID != seen.trying {
-					seen.trying, seen.tries = turn.ID, 0
+					seen.trying, seen.tries, retry = turn.ID, 0, time.Time{}
 				}
-				seen.tries++
-				if _, err := run(ctx, c.Bin, args...); err == nil || seen.tries >= reportTries {
-					seen.failed = turn.ID
+				if now.Before(retry) {
+					seen.retry = retry
 				} else {
-					seen.written = time.Time{}
+					args := []string{"crunch-lead", "provider-error", "--status", strconv.Itoa(turn.Status), "--message", turn.Message}
+					if seen.agent != "" {
+						args = append(args, "--agent", seen.agent)
+					}
+					seen.tries++
+					if _, err := run(ctx, c.Bin, args...); err == nil || seen.tries > len(reportWaits) {
+						seen.failed = turn.ID
+					} else {
+						seen.retry = now.Add(reportWaits[seen.tries-1])
+					}
 				}
 			}
 		}
@@ -124,6 +144,9 @@ func (c *Crunch) look(ctx context.Context, run func(ctx context.Context, name st
 		if out, err := run(ctx, c.Bin, args...); err == nil && c.Worker != "" {
 			lead = strings.TrimSpace(out)
 		}
+	}
+	if c.Worker == "" {
+		c.sayWaits(ctx, run, now)
 	}
 	return lead
 }

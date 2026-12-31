@@ -1332,7 +1332,7 @@ describe("a Crunch's lead", () => {
   const main: Ctx = { agent: { kind: "main" }, cwd: "/repo" };
   const sub: Ctx = { agent: { kind: "sub" }, cwd: "/repo" };
 
-  function wire(environment: Record<string, string | undefined> = env, options: { bus?: boolean; exec?: () => Promise<Result> } = {}) {
+  function wire(environment: Record<string, string | undefined> = env, options: { bus?: boolean; asksInChat?: boolean; exec?: () => Promise<Result> } = {}) {
     const handlers = new Map<string, (event: unknown, ctx: Ctx) => void>();
     const listeners = new Set<(data: unknown) => void>();
     const runs: Array<{ argv: string[]; cwd: string | undefined; timeoutMs: number }> = [];
@@ -1362,6 +1362,7 @@ describe("a Crunch's lead", () => {
               },
             },
       logger: { warn: (message) => void warnings.push(message) },
+      asksInChat: options.asksInChat,
     };
     createExtension(environment, io)(pi);
     const emit = (event: string, payload: unknown = {}, ctx: Ctx = main) => handlers.get(event)?.(payload, ctx);
@@ -1537,6 +1538,21 @@ describe("a Crunch's lead", () => {
       w.restore();
     });
 
+    // A dev server left running in the background never ends, so the wait for it must: else the agent is never stuck.
+    test("a run that waits for background work stops counting as at work after an hour", () => {
+      const w = timed();
+      w.child("Crunch-ab12", { type: "agent_end", messages: [], willContinue: true, awaitingAsyncWork: true });
+      w.advance(59 * 60_000);
+      const before = w.reports().length;
+      w.advance(60_000);
+      expect(w.reports().length).toBe(before);
+      w.advance(60 * 60_000);
+      expect(w.reports().length).toBe(before);
+      expect(before).toBeGreaterThan(50);
+      expect(w.armed()).toBe(false);
+      w.restore();
+    });
+
     test("a run that ends closes its tool calls, and so does the session's shutdown", () => {
       const w = timed();
       w.child("Crunch-ab12", call("start", "a"));
@@ -1556,6 +1572,16 @@ describe("a Crunch's lead", () => {
     expect(w.listeners.size).toBe(1);
     w.emit("session_shutdown");
     expect(w.listeners.size).toBe(0);
+  });
+
+  // A lead that asks in its chat has asked only when its turn ended normally.
+  test("the run is told how each of the lead's turns ended", () => {
+    const w = wire(env, { asksInChat: true });
+    w.emit("session_start");
+    for (const stopReason of ["stop", "aborted", "error"]) w.emit("agent_end", { messages: [{ role: "assistant", stopReason }] });
+    w.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }], willContinue: true });
+    const told = w.runs.map((r) => r.argv.slice(2)).filter((argv) => argv[0] === "turn-over");
+    expect(told).toEqual([["turn-over"], ["turn-over", "--cut"], ["turn-over", "--cut"]]);
   });
 
   test("an omp without pi.events still reports the lead's errors and state", async () => {

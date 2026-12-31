@@ -405,7 +405,7 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 				r.PastTeammates = append(r.PastTeammates, r.LeadTeammate)
 			}
 			r.LeadBlock, r.LeadAddress, r.LeadTeammate, r.LeadStarting = "", "", "", &now
-			r.LeadWaits = false
+			r.LeadWait = nil
 		}
 		return nil
 	})

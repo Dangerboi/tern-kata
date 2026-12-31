@@ -118,10 +118,14 @@ func TestAnOrphanedCodexCallIsNotRunning(t *testing.T) {
 }
 
 // A lead inside a `wait_agent` takes no message and runs no command; the run has to know, and has to know when it is over.
+// The run drops a wait it hears nothing of, so it is said again each minute, a report that failed included.
 func TestACodexLeadSaysWhenItWaitsForASubagent(t *testing.T) {
 	var calls []string
 	run := func(_ context.Context, _ string, args ...string) (string, error) {
 		calls = append(calls, strings.Join(args, " "))
+		if len(calls) == 1 {
+			return "", errors.New("the record is locked")
+		}
 		return "", nil
 	}
 	start := time.Now()
@@ -129,37 +133,80 @@ func TestACodexLeadSaysWhenItWaitsForASubagent(t *testing.T) {
 	wait := `{"type":"response_item","payload":{"type":"function_call","name":"wait_agent","call_id":"w"}}`
 	done := `{"type":"response_item","payload":{"type":"function_call_output","call_id":"w"}}`
 	main := writeRollout(t, "main", start.Add(time.Second), wait)
-	c.look(t.Context(), run, start, main, nil)
+	for _, at := range []time.Duration{0, time.Second, time.Minute, time.Minute + time.Second} {
+		c.look(t.Context(), run, start.Add(at), main, nil)
+	}
 	if err := os.WriteFile(main, []byte(wait+"\n"+done+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(main, start.Add(2*time.Second), start.Add(2*time.Second)); err != nil {
+	if err := os.Chtimes(main, start.Add(2*time.Minute), start.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	c.look(t.Context(), run, start.Add(2*time.Second), main, nil)
-	if want := []string{"crunch-lead waiting", "crunch-lead waiting --over"}; !slices.Equal(calls, want) {
+	c.look(t.Context(), run, start.Add(2*time.Minute), main, nil)
+	c.look(t.Context(), run, start.Add(4*time.Minute), main, nil)
+	got := slices.DeleteFunc(calls, func(call string) bool { return !strings.HasPrefix(call, "crunch-lead waiting") })
+	if want := []string{"crunch-lead waiting", "crunch-lead waiting", "crunch-lead waiting --over"}; !slices.Equal(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+// A chat question counts as asked only after a normal end of the turn, so the run is told how each of the lead's turns ended.
+func TestACodexLeadSaysHowItsTurnEnded(t *testing.T) {
+	var calls []string
+	run := func(_ context.Context, _ string, args ...string) (string, error) {
+		if args[1] == "turn-over" {
+			calls = append(calls, strings.Join(args[1:], " "))
+		}
+		return "", nil
+	}
+	start := time.Now()
+	c := &Crunch{Bin: "tk"}
+	main := writeRollout(t, "main", start.Add(time.Second), `{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`)
+	c.look(t.Context(), run, start, main, nil)
+	for i, line := range []string{
+		`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}`,
+		`{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t2"}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t3","error":{"message":"m","codex_error_info":"other"}}}`,
+	} {
+		at := start.Add(time.Duration(i+2) * time.Second)
+		if err := os.WriteFile(main, []byte(line+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// The same turn is read again after any later write.
+		for _, at := range []time.Time{at, at.Add(time.Millisecond)} {
+			if err := os.Chtimes(main, at, at); err != nil {
+				t.Fatal(err)
+			}
+			c.look(t.Context(), run, at, main, nil)
+		}
+	}
+	if want := []string{"turn-over", "turn-over --cut", "turn-over --cut"}; !slices.Equal(calls, want) {
 		t.Errorf("calls %q, want %q", calls, want)
 	}
 }
 
-// A run that has ended refuses the report for good: it is not made again every second.
-func TestACodexErrorReportIsGivenUp(t *testing.T) {
-	reports := 0
+// What refuses the report for a moment must not outlast every try, and a run that has ended refuses it for good: the
+// tries are spaced out, and end.
+func TestACodexErrorReportIsTriedAgainLaterAndGivenUp(t *testing.T) {
+	var at []time.Duration
+	var now time.Time
+	start := time.Now()
 	run := func(_ context.Context, _ string, args ...string) (string, error) {
 		if args[1] == "provider-error" {
-			reports++
+			at = append(at, now.Sub(start))
 		}
 		return "", errors.New("that Crunch run has ended")
 	}
-	start := time.Now()
 	c := &Crunch{Bin: "tk", Worker: "Crunch-ab12"}
 	c.look(t.Context(), run, start, "", nil)
 	main := writeRollout(t, "main", start.Add(time.Second), refusedLine)
-	for i := range 6 {
-		c.look(t.Context(), run, start.Add(time.Duration(i+2)*time.Second), main, nil)
+	for i := 1; i < 900; i++ {
+		now = start.Add(time.Duration(i) * time.Second)
+		c.look(t.Context(), run, now, main, nil)
 	}
-	if reports != reportTries {
-		t.Errorf("%d reports, want %d", reports, reportTries)
+	want := []time.Duration{time.Second, 11 * time.Second, 71 * time.Second, 371 * time.Second}
+	if !slices.Equal(at, want) {
+		t.Errorf("reported at %v, want %v", at, want)
 	}
 }
 

@@ -102,6 +102,7 @@ export function adaptPi(pi: PiApi, startsWithPrompt: boolean): ExtensionApi {
   });
 
   return {
+    asksInChat: true,
     on: (event, handler) => {
       if (event === "agent_end") ends.push(handler);
       else pi.on(event, handler);

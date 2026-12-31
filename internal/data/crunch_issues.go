@@ -291,7 +291,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 				}
 				states[t.UID] = state
 				// An Issue another session took leaves the run open, with verify.required as it was.
-				if state.Status == "open" && crunchForeign(run, t, state) {
+				if state.Status == "open" && crunchForeign(run, t, state, g.now()) {
 					if err := restoreCrunchVerify(ctx, c, run.Actor, t); err != nil {
 						return err
 					}
@@ -340,7 +340,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 			state, read := states[t.UID]
 			// A close as done was judged above; one that appeared since is judged by the next call.
 			if read && t.Stage == model.CrunchPrepared && !crunchClosedDone(state) {
-				if err := r.Close(t.UID, "", crunchOwes(*r, *t, state), now); err != nil {
+				if err := r.Close(t.UID, "", crunchOwes(*r, *t, state, now), now); err != nil {
 					return err
 				}
 				r.SawClose(t.UID, state.ClosedAt)
@@ -355,7 +355,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 			// A close as done was judged above; one that appeared since is judged by the next call.
 			case crunchClosedDone(state):
 			case state.Status != "open":
-				if err = r.Close(t.UID, "", crunchOwes(*r, *t, state), now); err == nil {
+				if err = r.Close(t.UID, "", crunchOwes(*r, *t, state, now), now); err == nil {
 					r.SawClose(t.UID, state.ClosedAt)
 				}
 			case t.Stage == model.CrunchClaiming:
@@ -369,7 +369,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 				default:
 					err = r.Unclaim(t.UID)
 				}
-			case crunchForeign(*r, *t, state):
+			case crunchForeign(*r, *t, state, now):
 				err = r.Pass(t.UID, now)
 			}
 			if err != nil {

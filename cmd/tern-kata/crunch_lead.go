@@ -55,6 +55,7 @@ var crunchLeadForms = []crunchLeadForm{
 	{model.CrunchLeadRecover, "<ref>", nil, nil},
 	{model.CrunchLeadActivity, "", []string{"agent"}, []string{"running"}},
 	{model.CrunchLeadWaiting, "", nil, []string{"over"}},
+	{model.CrunchLeadTurnOver, "", nil, []string{"cut"}},
 }
 
 // crunchLeadFlags is the flag table of every verb; crunchLeadForms says which verb takes which. --json is read with the other
@@ -82,6 +83,7 @@ var crunchLeadFlags = []tableFlag{
 	{"agent", true, "the subagent the error or the activity came from", func(p *LaunchPlan, v string) { p.Lead.Call.Agent = v }},
 	{"running", false, "a tool call of the subagent has been going on for a while", func(p *LaunchPlan, _ string) { p.Lead.Call.Running = true }},
 	{"over", false, "the lead no longer waits inside a turn", func(p *LaunchPlan, _ string) { p.Lead.Call.Over = true }},
+	{"cut", false, "the lead's turn was cut short", func(p *LaunchPlan, _ string) { p.Lead.Call.Cut = true }},
 }
 
 // crunchLeadArgs is a `crunch-lead` command line: the call as far as the line gives it, and what is still to be read or checked.

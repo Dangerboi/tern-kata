@@ -22,9 +22,12 @@ import (
 const (
 	// crunchLookEvery is how often a pull request is read from GitHub at most.
 	crunchLookEvery = time.Minute
-	// crunchGitHubPatience is how long `gh` may fail, call after call, before the run pauses. Failures further apart than that
-	// are not one row: a machine that slept between them has not watched GitHub fail all that time.
+	// crunchGitHubPatience is the time limit of the merge's waits: `gh` failing, GitHub refusing a read or blocking a merge, a
+	// merged pull request without its commit.
 	crunchGitHubPatience = 10 * time.Minute
+	// crunchRowGap is how far apart two looks may be and still follow each other. Those limits count only looks that do: a
+	// machine that slept between two has not watched all that time.
+	crunchRowGap = 5 * time.Minute
 	// crunchClaimFor is how long a claim to merge or park a pull request holds. It is longer than everything done under it, so
 	// that only the claim of a process that died runs out.
 	crunchClaimFor = 15 * time.Minute
@@ -64,14 +67,16 @@ func (g *Gateway) mergeCrunch(ctx context.Context, run model.CrunchRun) (model.C
 		if failed, ok := errors.AsType[crunchGitHubError](err); ok && ctx.Err() == nil {
 			// Only a run that waits to merge needs GitHub: one that watches what the person merges goes on without it.
 			if t.Stage == model.CrunchMerging && run.State == model.CrunchRunning {
-				// A refusal to show this one pull request is its own: it is parked and the others go on.
+				// A refusal to show this one pull request is its own: it is parked and the others go on, unless a merge
+				// call went out in this look.
 				if crunchDenied(failed) {
 					if err := g.crunchGitHubDenied(ctx, path, run, t, failed); err != nil {
 						return run, err
 					}
-					continue
-				}
-				if err := g.crunchGitHubFailed(path, run.IssueUID, uid, failed); err != nil {
+					if !tried {
+						continue
+					}
+				} else if err := g.crunchGitHubFailed(path, run.IssueUID, uid, failed); err != nil {
 					return run, err
 				}
 			}
@@ -131,6 +136,10 @@ func (g *Gateway) claimCrunchLook(path, runUID, uid string) (entry model.CrunchI
 		if t.PR.LookedAt != nil && !crunchAged(now, *t.PR.LookedAt, crunchLookEvery) {
 			return errCrunchUnchanged
 		}
+		// A time limit starts over after looks that do not follow each other.
+		if t.PR.LookedAt == nil || now.Sub(*t.PR.LookedAt) > crunchRowGap {
+			t.PR.BlockedSince, t.PR.DeniedSince, t.PR.UnfoundSince = nil, nil, nil
+		}
 		t.PR.LookedAt = &now
 		// A clock that was set back would otherwise hold the merge until it has caught up.
 		if t.PR.PushedAt != nil && t.PR.PushedAt.After(now) {
@@ -141,6 +150,9 @@ func (g *Gateway) claimCrunchLook(path, runUID, uid string) (entry model.CrunchI
 		}
 		if t.PR.BlockedSince != nil && t.PR.BlockedSince.After(now) {
 			t.PR.BlockedSince = nil
+		}
+		if t.PR.UnfoundSince != nil && t.PR.UnfoundSince.After(now) {
+			t.PR.UnfoundSince = nil
 		}
 		entry = *t
 		pr := *t.PR
@@ -402,6 +414,15 @@ func crunchCallOut(pr *model.CrunchPR, now time.Time) bool {
 
 func crunchUnclaim(pr *model.CrunchPR) { pr.MergingAt, pr.CalledAt, pr.ClaimID = nil, nil, "" }
 
+// crunchClaimLeft is how long the claim on pr still holds when nothing releases it, in words.
+func crunchClaimLeft(pr *model.CrunchPR, now time.Time) string {
+	left := int((pr.MergingAt.Add(crunchClaimFor).Sub(now) + time.Minute - 1) / time.Minute)
+	if left == 1 {
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d minutes", left)
+}
+
 // crunchMergeUnderWay says a merge of the run was claimed and its outcome is not recorded yet.
 func crunchMergeUnderWay(run model.CrunchRun, now time.Time) bool {
 	return slices.ContainsFunc(run.Issues, func(t model.CrunchIssue) bool { return t.PR != nil && crunchClaimed(t.PR, now) })
@@ -463,7 +484,8 @@ func (g *Gateway) takeCrunchPR(path, runUID string, t model.CrunchIssue) (releas
 			return errCrunchUnchanged
 		}
 		if crunchCallOut(entry.PR, now) {
-			return fmt.Errorf("the run is merging the pull request of %s right now: run `%s next` in a minute", entry.Ref, crunchLeadCmd)
+			return fmt.Errorf("the run may be merging the pull request of %s right now: run `%s next` in a minute. A merge that was cut off is let go of within %s",
+				entry.Ref, crunchLeadCmd, crunchClaimLeft(entry.PR, now))
 		}
 		crunchUnclaim(entry.PR)
 		entry.PR.MergingAt, entry.PR.ClaimID = &now, id
@@ -480,23 +502,26 @@ func (g *Gateway) takeCrunchPR(path, runUID string, t model.CrunchIssue) (releas
 
 // sendCrunchMerge is the one guarded step that lets a merge call go out: the run is running, the claim is the one the reads were
 // made under and not old, the head is the one that was judged and no question about the Issue is open. What changes the record
-// before it calls the merge off; what comes after it finds the mark that the call is out.
-func (g *Gateway) sendCrunchMerge(path, runUID string, t model.CrunchIssue, claim string) (send bool, err error) {
+// before it calls the merge off; what comes after it finds the mark that the call is out. slow says that only the age of the
+// claim holds it back.
+func (g *Gateway) sendCrunchMerge(path, runUID string, t model.CrunchIssue, claim string) (send, slow bool, err error) {
 	now := g.now().UTC().Truncate(time.Second)
 	_, err = UpdateCrunchRun(path, runUID, func(r *model.CrunchRun) error {
 		entry := r.Issue(t.UID)
 		if r.State != model.CrunchRunning || entry == nil || entry.Stage != model.CrunchMerging || entry.PR == nil ||
-			entry.PR.Head != t.PR.Head || entry.PR.ClaimID != claim || entry.PR.MergingAt == nil ||
-			crunchAged(now, *entry.PR.MergingAt, crunchCallWithin) || r.OpenQuestion(*entry) != nil {
+			entry.PR.Head != t.PR.Head || entry.PR.ClaimID != claim || entry.PR.MergingAt == nil || r.OpenQuestion(*entry) != nil {
+			return errCrunchUnchanged
+		}
+		if slow = crunchAged(now, *entry.PR.MergingAt, crunchCallWithin); slow {
 			return errCrunchUnchanged
 		}
 		entry.PR.CalledAt = &now
 		return nil
 	})
 	if errors.Is(err, errCrunchUnchanged) || errors.Is(err, ErrNoCrunchRun) {
-		return false, nil
+		return false, slow, nil
 	}
-	return err == nil, err
+	return err == nil, false, err
 }
 
 // mergeCrunchPR merges a pull request that was found ready. The record claims the merge first and everything is then read again,
@@ -517,7 +542,7 @@ func (g *Gateway) mergeCrunchPR(ctx context.Context, path string, run model.Crun
 	var unconfirmed string
 	if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 		state, err := c.ReadCrunchIssue(ctx, t.UID)
-		theirs = err == nil && (state.Status != "open" || crunchForeign(run, t, state))
+		theirs = err == nil && (state.Status != "open" || crunchForeign(run, t, state, g.now()))
 		if err != nil || theirs || !run.Flags.Verify && (state.VerifyRequired == nil || !*state.VerifyRequired) {
 			return err
 		}
@@ -548,9 +573,14 @@ func (g *Gateway) mergeCrunchPR(ctx context.Context, path string, run model.Crun
 		// The next look says what to do about what there is now.
 		return false, g.saveCrunchJudgement(path, run.IssueUID, t, facts, d)
 	}
-	send, err := g.sendCrunchMerge(path, run.IssueUID, t, claim)
-	if err != nil || !send {
+	send, slow, err := g.sendCrunchMerge(path, run.IssueUID, t, claim)
+	switch {
+	case err != nil:
 		return false, err
+	case slow:
+		return false, g.countCrunchRefusal(ctx, path, run, t, fmt.Sprintf("reading it took more than %d minutes, too long to merge on what was read", int(crunchCallWithin/time.Minute)))
+	case !send:
+		return false, nil
 	}
 
 	refusal := g.ghMergePR(ctx, run.Checkout, t.PR.Repo, t.PR.Number, repo.Methods[0], t.PR.Head)
@@ -575,12 +605,18 @@ func (g *Gateway) mergeCrunchPR(ctx context.Context, path string, run model.Crun
 	if behind > 0 {
 		return true, nil
 	}
+	return true, g.countCrunchRefusal(ctx, path, run, t, "GitHub refused the merge: "+oneLine(refusal.Error()))
+}
+
+// countCrunchRefusal records why a pull request found ready was not merged, and parks it at the crunchRefusals time. The
+// caller holds its claim.
+func (g *Gateway) countCrunchRefusal(ctx context.Context, path string, run model.CrunchRun, t model.CrunchIssue, why string) error {
 	if t.PR.Refused+1 >= crunchRefusals {
-		return true, g.parkClaimedCrunchPR(ctx, path, run, t, "GitHub refused the merge: "+oneLine(refusal.Error()), "")
+		return g.parkClaimedCrunchPR(ctx, path, run, t, why, "")
 	}
-	return true, g.saveCrunchPR(path, run.IssueUID, t, func(saved *model.CrunchPR) {
+	return g.saveCrunchPR(path, run.IssueUID, t, func(saved *model.CrunchPR) {
 		saved.Refused++
-		saved.Waits = "GitHub refused the merge: " + oneLine(refusal.Error())
+		saved.Waits = why
 	})
 }
 
@@ -601,13 +637,13 @@ func (g *Gateway) finishMergedCrunchPR(ctx context.Context, path string, run mod
 		}
 	}
 	// GitHub may say merged before it names the merge commit, and a fetch right after the merge may still bring the base without
-	// it: either way the Issue stays for the next look.
-	if mergeCommit == "" {
-		return nil
-	}
-	have, err := crunchResolve(ctx, run.Checkout, mergeCommit)
-	if err != nil {
-		return err
+	// it: either way the Issue stays for the next looks.
+	var have string
+	if mergeCommit != "" {
+		var err error
+		if have, err = crunchResolve(ctx, run.Checkout, mergeCommit); err != nil {
+			return err
+		}
 	}
 	if have != "" {
 		in, err := crunchReaches(ctx, run.Checkout, mergeCommit, "refs/remotes/"+run.BaseRemote+"/"+run.BaseBranch)
@@ -619,7 +655,7 @@ func (g *Gateway) finishMergedCrunchPR(ctx context.Context, path string, run mod
 		}
 	}
 	if have == "" {
-		return nil
+		return g.awaitCrunchMergeCommit(ctx, path, run, t)
 	}
 	var done bool
 	var refused error
@@ -640,7 +676,7 @@ func (g *Gateway) finishMergedCrunchPR(ctx context.Context, path string, run mod
 	if !done && refused == nil {
 		return nil
 	}
-	_, err = UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
+	_, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
 		entry := r.Issue(t.UID)
 		if entry == nil || !crunchWatches(*entry) {
 			return errCrunchUnchanged
@@ -662,6 +698,35 @@ func (g *Gateway) finishMergedCrunchPR(ctx context.Context, path string, run mod
 	return err
 }
 
+// awaitCrunchMergeCommit waits for the merge commit of a merged pull request to show in the base, and hands the Issue over
+// when it has not for crunchGitHubPatience: a rewritten base never gets it.
+func (g *Gateway) awaitCrunchMergeCommit(ctx context.Context, path string, run model.CrunchRun, t model.CrunchIssue) error {
+	now := g.now().UTC().Truncate(time.Second)
+	since := now
+	_, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
+		entry := r.Issue(t.UID)
+		if entry == nil || !crunchWatches(*entry) || entry.PR.Head != t.PR.Head {
+			return errCrunchUnchanged
+		}
+		if entry.PR.UnfoundSince == nil || entry.PR.UnfoundSince.After(now) {
+			entry.PR.UnfoundSince = &now
+		}
+		since = *entry.PR.UnfoundSince
+		if entry.Stage == model.CrunchMerging {
+			entry.PR.Waits = "it is merged, but its merge commit is not in " + oneLine(run.BaseBranch) + " yet"
+		}
+		return nil
+	})
+	if errors.Is(err, errCrunchUnchanged) || errors.Is(err, ErrNoCrunchRun) {
+		return nil
+	}
+	if err != nil || now.Sub(since) < crunchGitHubPatience {
+		return err
+	}
+	why := fmt.Sprintf("its pull request is merged, but no merge commit of it was found in %s for %d minutes", oneLine(run.BaseBranch), int(crunchGitHubPatience/time.Minute))
+	return g.handCrunchPR(ctx, path, run, t, "merged", why, "so check that the work is there")
+}
+
 // closeMergedCrunchPR closes uid with its merged pull request as evidence and takes off what handed it over or held it open.
 // done is false, with nothing written, while the Issue is claimed by a session that is not the run's (crunchForeign). The
 // finished mark stays, as closed, on the commit GitHub put into the base, so that a checkout that lacks it still knows to wait; a
@@ -678,7 +743,7 @@ func (c *Client) closeMergedCrunchPR(ctx context.Context, run model.CrunchRun, t
 	if shown.Issue.Status == "open" {
 		claim := CrunchIssueState{Owner: derefString(shown.Issue.Owner)}
 		claim.claimMarks(shown.Issue.Metadata)
-		if crunchForeign(run, t, claim) {
+		if crunchForeign(run, t, claim, at) {
 			return false, nil
 		}
 		evidence := []model.CloseEvidence{{Kind: model.EvidencePR, Value: url}}
@@ -711,7 +776,7 @@ func (g *Gateway) onOpenCrunchIssue(ctx context.Context, run model.CrunchRun, t 
 		if _, gone := errors.AsType[errNoSuchIssue](err); gone {
 			return nil
 		}
-		if err != nil || state.Status != "open" || crunchNotOurs(run, t, state) {
+		if err != nil || state.Status != "open" || crunchNotOurs(run, t, state, g.now()) {
 			return err
 		}
 		return write(ctx, c)
@@ -827,9 +892,14 @@ func (g *Gateway) parkClaimedCrunchPR(ctx context.Context, path string, run mode
 func (g *Gateway) parkCrunchPRs(ctx context.Context, path string, run model.CrunchRun) error {
 	for _, uid := range crunchWatched(run) {
 		t := *run.Issue(uid)
+		// The note says no more than this look saw.
+		note := "the run ended before it was seen merged"
 		if pr, err := g.ghPR(ctx, run.Checkout, t.PR.Repo, t.PR.Number); err == nil {
 			switch pr.State {
+			case "OPEN":
+				note = "the run ended before it was merged"
 			case "MERGED":
+				note = "its pull request is merged, but the run ended before its Issue could be closed"
 				err = g.landCrunchPR(ctx, path, run, t, pr, run.BaseBranch)
 			case "CLOSED":
 				err = g.handCrunchPR(ctx, path, run, t, "closed", "its pull request was closed", "without being merged")
@@ -842,7 +912,6 @@ func (g *Gateway) parkCrunchPRs(ctx context.Context, path string, run model.Crun
 		if t.Stage != model.CrunchMerging {
 			continue
 		}
-		note := "the run ended before it was merged"
 		if q := run.OpenQuestion(t); q != nil {
 			note = "question " + q.ID + " about it was not answered"
 		}
@@ -859,7 +928,7 @@ func (g *Gateway) parkCrunchPRs(ctx context.Context, path string, run model.Crun
 func (g *Gateway) crunchGitHubFailed(path, runUID, uid string, failed error) error {
 	now := g.now().UTC().Truncate(time.Second)
 	_, err := UpdateCrunchRun(path, runUID, func(r *model.CrunchRun) error {
-		if r.GitHubDown == nil || now.Sub(r.GitHubDown.Latest) > crunchGitHubPatience {
+		if r.GitHubDown == nil || now.Sub(r.GitHubDown.Latest) > crunchRowGap {
 			r.GitHubDown = &model.CrunchOutage{Since: now, UID: uid}
 		}
 		r.GitHubDown.Latest = now
@@ -901,8 +970,16 @@ func (g *Gateway) crunchGitHubAnswered(path, runUID, uid string) error {
 }
 
 // crunchDenied says GitHub was reached and would not show what was asked for, which trying later does not change by itself.
+// `gh api` names the kind of a GraphQL error; the other commands print only GitHub's words.
 func crunchDenied(err error) bool {
+	if _, typed := errors.AsType[ghDeniedError](err); typed {
+		return true
+	}
 	said := strings.ToLower(err.Error())
+	if slices.ContainsFunc([]string{"could not resolve to a ", "resource not accessible by", "resource protected by organization saml",
+		"although you appear to have the correct authorization credentials"}, func(sign string) bool { return strings.Contains(said, sign) }) {
+		return true
+	}
 	return (strings.Contains(said, "http 403") || strings.Contains(said, "http 404")) && !crunchPassingRefusal(err)
 }
 
@@ -947,11 +1024,30 @@ func crunchHooksDir(ctx context.Context, dir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if hooks, err = filepath.Rel(strings.TrimSpace(top), hooks); err != nil || !filepath.IsLocal(hooks) {
+		top = strings.TrimSpace(top)
+		rel, err := filepath.Rel(top, hooks)
+		if err != nil || !filepath.IsLocal(rel) {
+			// git names the top folder physically, and the setting may reach it through a symlink.
+			rel, err = filepath.Rel(resolvedPath(top), resolvedPath(hooks))
+		}
+		if err != nil || !filepath.IsLocal(rel) {
 			return "", nil //nolint:nilerr // hooks outside the checkout are no files of a pull request
 		}
+		hooks = rel
 	}
 	return path.Clean(filepath.ToSlash(hooks)), nil
+}
+
+// resolvedPath is p without symlinks, as far as it exists.
+func resolvedPath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(resolvedPath(parent), filepath.Base(p))
 }
 
 // crunchPackageKeys are the settings of package.json that run code on a machine or decide what is published.
@@ -960,18 +1056,29 @@ var crunchPackageKeys = []string{
 	"publishConfig", "release", "release-it", "np", "standard-version", "private", "files", "bin", "version",
 }
 
-// crunchPackages are those of files that are a package.json whose crunchPackageKeys differ between the base and the head of the
-// pull request. One that is missing on both sides or is no JSON object counts as changed.
+// crunchPackages are those of files that are a package.json whose crunchPackageKeys the pull request changes: they differ
+// between where its head left the base and that head. What the base changed since is not its doing. One that is missing on
+// both sides or is no JSON object counts as changed.
 func (g *Gateway) crunchPackages(ctx context.Context, run model.CrunchRun, t model.CrunchIssue, base string, files []string) ([]string, error) {
 	var changed []string
+	var from string
 	for _, file := range files {
 		if !strings.EqualFold(path.Base(file), "package.json") {
 			continue
 		}
+		if from == "" {
+			compared, err := g.ghCompare(ctx, run.Checkout, t.PR.Repo, base, t.PR.Head)
+			if err != nil {
+				return nil, err
+			}
+			if from = compared.MergeBase.SHA; from == "" {
+				return nil, errors.New("gh api did not say where the branch left its base")
+			}
+		}
 		var sides [2]map[string]any
 		var found [2]bool
 		readable := true
-		for i, ref := range []string{base, t.PR.Head} {
+		for i, ref := range []string{from, t.PR.Head} {
 			content, there, err := g.ghFileAt(ctx, run.Checkout, t.PR.Repo, file, ref)
 			if err != nil {
 				return nil, err

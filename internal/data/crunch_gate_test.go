@@ -185,8 +185,9 @@ func TestCrunchParksABlockedMergeOnlyAfterTenMinutes(t *testing.T) {
 	if h.stage(uid) != model.CrunchMerging {
 		t.Fatalf("parked at once: %s", h.stage(uid))
 	}
-	h.later(9 * time.Minute)
-	h.look()
+	for range 9 {
+		h.look()
+	}
 	if h.stage(uid) != model.CrunchParked {
 		t.Fatalf("stage %s", h.stage(uid))
 	}
@@ -205,8 +206,9 @@ func TestCrunchParksWhatGitHubRefusesToShowAndGoesOnWithTheRest(t *testing.T) {
 	if !slices.Equal(h.gh.merges, []int{2}) || h.stage(first) != model.CrunchMerging || h.record().GitHubDown != nil {
 		t.Fatalf("merges %v, %s, %+v", h.gh.merges, h.stage(first), h.record().GitHubDown)
 	}
-	h.later(crunchGitHubPatience)
-	h.look()
+	for range 10 {
+		h.look()
+	}
 	if h.stage(first) != model.CrunchParked || h.record().State != model.CrunchRunning {
 		t.Fatalf("%s %s", h.stage(first), h.record().State)
 	}

@@ -30,7 +30,7 @@ The lead and, with `--full-agents`, each Issue's agent run the program the agent
 | Told the run's state after a compaction | yes | yes | yes | no |
 
 - **pi has no subagents**, so a run with a pi lead needs `--full-agents` and is refused without it. The lead explores by itself, and `--verify`, which has a second subagent check each design, is refused.
-- **A lead without a time limit on its question** asks only once nothing can be started, nothing is being worked and no pull request waits to be merged. The Crunch page takes answers meanwhile. A question asked in the chat is not asked again, and the run sends no reminder of it, until something changes. A Claude Code question form that is open stays open until you answer or close it in the lead's terminal, also when you answered on the page.
+- **A lead without a time limit on its question** asks only once nothing can be started, nothing is being worked and no pull request waits to be merged. The Crunch page takes answers meanwhile. A question asked in the chat is not asked again, and the run sends no reminder of it, until something changes. It counts as asked once the lead's turn ended normally: after a turn you interrupted, or one that failed, the lead is told to ask it again. A Claude Code question form that is open stays open until you answer or close it in the lead's terminal, also when you answered on the page.
 - **A Codex lead** is not told about a compaction. Its first message tells it to run `tern-kata crunch-lead state` when it has lost track.
 - What a lead works without is named when the run starts and on the run's card.
 
@@ -187,15 +187,16 @@ These stay for you to merge, whatever their checks say. The pull request is park
 
 - it changes CI, release or publish steps, credentials, permissions, git hooks, or the hooks and settings of agents (such as `.github/workflows/`, `ci/`, `CODEOWNERS`, `.husky/`, `.claude/`, `.omp/`, `.agents/`), a renamed file under either name. Git hooks count wherever they lie: by their names (such as `pre-push`), in any `hooks` folder, and in the folder `core.hooksPath` names. A `hooks` folder of application code counts too
 - it changes what a `package.json` runs or publishes: its scripts, hook tools, publish and release settings, or version. One that cannot be read counts as changed
+- the run found it ready three times and could not merge it: GitHub refused, or reading it took more than five minutes
 - its list of files cannot be read in full
 - the run did not open it
 - its base takes pull requests through a merge queue
-- GitHub has blocked the merge for ten minutes with nothing running, or refused it at three looks
-- GitHub has refused for ten minutes to let the run read it
+- GitHub has blocked the merge for ten minutes with nothing running
+- GitHub has refused for ten minutes to let the run read it (this and the other ten-minute limits start over after a pause, or when the machine slept)
 - a check that ran on an earlier head has not run on this one ten minutes after the push, or no check ran at all where the repository has them
 - a question about its Issue was not answered
 
-A pull request you merge yourself is noticed, and its Issue closed, also one the lead handed over or failed. One you close without merging is handed back to you, and so is one merged into another branch or without the commit the run pushed. They are watched while the run is on or stopping, and looked at once more when it ends.
+A pull request you merge yourself is noticed, and its Issue closed, also one the lead handed over or failed. If GitHub says it is merged but no merge commit of it shows in the base for ten minutes (a rewritten base never gets it), the Issue is handed to you to check. One you close without merging is handed back to you, and so is one merged into another branch or without the commit the run pushed. They are watched while the run is on or stopping, and looked at once more when it ends.
 
 A pause merges nothing and leaves the pull requests open. A stop, or the end of the run, leaves those still open parked for you.
 
@@ -244,9 +245,9 @@ While the Project has a run, `Shift+Z` shows its state, its options and its Issu
 
 ## Stuck agents
 
-While an agent works on an Issue, the run looks every 5 minutes for a new commit, a change to a file in its worktree, a new comment on the Issue and activity that the agent's program reports. A tool call that is still running counts as activity, and so does waiting for background work, so a long build or test is not stuck.
+While an agent works on an Issue, the run looks every 5 minutes for a new commit, a change to a file in its worktree, a new comment on the Issue and activity that the agent's program reports. A tool call that is still running counts as activity, so a long build or test is not stuck. An agent that ended its turn to wait for background work counts as at work for up to an hour: a dev server left running would otherwise hide a hung agent for good.
 
-- **A report.** An agent whose comment is the last on the Issue has something for the lead to read, and is not called stuck until the lead has been told. From then on the checks count again, since a comment does not show that the agent is still alive.
+- **A report.** An agent that commented on the Issue has something for the lead to read, also when others commented after it, and is not called stuck until the lead has been told. From then on the checks count again, since a comment does not show that the agent is still alive.
 - **Finished work.** Once `finish` has taken an Issue's work, it is not stuck, however long the review and gate steps before `pr` take.
 - **A pull request being put right.** Once the lead has been told to mend one, that work is checked, recovered and handed over like the first work, and `stop` waits for it. An open question about the Issue stops the mend, and the checks with it.
 - **A first-start dialog.** A Claude Code or Codex full agent that waits for you to trust its folder or close an update notice has not started. The lead is told so, with the terminal, and no recovery is used up.
@@ -263,7 +264,7 @@ The card and `tern-kata crunch status` name the reason. A pause does not use up 
 
 | Reason | What to do |
 |---|---|
-| The lead does not answer: it ran no command for 30 minutes after a message from the run reached it | A lead whose question form is open, or that waits inside its turn for a subagent (Claude Code and Codex), does not count as silent. Nothing was ended or released. The lead's next command resumes the run by itself; if none comes, look at its terminal and get it going again. |
+| The lead does not answer: it ran no command for 30 minutes after a message from the run reached it | A lead whose question form is open, or that waits inside its turn for a subagent (Claude Code and Codex), does not count as silent for up to 4 hours of one wait, unless an agent is [stuck](#stuck-agents). Its program says every minute that it waits; 30 minutes after it last did, the lead counts as silent. Nothing was ended or released. The lead's next command resumes the run by itself; if none comes, look at its terminal and get it going again. |
 | The lead cannot be reached: no message could be delivered to it for 30 minutes | The pause names the reason. Fix it, then resume. |
 | The lead is gone: its terminal was closed or its program exited | Resume. A new lead continues the Issues being worked in their worktrees. Those with no commit and no change yet go back to prepared and are started again. |
 | The model provider's usage limit is reached | Wait until the limit resets, or change the model. |

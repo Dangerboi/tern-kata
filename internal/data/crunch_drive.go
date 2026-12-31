@@ -208,7 +208,7 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 	now := g.now()
 	switch {
 	case !alive:
-	case run.ToldAt != nil && !run.LeadWaits && now.Sub(*run.ToldAt) >= crunchLeadPatience:
+	case run.LeadSilent(now, crunchLeadPatience):
 		pause, unheard = model.CrunchPauseLeadSilent, "It ran no command for 30 minutes after a message reached it."
 	case run.State == model.CrunchStopping:
 		// What a failed message left there; see nudgeCrunchLead.
@@ -283,12 +283,12 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 		}
 	case unheard != "" && !worked:
 		seen := crunchLeadSeen(run)
-		how.withoutLead, how.heard = true, &seen
+		how.withoutLead, how.heard, how.silent = true, &seen, pause == model.CrunchPauseLeadSilent
 	default:
 		if unheard != "" && run.Unheard != unheard {
 			seen := crunchLeadSeen(run)
 			saved, err := UpdateCrunchRun(path, uid, func(r *model.CrunchRun) error {
-				if !crunchLeadSeen(*r).Equal(seen) {
+				if !crunchLeadSeen(*r).Equal(seen) || pause == model.CrunchPauseLeadSilent && !r.LeadSilent(now, crunchLeadPatience) {
 					return errCrunchUnchanged
 				}
 				r.Unheard = unheard
@@ -357,7 +357,8 @@ func (g *Gateway) pauseUnheardLead(path string, run model.CrunchRun, pause model
 	seen := crunchLeadSeen(run)
 	_, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
 		// A command of the lead since the drive read the record is an answer.
-		if !crunchLeadSeen(*r).Equal(seen) || !r.PauseFor(pause, note) {
+		// So is a wait it has begun since.
+		if !crunchLeadSeen(*r).Equal(seen) || pause == model.CrunchPauseLeadSilent && !r.LeadSilent(g.now(), crunchLeadPatience) || !r.PauseFor(pause, note) {
 			return errCrunchUnchanged
 		}
 		return nil
@@ -419,9 +420,10 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 			}
 		}
 	}
-	// A question asked in the chat stays there until something changes: nothing closes it, and it is not asked again.
+	// A question asked in the chat stays there until something changes: nothing closes it, and it is not asked again. It
+	// is in the chat once the turn it was printed in ended normally.
 	asks := len(plan.Ask)
-	if !run.Program().Abilities().Has(program.AsksQuestions) && run.Asking != nil &&
+	if !run.Program().Abilities().Has(program.AsksQuestions) && run.Asking != nil && run.Asking.Posed &&
 		!slices.ContainsFunc(plan.Ask, func(id string) bool { return !slices.Contains(run.Asking.IDs, id) }) {
 		asks = 0
 	}
@@ -483,7 +485,7 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 			if r.UnsentSince != nil {
 				r.UnsentSince, r.UnsentWhy, r.Unheard = nil, "", ""
 			}
-			if !waits && !r.LeadWaits && (r.ToldAt == nil || r.ToldAt.After(now)) {
+			if !waits && !r.LeadExcused(now) && (r.ToldAt == nil || r.ToldAt.After(now)) {
 				r.ToldAt = &now
 			}
 			return nil
@@ -588,7 +590,7 @@ func (g *Gateway) letGoCrunch(ctx context.Context, runUID, uid, reason, question
 		return g.letGoCrunch(ctx, runUID, uid, reason, question)
 	}
 	// An Issue the run does not hold and somebody owns is theirs: nothing on it changes. So is one another session claims.
-	foreign := crunchForeign(run, t, state)
+	foreign := crunchForeign(run, t, state, g.now())
 	ours := state.Status == "open" && (state.Owner == "" || held && !foreign)
 	if held && foreign && state.Status == "open" {
 		if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
@@ -649,7 +651,7 @@ func (g *Gateway) letGoCrunch(ctx context.Context, runUID, uid, reason, question
 		case current == nil || current.Stage.Ended():
 			return errCrunchUnchanged
 		case state.Status != "open" && current.Stage.Held():
-			if err := r.Close(uid, "", crunchOwes(*r, *current, state), now); err != nil {
+			if err := r.Close(uid, "", crunchOwes(*r, *current, state, now), now); err != nil {
 				return err
 			}
 			r.SawClose(uid, state.ClosedAt)
@@ -745,6 +747,8 @@ type crunchEnd struct {
 	withoutLead bool
 	// heard is when the lead had last used crunch-lead when it was judged silent: a command since keeps the run.
 	heard *time.Time
+	// silent says it was judged silent rather than out of reach, so that a wait it has begun since keeps the run too.
+	silent bool
 	// holdUntold keeps the run while its lead has not been told to stop a subagent. The lead's own `next` tells it as it ends.
 	holdUntold bool
 }
@@ -782,7 +786,8 @@ func (g *Gateway) endCrunch(ctx context.Context, uid string, how crunchEnd) (sum
 	// The end is claimed in the record: a claim that is old was left by a caller that died.
 	run, err = UpdateCrunchRun(path, uid, func(r *model.CrunchRun) error {
 		if r.EndingAt != nil && !crunchAged(now, *r.EndingAt, model.TeamPendingMaxAge) || !crunchSame(*r, planned) || crunchBusy(*r) ||
-			crunchMergeUnderWay(*r, now) || how.heard != nil && !crunchLeadSeen(*r).Equal(*how.heard) {
+			crunchMergeUnderWay(*r, now) || how.heard != nil && !crunchLeadSeen(*r).Equal(*how.heard) ||
+			how.silent && !r.LeadSilent(now, crunchLeadPatience) {
 			return errCrunchUnchanged
 		}
 		// No start begins while the claim is fresh.
@@ -809,6 +814,8 @@ func (g *Gateway) endCrunch(ctx context.Context, uid string, how crunchEnd) (sum
 }
 
 func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.CrunchRun) (string, error) {
+	// The claim on the end runs out after model.TeamPendingMaxAge: GitHub gets half of that for everything asked of it here.
+	ctx = withNetUntil(ctx, time.Now().Add(model.TeamPendingMaxAge/2))
 	if err := g.parkCrunchPRs(ctx, path, run); err != nil {
 		return "", err
 	}
@@ -849,11 +856,11 @@ func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.Cru
 			claim := CrunchIssueState{Owner: derefString(shown.Issue.Owner)}
 			claim.claimMarks(shown.Issue.Metadata)
 			claim.ClosedBy = closer
-			if asked := (model.CrunchIssue{Ref: o.Ref}); !crunchOthersClose(run, asked, claim) {
+			if asked := (model.CrunchIssue{Ref: o.Ref}); !crunchOthersClose(run, asked, claim, g.now()) {
 				closedUnstarted = append(closedUnstarted, model.CrunchIssue{UID: o.UID, Ref: o.Ref, Title: o.Title, Stage: model.CrunchClosed})
 			}
 		}
-		return c.handBackReopened(ctx, &run, func(t model.CrunchIssue) string { return g.crunchAgentNamed(ctx, run, t) })
+		return c.handBackReopened(ctx, &run, func(t model.CrunchIssue) string { return g.crunchAgentNamed(ctx, run, t) }, g.now())
 	}); err != nil {
 		return "", err
 	}
@@ -890,7 +897,7 @@ func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.Cru
 
 // handBackReopened hands to the person each Issue the run lists as closed and that is open again, so that the summary does not call
 // it closed and no claim of the run stays on it. An Issue another actor took is left as it is.
-func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun, agentLeft func(model.CrunchIssue) string) error {
+func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun, agentLeft func(model.CrunchIssue) string, now time.Time) error {
 	for i := 0; i < len(run.Issues); i++ {
 		t := &run.Issues[i]
 		if t.Stage != model.CrunchClosed {
@@ -921,7 +928,7 @@ func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun, age
 		}
 		reason += agentLeft(*t)
 		// The run let its claim go with the close, so one under no name is the person's.
-		if crunchTheirs(*run, *t, state) {
+		if crunchTheirs(*run, *t, state, now) {
 			t.Stage, t.Reason, t.Finished, t.Owed = model.CrunchPassed, "it was reopened, and somebody else has it", false, ""
 			continue
 		}

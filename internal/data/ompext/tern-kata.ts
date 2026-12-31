@@ -30,6 +30,8 @@ export interface ExtensionApi {
   /** omp's extension event bus, where the parent session hears its subagents' events; older omps have none. */
   events?: { on(channel: string, handler: (data: unknown) => void): unknown };
   logger?: { warn(message: string, context?: Record<string, unknown>): void };
+  /** The agent has no question tool, so a Crunch's lead asks in its chat: pi's. */
+  asksInChat?: boolean;
 }
 
 /** kata's rule for the session id of an agent other than claude and codex (its internal/transcript). */
@@ -270,6 +272,14 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string, worker = "") {
     }
   }
 
+  // A lead that asks in its chat has asked once its turn ends normally: an end that stopped, was aborted or failed is not one.
+  function turnOver(event: unknown): void {
+    const end = asRecord(event);
+    if (!end || end.willContinue === true || !Array.isArray(end.messages)) return;
+    const last = asRecord(end.messages.findLast((m) => asRecord(m)?.role === "assistant"));
+    void crunchLead("turn-over", last?.stopReason === "stop" ? [] : ["--cut"]);
+  }
+
   function onSubagent(data: unknown): void {
     const payload = asRecord(data);
     const id = payload?.id;
@@ -302,6 +312,7 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string, worker = "") {
       cwd = c.cwd;
       ended("", event);
       if (worker) activity.observe(worker, { ...asRecord(event), type: "agent_end" });
+      else if (pi.asksInChat) turnOver(event);
     },
     /** A worker's own session did something. */
     observed(type: string, event: unknown, c: ExtensionContext): void {

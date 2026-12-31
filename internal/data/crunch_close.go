@@ -38,10 +38,10 @@ type crunchVerdict struct {
 
 // crunchOwes is what the lead has to do about the close state reads. The person's close and another session's are only read,
 // and the lead's own of an Issue it was preparing is known to it; any other it accepts.
-func crunchOwes(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) model.CrunchOwed {
+func crunchOwes(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState, now time.Time) model.CrunchOwed {
 	closedBy := state.ClosedBy
 	switch {
-	case closedBy == "" || crunchOthersClose(run, t, state):
+	case closedBy == "" || crunchOthersClose(run, t, state, now):
 		return model.CrunchOwesReading
 	case t.Stage == model.CrunchPrepared && (closedBy == run.LeadTeammate || slices.Contains(run.PastTeammates, closedBy)):
 		return ""
@@ -54,7 +54,7 @@ func crunchOwes(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState
 // tests, and under verify.required a confirmed claim that names that commit. Not judged so are the person's close, the lead's own
 // of an Issue it was preparing, and that of another session (see crunchOthersClose). It writes nothing.
 func (g *Gateway) judgeCrunchClose(ctx context.Context, run model.CrunchRun, issue model.CrunchIssue, state CrunchIssueState, tests []string) (crunchVerdict, error) {
-	v := crunchVerdict{ByPerson: state.ClosedBy == "", ClosedAt: state.ClosedAt, Owed: crunchOwes(run, issue, state)}
+	v := crunchVerdict{ByPerson: state.ClosedBy == "", ClosedAt: state.ClosedAt, Owed: crunchOwes(run, issue, state, g.now())}
 	dir := crunchDir(run, issue)
 	start := cmp.Or(issue.StartCommit, issue.Base)
 	head := ""
@@ -178,8 +178,8 @@ func crunchNewer(ctx context.Context, dir, commit, start string) bool {
 
 // crunchOthersClose says whether the close is another session's, whose work is not the run's to question: of an Issue another
 // session claims, or of one the run does not hold made under a teammate the run does not know.
-func crunchOthersClose(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
-	return crunchForeign(run, t, state) || !t.Stage.Held() && !crunchKnownCloser(run, t, state)
+func crunchOthersClose(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState, now time.Time) bool {
+	return crunchForeign(run, t, state, now) || !t.Stage.Held() && !crunchKnownCloser(run, t, state)
 }
 
 // crunchKnownCloser says whether the teammate that closed the Issue is one of the run's.
@@ -211,25 +211,26 @@ func crunchTeammateOf(subagent string) string {
 
 // crunchTheirs says whether the claim on an Issue the run closed and that is open again is not the run's to take back: another
 // session's, or the person's, which has no teammate.
-func crunchTheirs(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
-	return crunchForeign(run, t, state) || state.Owner != "" && state.Teammate == ""
+func crunchTheirs(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState, now time.Time) bool {
+	return crunchForeign(run, t, state, now) || state.Owner != "" && state.Teammate == ""
 }
 
 // crunchForeign says whether the Issue is claimed by a session that is not the run's: another actor, or the run's actor under a
 // teammate that is neither a lead of the run nor the Issue's subagent, on a claim no lead of the run delegated to it. Such a claim is
 // left alone. It answers this for every reader of a claim or a close. While an agent of its own is being launched its name is not
-// known, so no teammate of the run's actor counts as another session then.
-func crunchForeign(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
-	return state.Owner != "" && (state.Owner != run.Claimant() || !t.Launching && !run.OwnTeammate(t, state.Teammate) && !crunchDelegated(run, state))
+// known, so no teammate of the run's actor counts as another session then. A launch counts only while its `start` shows a
+// sign of life: one that died left Launching set.
+func crunchForeign(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState, now time.Time) bool {
+	return state.Owner != "" && (state.Owner != run.Claimant() || !(t.Launching && crunchStarting(t, now)) && !run.OwnTeammate(t, state.Teammate) && !crunchDelegated(run, state))
 }
 
 // crunchNotOurs says whether the claim on an Issue with a pull request is not the run's: as crunchForeign while the run holds
 // the claim, and as crunchTheirs once it has released it, when a claim under no teammate is the person's.
-func crunchNotOurs(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
+func crunchNotOurs(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState, now time.Time) bool {
 	if t.Stage.Held() {
-		return crunchForeign(run, t, state)
+		return crunchForeign(run, t, state, now)
 	}
-	return crunchTheirs(run, t, state)
+	return crunchTheirs(run, t, state, now)
 }
 
 // crunchDir is where the Issue's branch can be read: its worktree while it is there, else the checkout it was made from.
@@ -308,7 +309,7 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 			if err != nil {
 				return err
 			}
-			taken = crunchForeign(run, issue, state)
+			taken = crunchForeign(run, issue, state, g.now())
 		}
 		if taken {
 			return restoreCrunchVerify(ctx, c, run.Actor, issue)

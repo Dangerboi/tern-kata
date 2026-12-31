@@ -46,8 +46,12 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 			}
 			if n := len(shown.Comments); n > 0 {
 				tree += " " + shown.Comments[n-1].UID
-				if last := shown.Comments[n-1]; crunchReport(run, t, last) {
-					reported[t.UID] = last.UID
+			}
+			// Others may have commented on the Issue since the agent reported.
+			for _, comment := range slices.Backward(shown.Comments) {
+				if crunchReport(run, t, comment) {
+					reported[t.UID] = comment.UID
+					break
 				}
 			}
 			work[t.UID] = tree
@@ -91,6 +95,10 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 func crunchReport(run model.CrunchRun, t model.CrunchIssue, comment g.CommentOut) bool {
 	by := commentTeammate(comment)
 	if by == "" || t.StartedAt == nil || comment.CreatedAt.Before(*t.StartedAt) {
+		return false
+	}
+	// What it wrote before the lead was told to mend the pull request says nothing of the mend.
+	if p := t.Progress; run.Mending(&t) && p.MendAt != nil && comment.CreatedAt.Before(*p.MendAt) {
 		return false
 	}
 	if run.Flags.FullAgents {
