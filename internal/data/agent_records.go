@@ -459,7 +459,11 @@ func (g *Gateway) syncAgentRecords(ctx context.Context, workspace string, dirs a
 	if err != nil {
 		return err
 	}
-	states, _ := readAgentStates(filepath.Join(dirs.state, AgentStatesFile))
+	entries, err := ReadAgents(file)
+	if err != nil {
+		return err
+	}
+	states, _ := g.agentStates(ctx, file, entries)
 	exited := map[string]bool{}
 	for _, s := range states {
 		exited[s.Block] = s.State == model.AgentExited

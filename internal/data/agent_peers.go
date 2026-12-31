@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"path/filepath"
 
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
@@ -60,7 +61,7 @@ func (g *Gateway) saveAgentStates(cmd model.SaveAgentStates) model.AgentStatesSa
 // ReadRunningAgents is what `tern-kata agents` and `tern-kata message` work from: the agents of agents.json that the latest
 // relay has not shown exited, each with its state. With no relay file every agent reads with no state.
 func (g *Gateway) ReadRunningAgents() ([]model.IssueAgent, error) {
-	entries, states, err := g.readAgentsAndStates()
+	entries, states, err := g.readAgentsAndStates(context.Background())
 	if err != nil {
 		return nil, err
 	}
@@ -70,14 +71,14 @@ func (g *Gateway) ReadRunningAgents() ([]model.IssueAgent, error) {
 // ReadAllAgents is every entry of agents.json with its state, the ones the latest relay shows exited too: `tern-kata stop` and
 // `worktree remove` need them, `agents` and `message` do not.
 func (g *Gateway) ReadAllAgents() ([]model.IssueAgent, error) {
-	entries, states, err := g.readAgentsAndStates()
+	entries, states, err := g.readAgentsAndStates(context.Background())
 	if err != nil {
 		return nil, err
 	}
 	return model.AllAgents(entries, states), nil
 }
 
-func (g *Gateway) readAgentsAndStates() ([]model.AgentEntry, []model.AgentState, error) {
+func (g *Gateway) readAgentsAndStates(ctx context.Context) ([]model.AgentEntry, []model.AgentState, error) {
 	file, err := g.agentsFile()
 	if err != nil {
 		return nil, nil, err
@@ -86,7 +87,7 @@ func (g *Gateway) readAgentsAndStates() ([]model.AgentEntry, []model.AgentState,
 	if err != nil {
 		return nil, nil, err
 	}
-	states, err := readAgentStates(filepath.Join(filepath.Dir(file), AgentStatesFile))
+	states, err := g.agentStates(ctx, file, entries)
 	return entries, states, err
 }
 
