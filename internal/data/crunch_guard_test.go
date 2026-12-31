@@ -34,42 +34,6 @@ func (f leadFixture) claimUnder(uid, teammate string) {
 	f.must(f.client.patchCrunch(f.ctx, uid, "tester", map[string]any{teammateKey: teammate}))
 }
 
-func TestACrunchRunWaitsForItsLeadToReadTheLastEnd(t *testing.T) {
-	h := newDriveHost(t)
-	uid := h.issue("Last", 1)
-	record := h.begin().Run
-	h.take(uid, model.CrunchBegin{})
-	h.close(uid)
-	h.idle()
-	h.drive(h.gateway)
-	if h.ended() {
-		t.Fatal("ended before the lead was told")
-	}
-	if h.message(h.record()) == "" {
-		t.Fatal("the lead was not nudged")
-	}
-	h.later(31 * time.Minute)
-	h.drive(h.gateway)
-	if !h.ended() {
-		t.Fatal("a lead that never answers keeps the run for ever")
-	}
-	if got := strings.Join(h.comments(record.IssueUID), "\n"); !strings.Contains(got, "without the lead having read") {
-		t.Errorf("summary %q", got)
-	}
-}
-
-func TestCrunchNextNamesAnEndBeforeItEndsTheRun(t *testing.T) {
-	f := newLeadFixture(t, model.CrunchFlags{})
-	uid, _, _ := f.started("One", model.CrunchAgentCloses)
-	f.closeByPerson(uid)
-	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "was closed in Kata") || strings.Contains(text, "end: the run is over") {
-		t.Fatalf("first next: %s", text)
-	}
-	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "end: the run is over") {
-		t.Errorf("second next: %s", text)
-	}
-}
-
 func TestAStoppingCrunchRunFinishesAnInterruptedStart(t *testing.T) {
 	f := newLeadFixture(t, model.CrunchFlags{})
 	uid, ref, _ := f.started("One", model.CrunchAgentCloses)
@@ -88,6 +52,20 @@ func TestARefusedCrunchCloseWithAnOpenQuestionSetsTheIssueAsideAgain(t *testing.
 	text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
 	if got := f.entry(uid); got.Stage != model.CrunchAside || f.state(uid).Status != "open" {
 		t.Errorf("entry %+v\n%s", got, text)
+	}
+}
+
+// A subagent under a name the run does not know is its own when the lead's session delegated the claim.
+func TestACrunchCloseByADelegateUnderAnyNameIsJudged(t *testing.T) {
+	f := newLeadFixture(t, model.CrunchFlags{})
+	uid, _, entry := f.started("One", model.CrunchAgentCloses)
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadState, Session: "lead-session"})
+	f.must(f.client.patchCrunch(f.ctx, uid, "tester", map[string]any{teammateKey: "worker-1a2b3c", sessionKey: "lead-session"}))
+	f.must(f.client.CloseCrunchIssue(kataclient.WithTeammate(f.ctx, "worker-1a2b3c"), uid, "tester",
+		[]model.CloseEvidence{{Kind: model.EvidenceCommit, Value: f.work(entry, "one.txt")}}))
+	text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+	if got := f.state(uid); got.Status != "open" || !strings.Contains(text, "names no test") {
+		t.Errorf("issue %+v\n%s", got, text)
 	}
 }
 
@@ -139,8 +117,7 @@ func TestEndingACrunchRunLeavesAReopenedIssueToTheSessionThatTookIt(t *testing.T
 	h.take(uid, model.CrunchBegin{})
 	h.close(uid)
 	h.edit(func(r *model.CrunchRun) error {
-		err := r.Close(uid, "", h.clock())
-		r.Issue(uid).LeadTold = true
+		err := r.Close(uid, "", "", h.clock())
 		return err
 	})
 	h.kataCall(func(ctx context.Context, c *Client) error {
@@ -157,7 +134,7 @@ func TestEndingACrunchRunLeavesAReopenedIssueToTheSessionThatTookIt(t *testing.T
 		return c.patchCrunch(ctx, uid, "dana", map[string]any{teammateKey: "their-agent"})
 	})
 	h.idle()
-	h.drive(h.gateway)
+	h.next()
 	if got := h.state(uid); !h.ended() || got.Owner != "dana" || slices.Contains(got.Labels, needsReviewLabel) {
 		t.Errorf("ended %v, state %+v", h.ended(), got)
 	}
@@ -192,8 +169,11 @@ func TestAStaleCrunchVerdictDoesNotReopenALaterClose(t *testing.T) {
 	f.must(err)
 	f.reopen(uid)
 	f.closeByPerson(uid)
-	_, err = f.gateway.applyCrunchClose(f.ctx, runs[0], entry, v)
+	_, stale, err := f.gateway.applyCrunchClose(f.ctx, runs[0], entry, v)
 	f.must(err)
+	if !stale {
+		t.Error("the caller was not told that the verdict was stale")
+	}
 	if got := f.state(uid); got.Status != "closed" {
 		t.Errorf("the later close was reopened: %+v", got)
 	}

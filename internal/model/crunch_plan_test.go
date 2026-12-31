@@ -32,7 +32,7 @@ func ownedBy(owner string) func(*CrunchCandidate) {
 }
 
 func planEntry(id string, stage CrunchStage, files ...string) CrunchIssue {
-	return CrunchIssue{UID: id, Ref: "abc#" + id, Stage: stage, Files: files, LeadTold: true}
+	return CrunchIssue{UID: id, Ref: "abc#" + id, Stage: stage, Files: files}
 }
 
 func preparedEntries(ids ...string) []CrunchIssue {
@@ -137,7 +137,8 @@ func TestPlanCrunch(t *testing.T) {
 				planIssue("6", 1, func(c *CrunchCandidate) { c.PRURL = "https://example.test/pr/1" }),
 				planIssue("7", 1, func(c *CrunchCandidate) { c.Finished, c.ChangesAsked = true, true }),
 			},
-			prepare: []string{"9", "7"},
+			prepare: []string{"7"},
+			waiting: map[string]string{"9": "waits for its child abc#4: child of abc#9, which has a team"},
 			leftOut: map[string]string{
 				"1": "owned by alice",
 				"2": "the issue of a crunch run",
@@ -207,7 +208,7 @@ func TestPlanCrunch(t *testing.T) {
 		{
 			name: "dependents of work this run finished wait for the merge",
 			run: CrunchRun{Started: 2, Issues: []CrunchIssue{
-				{UID: "1", Ref: "abc#1", Stage: CrunchClosed, Commit: "c1", LeadTold: true},
+				{UID: "1", Ref: "abc#1", Stage: CrunchClosed, Commit: "c1"},
 				{UID: "2", Ref: "abc#2", Stage: CrunchHanded, Finished: true},
 				planEntry("3", CrunchPrepared), planEntry("4", CrunchPrepared),
 			}},

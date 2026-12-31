@@ -82,8 +82,9 @@ type CrunchIssueState struct {
 	ClosedBy string
 	// ClosedAt is when the close was made, which tells one close from the next.
 	ClosedAt time.Time
-	// Teammate is the name the claim is held under.
+	// Teammate is the name the claim is held under, and Session the omp session kata-plugin says delegated it.
 	Teammate     string
+	Session      string
 	Evidence     []model.CloseEvidence
 	Owner        string
 	Labels       []string
@@ -414,10 +415,13 @@ func (c *Client) SetCrunchTeammate(ctx context.Context, uid, actor, teammate str
 	return c.patchCrunch(ctx, uid, actor, map[string]any{teammateKey: teammate})
 }
 
+// sessionKey is where kata-plugin names the session of the lead that delegated a claim.
+const sessionKey = "omp.session_id"
+
 // freeOfDelegate is the metadata patch that takes kata-plugin's marks of a subagent off an Issue. The plugin hands an Issue that
 // keeps them to no other subagent, and one that went with its lead takes none of them off.
 func freeOfDelegate() map[string]any {
-	return map[string]any{"omp.subagent_id": nil, "omp.delegate_session_id": nil}
+	return map[string]any{"omp.subagent_id": nil, "omp.delegate_session_id": nil, sessionKey: nil}
 }
 
 // ClearCrunchDelegate takes the marks of a subagent that is gone off uid.
@@ -588,6 +592,7 @@ func (c *Client) ReadCrunchIssue(ctx context.Context, uid string) (CrunchIssueSt
 		Mark: crunchMark(issue.Metadata), Claim: crunchClaim(shown),
 	}
 	state.Teammate, _ = issue.Metadata[teammateKey].(string)
+	state.Session, _ = issue.Metadata[sessionKey].(string)
 	state.ClosedAt = derefTime(issue.ClosedAt)
 	state.Attention, _ = issue.Metadata[model.WorkAttentionKey].(string)
 	state.AttentionMsg, _ = issue.Metadata[model.WorkAttentionMsgKey].(string)

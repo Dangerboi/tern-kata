@@ -612,6 +612,8 @@ func crunchPauseWords(p CrunchPause) string {
 	switch p {
 	case CrunchPauseAsked:
 		return "you paused it"
+	case CrunchPauseLeadSilent:
+		return "the lead does not answer"
 	case CrunchPauseLeadGone:
 		return "its lead is gone"
 	case CrunchPauseQuota:

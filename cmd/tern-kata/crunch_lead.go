@@ -21,7 +21,7 @@ const crunchFileLimit = 256 << 10
 
 const crunchLeadUsage = "usage: tern-kata crunch-lead state|next [--json] | prepared <ref> --files <a,b> --design-file <file> [--hold <q,q>] | " +
 	"question <ref> --file <q.json> [--replaces <id>] | hold <ref> --for <q,q> | asked | answer <id> --text <text>|--recommended | " +
-	"start <ref> [--closes agent|run] [--confirmer <name>] [--again] | finish <ref> --commit <sha> [--test <command>]... | " +
+	"start <ref> [--closes agent|run] [--confirmer <name>] [--again] | finish <ref> [--commit <sha>] [--test <command>]... | " +
 	"fail <ref> --reason <word> --message <text> | hand-over <ref> --message <text> | provider-error --status <n> --message <text> [--agent <name>]"
 
 // crunchLeadForm is one verb: what its operand is called ("" for none) and the flags it needs and takes.
@@ -42,7 +42,7 @@ var crunchLeadForms = []crunchLeadForm{
 	{model.CrunchLeadAsked, "", nil, nil},
 	{model.CrunchLeadAnswer, "<id>", nil, []string{"text", "recommended"}},          // one of the two
 	{model.CrunchLeadStart, "<ref>", nil, []string{"closes", "confirmer", "again"}}, // work set aside keeps its closer
-	{model.CrunchLeadFinish, "<ref>", []string{"commit"}, []string{"test"}},
+	{model.CrunchLeadFinish, "<ref>", nil, []string{"commit", "test"}},              // a close that waits to be accepted names no commit
 	{model.CrunchLeadFail, "<ref>", []string{"reason", "message"}, nil},
 	{model.CrunchLeadHandOver, "<ref>", []string{"message"}, nil},
 	{model.CrunchLeadProviderError, "", []string{"status", "message"}, []string{"agent"}},
@@ -205,6 +205,8 @@ func planCrunchLead(args []string, lookup func(string) (string, bool)) (LaunchPl
 	}
 	run, _ := lookup(crunchRunEnv)
 	call.RunUID = strings.TrimSpace(run)
+	// tern-kata's omp extension sets it for the lead's shell, as kata reads it.
+	call.Session, _ = lookup("KATA_TRANSCRIPT_SESSION_ID")
 	return plan, nil
 }
 

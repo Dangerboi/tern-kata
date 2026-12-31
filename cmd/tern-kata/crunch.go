@@ -265,7 +265,7 @@ func setCrunchState(stop bool, run model.CrunchRun, workspace string, send func(
 			line += "\n" + strings.TrimRight(set.Summary, "\n")
 		}
 	default:
-		line = fmt.Sprintf("Crunch on %s is stopping: it starts nothing more and ends once the Issues being worked are finished.", run.IssueRef)
+		line = fmt.Sprintf("Crunch on %s is stopping: it starts nothing more and ends once the Issues being worked are finished and its lead has accepted every closed one.", run.IssueRef)
 	}
 	_, err := fmt.Fprintln(out, line)
 	return err
@@ -290,6 +290,7 @@ func previewCrunch(flags model.CrunchFlags, project model.Project, workspace str
 var crunchPauseWords = map[model.CrunchPause]string{
 	model.CrunchPauseAsked:       "you paused it",
 	model.CrunchPauseLeadGone:    "its lead's block is gone",
+	model.CrunchPauseLeadSilent:  "its lead does not answer",
 	model.CrunchPauseQuota:       "the agent's usage limit is reached",
 	model.CrunchPauseLogin:       "the agent is not signed in",
 	model.CrunchPauseModel:       "the agent's model is not available",

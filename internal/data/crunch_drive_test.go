@@ -68,6 +68,16 @@ func (h *driveHost) drive(g *Gateway) model.CrunchDriven {
 	return got
 }
 
+// next is the lead's `next`, which ends a run that is done.
+func (h *driveHost) next() string {
+	h.t.Helper()
+	got := h.gateway.crunchLead(context.Background(), model.CrunchLeadCall{Verb: model.CrunchLeadNext, RunUID: h.record().IssueUID, Workspace: h.workspace})
+	if got.Err != nil {
+		h.t.Fatal(got.Err)
+	}
+	return got.Text
+}
+
 func (h *driveHost) record() *model.CrunchRun {
 	h.t.Helper()
 	runs, err := ReadCrunchRuns(h.runsFile())
@@ -122,7 +132,11 @@ func (h *driveHost) claim(uid string) {
 		if err == nil && !claimed {
 			err = errors.New("owned by " + owner)
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		// As a start does: the claim says which lead holds it.
+		return c.SetCrunchTeammate(ctx, uid, h.record().Claimant(), h.record().LeadTeammate)
 	})
 }
 
@@ -200,17 +214,15 @@ func (h *driveHost) ended() bool {
 	return len(runs) == 0
 }
 
-func TestACrunchDriveEndsARunWithNothingLeftOnceWithItsSummary(t *testing.T) {
+func TestACrunchRunWithNothingLeftIsEndedByItsLeadAndNotByTheDrive(t *testing.T) {
 	h := newDriveHost(t)
 	record := h.begin().Run
-	// A lead just at work may be about to create Issues.
-	if h.drive(h.gateway); h.ended() {
-		t.Fatal("ended under a lead just at work")
-	}
 	h.idle()
-	got := h.drive(h.gateway)
-	if !h.ended() || len(got.Lines) != 1 || h.state(record.IssueUID).Status != "closed" {
-		t.Fatalf("drive %+v", got)
+	if h.drive(h.gateway); h.ended() || h.message(h.record()) == "" {
+		t.Fatal("the drive ended a running run, or did not tell its lead")
+	}
+	if text := h.next(); !h.ended() || h.state(record.IssueUID).Status != "closed" {
+		t.Fatalf("next: %s", text)
 	}
 	// A second caller of the same end finds nothing to write.
 	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || ended {
@@ -454,8 +466,7 @@ func TestStoppingACrunchRunWaitsForTheIssuesBeingWorked(t *testing.T) {
 	}
 	h.close(worked)
 	h.edit(func(r *model.CrunchRun) error {
-		err := r.Close(worked, "", h.clock())
-		r.Issue(worked).LeadTold = true
+		err := r.Close(worked, "", "", h.clock())
 		return err
 	})
 	h.drive(h.gateway)
@@ -624,7 +635,7 @@ func TestACrunchEndLeavesAloneAnUnheldIssueSomebodyOwns(t *testing.T) {
 				return err
 			})
 			h.idle()
-			h.drive(h.gateway)
+			h.next()
 			if got := h.state(uid); !h.ended() || got.Owner != owner || slices.Contains(got.Labels, needsReviewLabel) || got.AttentionMsg != "" {
 				t.Fatalf("issue %+v", got)
 			}
@@ -788,7 +799,7 @@ func TestACrunchEndSkipsTheIssuesOfQuestionsNobodyAnswered(t *testing.T) {
 		return nil
 	})
 	h.idle()
-	h.drive(h.gateway)
+	h.next()
 	if !h.ended() {
 		t.Fatalf("the run did not end: %+v", h.record())
 	}
@@ -838,7 +849,7 @@ func TestSettlingClearsAMergedCommitSoThatDependentsMayStart(t *testing.T) {
 	gitRepoAt(t, repo)
 	commit := gitOutput(t, repo, "rev-parse", "HEAD")
 	h.take(uid, model.CrunchBegin{})
-	h.edit(func(r *model.CrunchRun) error { return r.Close(uid, commit, h.clock()) })
+	h.edit(func(r *model.CrunchRun) error { return r.Close(uid, commit, model.CrunchOwesAccept, h.clock()) })
 	got, err := h.gateway.settleCrunch(context.Background(), record.IssueUID)
 	if err != nil || got.Issue(uid).Commit != "" || got.Issue(uid).Stage != model.CrunchClosed {
 		t.Fatalf("settled %+v, %v", got.Issue(uid), err)
@@ -984,13 +995,12 @@ func TestACrunchEndHandsBackAnIssueReopenedAfterItsClose(t *testing.T) {
 	record := h.begin().Run
 	h.take(uid, model.CrunchBegin{Closer: model.CrunchAgentCloses})
 	h.edit(func(r *model.CrunchRun) error {
-		err := r.Close(uid, "", h.clock())
-		r.Issue(uid).LeadTold = true
+		err := r.Close(uid, "", "", h.clock())
 		return err
 	})
 	// Open and claimed, as a lead leaves it that reopens what its repository does not count as done.
 	h.idle()
-	h.drive(h.gateway)
+	h.next()
 	if !h.ended() {
 		t.Fatalf("the run did not end: %+v", h.record())
 	}

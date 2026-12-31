@@ -279,6 +279,24 @@ func (t CrunchIssue) SameHold(seen CrunchIssue) bool {
 
 func (t *CrunchIssue) forgetRefusal() { t.Reopened, t.RefusedAt, t.RefusalTold = "", nil, false }
 
+func (t *CrunchIssue) refuse(why string, closed time.Time) {
+	// The same close judged again is no news.
+	if t.Reopened != why || t.RefusedAt == nil || !t.RefusedAt.Equal(closed) {
+		t.RefusalTold = false
+	}
+	t.Reopened, t.RefusedAt = why, &closed
+}
+
+// RefusePrepared records that a close of a prepared Issue was refused. Nobody holds it: it stays one to start.
+func (r *CrunchRun) RefusePrepared(uid, why string, closed time.Time) error {
+	t, err := r.entry(uid, "refused", CrunchPrepared)
+	if err != nil {
+		return err
+	}
+	t.refuse(why, closed)
+	return nil
+}
+
 // Reopen records that the close of an Issue made at closed was refused: it is being worked again, or set aside again while a
 // question on it is open, and why says what was missing. An accepted close the lead reopened goes back to work the same way.
 func (r *CrunchRun) Reopen(uid, why string, closed time.Time) error {
@@ -286,11 +304,8 @@ func (r *CrunchRun) Reopen(uid, why string, closed time.Time) error {
 	if err != nil {
 		return err
 	}
-	// The same close judged again is no news.
-	if t.Reopened != why || t.RefusedAt == nil || !t.RefusedAt.Equal(closed) {
-		t.RefusalTold = false
-	}
-	t.Stage, t.Reopened, t.RefusedAt, t.EndedAt, t.LeadTold = CrunchWorking, why, &closed, nil, false
+	t.refuse(why, closed)
+	t.Stage, t.EndedAt, t.Owed = CrunchWorking, nil, ""
 	if slices.ContainsFunc(r.Questions, func(q CrunchQuestion) bool {
 		return q.IssueUID == uid && (q.State == CrunchWaiting || q.State == CrunchUnanswered)
 	}) {
@@ -334,27 +349,44 @@ func (r *CrunchRun) Begin(uid string, start CrunchBegin, now time.Time) error {
 }
 
 func (t *CrunchIssue) end(stage CrunchStage, now time.Time) {
-	t.Stage = stage
+	t.Stage, t.Owed, t.ClosedPrepared = stage, "", false
 	t.EndedAt = &now
 	t.StartSign = nil
 	t.forgetRefusal()
 }
 
-// Unread says whether the Issue ended without the lead having been told. An Issue handed over or skipped is ended by the lead
-// itself, or by a run that is ending.
-func (t CrunchIssue) Unread() bool {
-	return (t.Stage == CrunchClosed || t.Stage == CrunchPassed) && !t.LeadTold
-}
-
-// Unread are the Issues that ended without the lead having been told.
-func (r CrunchRun) Unread() []CrunchIssue {
+// Unaccepted are the closed Issues whose report the lead has not accepted.
+func (r CrunchRun) Unaccepted() []CrunchIssue {
 	var out []CrunchIssue
 	for _, t := range r.Issues {
-		if t.Unread() {
+		if t.Stage == CrunchClosed && t.Owed == CrunchOwesAccept {
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+// OwnSession says whether session is one the run's leads ran in.
+func (r CrunchRun) OwnSession(session string) bool {
+	return session != "" && slices.Contains(r.LeadSessions, session)
+}
+
+// Unclose takes up an Issue closed while it was prepared that is open again. One without a design, such as an earlier run's,
+// is forgotten, so that the plan offers it anew.
+func (r *CrunchRun) Unclose(uid string) error {
+	t, err := r.entry(uid, "taken up again", CrunchClosed)
+	if err != nil {
+		return err
+	}
+	if !t.ClosedPrepared {
+		return refused("%s was not closed while it was prepared.", t.Ref)
+	}
+	if len(t.Files) == 0 {
+		r.Issues = slices.DeleteFunc(r.Issues, func(other CrunchIssue) bool { return other.UID == uid })
+		return nil
+	}
+	t.Stage, t.EndedAt, t.Owed, t.ClosedPrepared = CrunchPrepared, nil, "", false
+	return nil
 }
 
 // OwnTeammate says whether a claim of the run's actor under teammate is the run's: no name, one of its leads', or the name
@@ -370,17 +402,20 @@ func (r CrunchRun) OwnTeammate(t CrunchIssue, teammate string) bool {
 
 func (r *CrunchRun) resetFailures() { r.FailReason, r.FailCount = "", 0 }
 
-// Close records that an Issue of the run is closed in Kata: one it holds, or one closed before it was started.
-func (r *CrunchRun) Close(uid, commit string, now time.Time) error {
+// Close records that an Issue of the run is closed in Kata: one it holds, or one closed before it was started. owed is what
+// the lead still has to do about it.
+func (r *CrunchRun) Close(uid, commit string, owed CrunchOwed, now time.Time) error {
 	t, err := r.entry(uid, "closed", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside)
 	if err != nil {
 		return err
 	}
+	prepared := t.Stage == CrunchPrepared
 	// Only work that was started breaks a row of failures.
-	if t.Stage != CrunchPrepared {
+	if !prepared {
 		r.resetFailures()
 	}
 	t.end(CrunchClosed, now)
+	t.Owed, t.ClosedPrepared = owed, prepared
 	t.Commit = cmp.Or(commit, t.Commit)
 	return nil
 }
@@ -409,8 +444,8 @@ func (r *CrunchRun) CloseMerged(uid string, now time.Time) error {
 		return refused("%s was not handed over as finished, so it cannot be closed as merged.", t.Ref)
 	}
 	t.end(CrunchClosed, now)
-	// The lead reported the work when it was handed over.
-	t.Finished, t.Reason, t.Commit, t.LeadTold = false, "", "", true
+	// The lead reported the work when it was handed over, so nothing is owed.
+	t.Finished, t.Reason, t.Commit = false, "", ""
 	return nil
 }
 
@@ -421,6 +456,7 @@ func (r *CrunchRun) Pass(uid string, now time.Time) error {
 		return err
 	}
 	t.end(CrunchPassed, now)
+	t.Owed = CrunchOwesReading
 	r.resetFailures()
 	return nil
 }
@@ -501,7 +537,7 @@ func (r *CrunchRun) Resume() error {
 	case CrunchStopping:
 		return refused("The run is stopping and cannot be resumed.")
 	}
-	r.State, r.Pause, r.PauseNote = CrunchRunning, "", ""
+	r.State, r.Pause, r.PauseNote, r.ToldAt = CrunchRunning, "", "", nil
 	r.resetFailures()
 	return nil
 }
@@ -511,6 +547,7 @@ func (r *CrunchRun) Stop() error {
 	if r.State == CrunchStopping {
 		return refused("The run is stopping already.")
 	}
-	r.State, r.Pause, r.PauseNote, r.Stopped = CrunchStopping, "", "", true
+	// A silent lead is judged by a message it got after the stop.
+	r.State, r.Pause, r.PauseNote, r.Stopped, r.ToldAt = CrunchStopping, "", "", true, nil
 	return nil
 }

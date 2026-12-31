@@ -20,7 +20,8 @@ const (
 	CrunchRunning CrunchState = "running"
 	// CrunchPaused starts nothing and never ends by itself; CrunchRun.Pause says why.
 	CrunchPaused CrunchState = "paused"
-	// CrunchStopping starts nothing and ends once no Issue of the run is being worked.
+	// CrunchStopping starts nothing and ends once no Issue of the run is being worked and no close waits to be accepted, or its
+	// lead is gone or silent.
 	CrunchStopping CrunchState = "stopping"
 )
 
@@ -30,6 +31,7 @@ type CrunchPause string
 const (
 	CrunchPauseAsked       CrunchPause = "asked"
 	CrunchPauseLeadGone    CrunchPause = "lead_gone"
+	CrunchPauseLeadSilent  CrunchPause = "lead_silent"
 	CrunchPauseQuota       CrunchPause = "agent_quota"
 	CrunchPauseLogin       CrunchPause = "agent_login"
 	CrunchPauseModel       CrunchPause = "agent_model"
@@ -108,6 +110,16 @@ const (
 	CrunchRunCloses   CrunchCloser = "run"
 )
 
+// CrunchOwed is what the lead of a run still has to do about an Issue that ended.
+type CrunchOwed string
+
+const (
+	// CrunchOwesAccept: the close waits for the lead to read the report and run `finish`, and keeps the run from ending.
+	CrunchOwesAccept CrunchOwed = "accept"
+	// CrunchOwesReading: `next` has to say once how the Issue ended, so that the lead stops what still works on it.
+	CrunchOwesReading CrunchOwed = "read"
+)
+
 // CrunchIssue is an Issue the run prepared or took. Files are the ones its design names; HeldFor are the ids of open questions whose
 // answer could affect it. Tried says that its one try was used up. VerifyBefore is `verify.required` as it was before the run set
 // it, nil when the run did not set it.
@@ -130,16 +142,18 @@ type CrunchIssue struct {
 	StartCommit string `json:"start_commit,omitempty"`
 	// LeadBlock is the block of the lead that started the Issue's subagent; a lead in another block inherited the work.
 	LeadBlock string `json:"lead_block,omitempty"`
-	// LeadTold says that the lead knows how the Issue ended.
-	LeadTold     bool       `json:"lead_told,omitempty"`
-	Commit       string     `json:"commit,omitempty"`
-	Finished     bool       `json:"finished,omitempty"`
-	Tried        bool       `json:"tried,omitempty"`
-	Reason       string     `json:"reason,omitempty"`
-	Confirmer    string     `json:"confirmer,omitempty"`
-	VerifyBefore *bool      `json:"verify_before,omitempty"`
-	StartedAt    *time.Time `json:"started_at,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	// Owed is what the lead still has to do about how the Issue ended.
+	Owed CrunchOwed `json:"owed,omitempty"`
+	// ClosedPrepared says that the Issue was closed while it was prepared: open again, it is worked like any other.
+	ClosedPrepared bool       `json:"closed_prepared,omitempty"`
+	Commit         string     `json:"commit,omitempty"`
+	Finished       bool       `json:"finished,omitempty"`
+	Tried          bool       `json:"tried,omitempty"`
+	Reason         string     `json:"reason,omitempty"`
+	Confirmer      string     `json:"confirmer,omitempty"`
+	VerifyBefore   *bool      `json:"verify_before,omitempty"`
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	EndedAt        *time.Time `json:"ended_at,omitempty"`
 	// StartSign is renewed by a `start` while it runs; a claim whose sign is old was left by one that died.
 	StartSign *time.Time `json:"start_sign,omitempty"`
 	// Reopened says why the close of the Issue was refused and it was reopened. RefusedAt is when that close was made and
@@ -238,8 +252,10 @@ type CrunchRun struct {
 
 	// Offered are the Issues `next` told the lead to prepare, one of which may be closed without ever getting an entry.
 	Offered []CrunchOffer `json:"offered,omitempty"`
-	// UnreadNudged is when the lead was first told of an end it has not read, since it was last there.
-	UnreadNudged *time.Time `json:"unread_nudged,omitempty"`
+	// ToldAt is when the first message since the lead's last command reached it; a lead that leaves it unanswered is silent.
+	ToldAt *time.Time `json:"told_at,omitempty"`
+	// LeadSessions are the omp sessions `crunch-lead` was run in: kata-plugin names the one that delegated a claim.
+	LeadSessions []string `json:"lead_sessions,omitempty"`
 
 	Issues    []CrunchIssue    `json:"issues,omitempty"`
 	Questions []CrunchQuestion `json:"questions,omitempty"`
@@ -388,8 +404,8 @@ type CrunchPlan struct {
 	LeftOut []CrunchLeft      `json:"left_out,omitempty"`
 	// BelowFloor counts the Issues only the priority floor leaves out.
 	BelowFloor int `json:"below_floor,omitempty"`
-	// Unread are the Issues that ended without the lead having been told.
-	Unread []string `json:"unread,omitempty"`
-	// Done says that nothing is being worked, nothing is left to prepare, ask, start or close, and the lead has seen every end.
+	// Unaccepted are the closed Issues whose report the lead has not accepted.
+	Unaccepted []string `json:"unaccepted,omitempty"`
+	// Done says that nothing is being worked, nothing is left to prepare, ask, start or close, and every close is accepted.
 	Done bool `json:"done,omitempty"`
 }

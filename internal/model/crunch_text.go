@@ -112,12 +112,9 @@ func CrunchFlagsText(flags CrunchFlags) string {
 
 // CrunchSummary is what the run did, for its Issue when it ends.
 func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
-	var closed, handed, needs, skipped, blocked, left, unread []string
-	for _, t := range run.Unread() {
-		// One that was never started has no report.
-		if t.StartedAt != nil {
-			unread = append(unread, oneLine(t.Ref+" "+t.Title))
-		}
+	var closed, handed, needs, skipped, blocked, left, unaccepted []string
+	for _, t := range run.Unaccepted() {
+		unaccepted = append(unaccepted, oneLine(t.Ref+" "+t.Title))
 	}
 	for _, t := range run.Issues {
 		line := oneLine(t.Ref + " " + t.Title)
@@ -195,7 +192,7 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		lines []string
 	}{
 		{"Closed", closed},
-		{"Ended without the lead having read the report", unread},
+		{"Closed without the lead having accepted the report", unaccepted},
 		{"Handed over, finished and waiting to be merged", handed},
 		{"Needs you", needs},
 		{"Questions without an answer", unanswered},

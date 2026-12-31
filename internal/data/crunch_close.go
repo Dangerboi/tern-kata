@@ -26,6 +26,8 @@ type crunchVerdict struct {
 	Accepted bool
 	// ByPerson is a close without a teammate name, which is never questioned.
 	ByPerson bool
+	// Owed is what the lead has to do about an accepted close.
+	Owed model.CrunchOwed
 	// Commit is the branch's head when the branch holds commits that are not merged, so that what depends on the Issue waits for
 	// them, else the commit an accepted close of an agent names.
 	Commit string
@@ -33,14 +35,25 @@ type crunchVerdict struct {
 	Missing string
 }
 
-// judgeCrunchClose judges the close state reads on an Issue the run holds. A close without a teammate name is the person's. An
-// agent's needs a commit on the Issue's branch past its start and a test, from the close or from tests, and under
-// verify.required a confirmed claim that names that commit. It writes nothing.
+// crunchOwes is what the lead has to do about a close made under the teammate closedBy of an entry that is not ended yet. The
+// person's close is only read, and the lead's own of an Issue it was preparing is known to it; any other it accepts.
+func crunchOwes(run model.CrunchRun, t model.CrunchIssue, closedBy string) model.CrunchOwed {
+	switch {
+	case closedBy == "":
+		return model.CrunchOwesReading
+	case t.Stage == model.CrunchPrepared && (closedBy == run.LeadTeammate || slices.Contains(run.PastTeammates, closedBy)):
+		return ""
+	}
+	return model.CrunchOwesAccept
+}
+
+// judgeCrunchClose judges the close state reads on an Issue the run holds or prepared. A close without a teammate name is the
+// person's, any other an agent's: it needs a commit on the Issue's branch past its start and a test, from the close or from
+// tests, and under verify.required a confirmed claim that names that commit. Not judged so are the person's close, the lead's own
+// of an Issue it was preparing, and that of another session that took the Issue, whose work is not the run's to question. It writes
+// nothing.
 func (g *Gateway) judgeCrunchClose(ctx context.Context, run model.CrunchRun, issue model.CrunchIssue, state CrunchIssueState, tests []string) (crunchVerdict, error) {
-	v := crunchVerdict{ByPerson: state.ClosedBy == ""}
-	// Another session that took the Issue closed it as its own work, which is not the run's to question.
-	v.ByPerson = v.ByPerson || crunchForeign(run, issue, state)
-	v.ClosedAt = state.ClosedAt
+	v := crunchVerdict{ByPerson: state.ClosedBy == "", ClosedAt: state.ClosedAt, Owed: crunchOwes(run, issue, state.ClosedBy)}
 	dir := crunchDir(run, issue)
 	start := cmp.Or(issue.StartCommit, issue.Base)
 	head := ""
@@ -59,7 +72,7 @@ func (g *Gateway) judgeCrunchClose(ctx context.Context, run model.CrunchRun, iss
 			v.Commit = head
 		}
 	}
-	if v.ByPerson {
+	if v.ByPerson || v.Owed == "" || crunchForeign(run, issue, state) {
 		v.Accepted = true
 		return v, nil
 	}
@@ -117,7 +130,10 @@ func (g *Gateway) crunchCloseCommit(ctx context.Context, run model.CrunchRun, di
 			if found != "" && crunchMerged(ctx, run.Checkout, found) && crunchNewer(ctx, run.Checkout, found, start) {
 				return found, "", nil
 			}
-			why = fmt.Sprintf("the branch %s is gone and commit %s is not merged", branch, oneLine(e.Value))
+			why = fmt.Sprintf("commit %s is not merged", oneLine(e.Value))
+			if branch != "" {
+				why = "the branch " + branch + " is gone and " + why
+			}
 			continue
 		}
 		if sha, why, err = crunchCheckCommit(ctx, dir, branch, start, e.Value); err != nil || sha != "" {
@@ -152,9 +168,10 @@ func crunchNewer(ctx context.Context, dir, commit, start string) bool {
 }
 
 // crunchForeign says whether the Issue is claimed by a session that is not the run's: another actor, or the run's actor under a
-// teammate that is neither a lead of the run nor the Issue's subagent. Such a claim is left alone.
+// teammate that is neither a lead of the run nor the Issue's subagent, on a claim no lead of the run delegated. Such a claim is
+// left alone. It answers this for every reader of a claim or a close.
 func crunchForeign(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
-	return state.Owner != "" && (state.Owner != run.Claimant() || !run.OwnTeammate(t, state.Teammate))
+	return state.Owner != "" && (state.Owner != run.Claimant() || !run.OwnTeammate(t, state.Teammate) && !run.OwnSession(state.Session))
 }
 
 // crunchDir is where the Issue's branch can be read: its worktree while it is there, else the checkout it was made from.
@@ -171,15 +188,16 @@ func crunchDir(run model.CrunchRun, t model.CrunchIssue) string {
 }
 
 // applyCrunchClose does what a verdict says, in Kata first and then in the record: an accepted close ends the entry, with the
-// finished mark when the close leaves a commit, and puts verify.required back; one that is not accepted reopens and claims the
-// Issue again and leaves it being worked, with the reason for `next`. A repeat finishes what an interrupted call left.
-func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, issue model.CrunchIssue, v crunchVerdict) (model.CrunchRun, error) {
+// finished mark when the close leaves a commit, and puts verify.required back; one that is not accepted reopens the Issue, claims
+// one the run held again, and leaves the reason for `next`. A repeat finishes what an interrupted call left. stale says that the
+// Issue was closed anew since the verdict, so that nothing was done.
+func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, issue model.CrunchIssue, v crunchVerdict) (updated model.CrunchRun, stale bool, err error) {
 	path, err := g.crunchRunsPath()
 	if err != nil {
-		return run, err
+		return run, false, err
 	}
 	now := g.now().UTC().Truncate(time.Second)
-	taken, stale := false, false
+	taken := false
 	if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 		if v.Accepted {
 			if v.Commit != "" {
@@ -215,6 +233,10 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 				return err
 			}
 		}
+		// Nobody holds a prepared Issue.
+		if issue.Stage == model.CrunchPrepared {
+			return nil
+		}
 		// The close may have dropped the claim.
 		claimed, owner, err := c.ClaimCrunchIssue(ctx, issue.UID, run.Claimant())
 		if err != nil {
@@ -233,20 +255,22 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 		}
 		return c.SetCrunchTeammate(ctx, issue.UID, run.Claimant(), run.LeadTeammate)
 	}); err != nil {
-		return run, err
+		return run, false, err
 	}
 	if stale {
-		return run, nil
+		return run, true, nil
 	}
-	updated, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
+	updated, err = UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
 		switch t := r.Issue(issue.UID); {
-		case t == nil || !t.Stage.Held():
+		case t == nil || t.Stage != model.CrunchPrepared && !t.Stage.Held():
 			// Another caller applied it already.
 			return nil
 		case v.Accepted:
-			return r.Close(issue.UID, v.Commit, now)
+			return r.Close(issue.UID, v.Commit, v.Owed, now)
 		case taken:
 			return r.Pass(issue.UID, now)
+		case t.Stage == model.CrunchPrepared:
+			return r.RefusePrepared(issue.UID, v.Missing, v.ClosedAt)
 		default:
 			// The branch's commits stay on the entry, so that what comes after still waits for them.
 			t.Commit = cmp.Or(v.Commit, t.Commit)
@@ -254,7 +278,7 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 		}
 	})
 	if err != nil {
-		return run, err
+		return run, false, err
 	}
-	return updated, nil
+	return updated, false, nil
 }

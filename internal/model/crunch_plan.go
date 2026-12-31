@@ -36,10 +36,10 @@ func PlanCrunch(run CrunchRun, issues []CrunchCandidate) CrunchPlan {
 	p.check(&plan)
 	startable := p.start(&plan)
 	p.ask(&plan, startable)
-	for _, t := range run.Unread() {
-		plan.Unread = append(plan.Unread, t.Ref)
+	for _, t := range run.Unaccepted() {
+		plan.Unaccepted = append(plan.Unaccepted, t.Ref)
 	}
-	plan.Done = plan.NoWork() && len(plan.Unread) == 0
+	plan.Done = plan.NoWork() && len(plan.Unaccepted) == 0
 	return plan
 }
 
@@ -64,7 +64,7 @@ func (p CrunchPlan) Key() string {
 	list("start", p.Start)
 	b.WriteString("ask " + strings.Join(p.Ask, " ") + ";")
 	list("close", p.Close)
-	b.WriteString("unread " + strings.Join(p.Unread, " ") + ";")
+	b.WriteString("accept " + strings.Join(p.Unaccepted, " ") + ";")
 	b.WriteString("done " + strconv.FormatBool(p.Done))
 	return b.String()
 }
@@ -367,22 +367,34 @@ func endedBlockerWhy(entry *CrunchIssue) string {
 	return "waits for " + entry.Ref
 }
 
-// childWhy says why a parent is not prepared or started yet: it is worked after its children, so one that is still in the run,
-// or whose finished work is not merged, holds it. One the run is through with or does not take holds nothing.
+// childWhy says why a parent is not prepared or started yet: it is worked only after all its children are closed, whether the
+// run works them or not, and after the finished ones are merged.
 func (p *crunchPlanner) childWhy(u int) string {
 	if refs := p.issues[u].UnmergedChildren; len(refs) > 0 {
 		return "waits for " + refs[0] + " to be merged"
 	}
-	for _, b := range p.children[u] {
-		c := &p.issues[b]
-		switch {
-		case (c.Finished || c.PRURL != "") && (!c.Merged || c.Unpulled):
-			return "waits for " + c.Ref + " to be merged"
-		case p.inScope[b] || p.standing[b] == crunchMerged:
-			return "waits for its child " + c.Ref
-		}
+	if len(p.children[u]) == 0 {
+		return ""
 	}
-	return ""
+	// One the run is working through names the wait best.
+	i := slices.IndexFunc(p.children[u], func(b int) bool { return p.inScope[b] })
+	b := p.children[u][max(i, 0)]
+	c := &p.issues[b]
+	wait := "waits for its child " + c.Ref
+	switch {
+	case (c.Finished || c.PRURL != "") && (!c.Merged || c.Unpulled):
+		return "waits for " + c.Ref + " to be merged"
+	case p.inScope[b]:
+	case p.standing[b] == crunchEnded:
+		return endedBlockerWhy(p.entries[c.UID])
+	case p.standing[b] == crunchExcluded || p.standing[b] == crunchScheduled:
+		return wait + ": " + p.why[b]
+	case p.standing[b] == crunchWorkable && !p.run.Flags.Takes(c.Priority):
+		return wait + ", below the priority floor"
+	case p.standing[b] == crunchWorkable:
+		return wait + ", which this run does not take"
+	}
+	return wait
 }
 
 // holdQuestions finds what each question without an answer keeps back: its own Issue, what that blocks through chains, and the
