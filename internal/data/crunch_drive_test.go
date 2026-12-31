@@ -213,7 +213,7 @@ func TestACrunchDriveEndsARunWithNothingLeftOnceWithItsSummary(t *testing.T) {
 		t.Fatalf("drive %+v", got)
 	}
 	// A second caller of the same end finds nothing to write.
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID); err != nil || ended {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || ended {
 		t.Fatalf("second end: ended %v, %v", ended, err)
 	}
 	if got := h.comments(record.IssueUID); len(got) != 1 || !strings.HasPrefix(got[0], "Crunch run ended.") {
@@ -385,14 +385,14 @@ func TestACrunchLeadIsToldAtOnceOfAnIssueOnlyItCanMoveOn(t *testing.T) {
 		"no worktree": func(*model.CrunchRun, string) error { return nil },
 		"reopened": func(r *model.CrunchRun, uid string) error {
 			r.Issue(uid).Worktree = "somewhere"
-			return r.Reopen(uid, "no test")
+			return r.Reopen(uid, "no test", time.Unix(1, 0))
 		},
 		"reopened while stopping": func(r *model.CrunchRun, uid string) error {
 			r.Issue(uid).Worktree = "somewhere"
 			if err := r.Stop(); err != nil {
 				return err
 			}
-			return r.Reopen(uid, "no test")
+			return r.Reopen(uid, "no test", time.Unix(1, 0))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -453,7 +453,11 @@ func TestStoppingACrunchRunWaitsForTheIssuesBeingWorked(t *testing.T) {
 		t.Fatal("ended with an Issue being worked")
 	}
 	h.close(worked)
-	h.edit(func(r *model.CrunchRun) error { return r.Close(worked, "", h.clock()) })
+	h.edit(func(r *model.CrunchRun) error {
+		err := r.Close(worked, "", h.clock())
+		r.Issue(worked).LeadTold = true
+		return err
+	})
 	h.drive(h.gateway)
 	if !h.ended() || h.state(record.IssueUID).Status != "closed" || h.state(prepared).Status != "open" {
 		t.Fatal("the run did not end, or touched the prepared Issue")
@@ -633,13 +637,13 @@ func TestACrunchEndIsNotTakenFromAPausedRunOrOneWithWorkLeft(t *testing.T) {
 	record := h.begin().Run
 	// A pause recorded after a drive or `next` saw the plan done.
 	h.edit(func(r *model.CrunchRun) error { r.PauseFor(model.CrunchPauseAsked, ""); return nil })
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID); err != nil || ended || h.record().State != model.CrunchPaused {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || ended || h.record().State != model.CrunchPaused {
 		t.Fatalf("a paused run: ended %v, %v", ended, err)
 	}
 	h.edit(func(r *model.CrunchRun) error { return r.Resume() })
 	// An Issue created since that plan.
 	h.issue("New", 1)
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID); err != nil || ended || h.record().State != model.CrunchRunning {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || ended || h.record().State != model.CrunchRunning {
 		t.Fatalf("a run with work left: ended %v, %v", ended, err)
 	}
 }
@@ -846,7 +850,7 @@ func TestEndingACrunchRunIsClaimedByOneCaller(t *testing.T) {
 	record := h.begin().Run
 	now := h.clock()
 	h.edit(func(r *model.CrunchRun) error { r.EndingAt = &now; return nil })
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID); err != nil || ended || h.ended() {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || ended || h.ended() {
 		t.Fatalf("an end under way was taken: ended %v, %v", ended, err)
 	}
 	// The caller that claimed it wrote the summary and closed the Issue, then died.
@@ -854,7 +858,7 @@ func TestEndingACrunchRunIsClaimedByOneCaller(t *testing.T) {
 		return c.CloseCrunchIssue(ctx, record.IssueUID, "dana", []model.CloseEvidence{{Kind: model.EvidenceExternal, Value: "Closed by the caller that died."}})
 	})
 	h.later(model.TeamPendingMaxAge + time.Second)
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID); err != nil || !ended || !h.ended() {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || !ended || !h.ended() {
 		t.Fatalf("ended %v, %v", ended, err)
 	}
 	if got := h.comments(record.IssueUID); len(got) != 0 {
@@ -979,7 +983,11 @@ func TestACrunchEndHandsBackAnIssueReopenedAfterItsClose(t *testing.T) {
 	uid := h.issue("Work", 1)
 	record := h.begin().Run
 	h.take(uid, model.CrunchBegin{Closer: model.CrunchAgentCloses})
-	h.edit(func(r *model.CrunchRun) error { return r.Close(uid, "", h.clock()) })
+	h.edit(func(r *model.CrunchRun) error {
+		err := r.Close(uid, "", h.clock())
+		r.Issue(uid).LeadTold = true
+		return err
+	})
 	// Open and claimed, as a lead leaves it that reopens what its repository does not count as done.
 	h.idle()
 	h.drive(h.gateway)

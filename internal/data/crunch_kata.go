@@ -79,7 +79,11 @@ type CrunchIssueState struct {
 	Status       string
 	ClosedReason string
 	// ClosedBy is the teammate name a close was made under, "" for a close without one, which is a person's.
-	ClosedBy     string
+	ClosedBy string
+	// ClosedAt is when the close was made, which tells one close from the next.
+	ClosedAt time.Time
+	// Teammate is the name the claim is held under.
+	Teammate     string
 	Evidence     []model.CloseEvidence
 	Owner        string
 	Labels       []string
@@ -443,13 +447,12 @@ func (c *Client) ReleaseCrunchIssue(ctx context.Context, uid, actor string) erro
 	return c.patchCrunch(ctx, uid, actor, patch)
 }
 
-// ReopenCrunchIssue reopens uid.
-func (c *Client) ReopenCrunchIssue(ctx context.Context, uid, actor string) error {
-	shown, err := c.crunchShow(ctx, uid)
-	if err != nil {
-		return err
-	}
-	_, err = c.reopenRaw(ctx, model.ReopenIssueCmd{UID: uid, ProjectID: shown.Issue.ProjectID, Actor: actor})
+// ReopenCrunchIssue reopens shown, the Issue as the caller read it: a change since then refuses the reopen.
+func (c *Client) ReopenCrunchIssue(ctx context.Context, shown *g.ShowIssueResponseBody, actor string) error {
+	tag := etag(shown.Issue.Revision)
+	_, err := c.ReopenIssueWithResponse(ctx, &g.ReopenIssueRequestOptions{
+		PathParams: &g.ReopenIssuePath{ProjectID: shown.Issue.ProjectID, Ref: shown.Issue.UID},
+		Body:       &g.ReopenIssueBody{Actor: &actor}, Header: &g.ReopenIssueHeaders{IfMatch: &tag}})
 	return daemonError(err)
 }
 
@@ -551,8 +554,8 @@ func (c *Client) HandOverCrunchIssue(ctx context.Context, uid, actor, message st
 	return c.ReleaseCrunchIssue(ctx, uid, actor)
 }
 
-// CommentCrunch writes body as a comment on uid and returns the comment's uid.
-func (c *Client) CommentCrunch(ctx context.Context, uid, actor, body string) (commentUID string, err error) {
+// CommentCrunch writes body as a comment of the run whose Issue is run on uid and returns the comment's uid.
+func (c *Client) CommentCrunch(ctx context.Context, run, uid, actor, body string) (commentUID string, err error) {
 	shown, err := c.crunchShow(ctx, uid)
 	if err != nil {
 		return "", err
@@ -560,8 +563,9 @@ func (c *Client) CommentCrunch(ctx context.Context, uid, actor, body string) (co
 	// The name goes in the body, as `kata comment` sends it: a teammate tagged on the request only is display attribution, which
 	// kata does not count when it weighs who confirmed a claim.
 	name := crunchTeammate
-	// A repeat of a command whose answer was lost gets the comment it made, not a second one.
-	key := fmt.Sprintf("tern-kata-crunch-comment-%x", sha256.Sum256([]byte(uid+"\x00"+body)))
+	// A repeat of a command whose answer was lost gets the comment it made, not a second one. Another run that writes the
+	// same words writes its own.
+	key := fmt.Sprintf("tern-kata-crunch-comment-%x", sha256.Sum256([]byte(run+"\x00"+uid+"\x00"+body)))
 	r, err := c.CreateCommentWithResponse(ctx, &g.CreateCommentRequestOptions{
 		PathParams: &g.CreateCommentPath{ProjectID: strconv.FormatInt(shown.Issue.ProjectID, 10), Ref: uid},
 		Body:       &g.CreateCommentBody{Actor: &actor, Body: body, Teammate: &name},
@@ -583,6 +587,8 @@ func (c *Client) ReadCrunchIssue(ctx context.Context, uid string) (CrunchIssueSt
 		Status: issue.Status, ClosedReason: derefString(issue.ClosedReason), Owner: derefString(issue.Owner),
 		Mark: crunchMark(issue.Metadata), Claim: crunchClaim(shown),
 	}
+	state.Teammate, _ = issue.Metadata[teammateKey].(string)
+	state.ClosedAt = derefTime(issue.ClosedAt)
 	state.Attention, _ = issue.Metadata[model.WorkAttentionKey].(string)
 	state.AttentionMsg, _ = issue.Metadata[model.WorkAttentionMsgKey].(string)
 	if required, ok := issue.Metadata[verifyRequiredKey].(bool); ok {
@@ -600,6 +606,13 @@ func (c *Client) ReadCrunchIssue(ctx context.Context, uid string) (CrunchIssueSt
 		state.Evidence = append(state.Evidence, crunchEvidence(e))
 	}
 	return state, nil
+}
+
+func derefTime(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
 }
 
 // crunchCloser is the teammate name of the request that closed uid, "" when it named none. kata keeps it on the close event.

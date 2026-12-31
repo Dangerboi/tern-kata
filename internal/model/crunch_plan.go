@@ -36,9 +36,16 @@ func PlanCrunch(run CrunchRun, issues []CrunchCandidate) CrunchPlan {
 	p.check(&plan)
 	startable := p.start(&plan)
 	p.ask(&plan, startable)
-	plan.Done = len(plan.Working) == 0 && len(plan.Prepare) == 0 && len(plan.Check) == 0 && len(plan.Start) == 0 &&
-		len(plan.Ask) == 0 && len(plan.Close) == 0
+	for _, t := range run.Unread() {
+		plan.Unread = append(plan.Unread, t.Ref)
+	}
+	plan.Done = plan.NoWork() && len(plan.Unread) == 0
 	return plan
+}
+
+// NoWork says that nothing is being worked and nothing is left to prepare, ask, start or close.
+func (p CrunchPlan) NoWork() bool {
+	return len(p.Working) == 0 && len(p.Prepare) == 0 && len(p.Check) == 0 && len(p.Start) == 0 && len(p.Ask) == 0 && len(p.Close) == 0
 }
 
 // Key changes only when what the lead can do changes, so that it is nudged once per change.
@@ -57,6 +64,7 @@ func (p CrunchPlan) Key() string {
 	list("start", p.Start)
 	b.WriteString("ask " + strings.Join(p.Ask, " ") + ";")
 	list("close", p.Close)
+	b.WriteString("unread " + strings.Join(p.Unread, " ") + ";")
 	b.WriteString("done " + strconv.FormatBool(p.Done))
 	return b.String()
 }
@@ -368,7 +376,7 @@ func (p *crunchPlanner) childWhy(u int) string {
 	for _, b := range p.children[u] {
 		c := &p.issues[b]
 		switch {
-		case (c.Finished || c.PRURL != "") && !c.Merged:
+		case (c.Finished || c.PRURL != "") && (!c.Merged || c.Unpulled):
 			return "waits for " + c.Ref + " to be merged"
 		case p.inScope[b] || p.standing[b] == crunchMerged:
 			return "waits for its child " + c.Ref
@@ -464,14 +472,14 @@ func (p *crunchPlanner) prepare(plan *CrunchPlan) {
 		room = limit - p.run.Started
 		for _, u := range p.order {
 			// One that was started before is in Started already. A parent that waits for its children leaves them its place.
-			if t := p.entries[p.issues[u].UID]; t != nil && t.Stage == CrunchPrepared && t.StartedAt == nil && p.childWhy(u) == "" {
+			if t := p.entries[p.issues[u].UID]; t != nil && t.Stage == CrunchPrepared && !t.Refuted && t.StartedAt == nil && p.childWhy(u) == "" {
 				room--
 			}
 		}
 		room = max(room, 0)
 	}
 	for _, u := range p.order {
-		if p.entries[p.issues[u].UID] != nil {
+		if t := p.entries[p.issues[u].UID]; t != nil && !t.Refuted {
 			continue
 		}
 		if why := cmp.Or(p.stuckWhy(u), p.childWhy(u)); why != "" {
@@ -529,7 +537,7 @@ func (p *crunchPlanner) busyFiles() []crunchFile {
 	for _, t := range p.run.Issues {
 		working := t.Stage == CrunchWorking || t.Stage == CrunchClaiming
 		unmerged := t.Stage == CrunchHanded && t.Finished || t.Stage == CrunchClosed && t.Commit != ""
-		if i, ok := p.index[t.UID]; ok && p.issues[i].Merged {
+		if i, ok := p.index[t.UID]; ok && p.issues[i].Merged && !p.issues[i].Unpulled {
 			unmerged = false
 		}
 		if working || unmerged {
@@ -537,6 +545,17 @@ func (p *crunchPlanner) busyFiles() []crunchFile {
 		}
 	}
 	return busy
+}
+
+// asideFiles are those of the Issues set aside with work done on them.
+func (p *crunchPlanner) asideFiles() []crunchFile {
+	var files []crunchFile
+	for _, t := range p.run.Issues {
+		if t.Stage == CrunchAside {
+			files = append(files, crunchFiles(t.Files, t.Ref)...)
+		}
+	}
+	return files
 }
 
 // check lists the prepared Issues whose design another agent still has to confirm.
@@ -557,10 +576,11 @@ func (p *crunchPlanner) start(plan *CrunchPlan) (startable bool) {
 	limit, parallel := p.run.Flags.Limit, p.run.Flags.Parallel
 	left, free := limit-p.run.Started, parallel-len(plan.Working)
 	busy := p.busyFiles()
+	aside := p.asideFiles()
 	for _, u := range p.order {
 		c := &p.issues[u]
 		t := p.entries[c.UID]
-		if t == nil || t.Stage != CrunchPrepared && t.Stage != CrunchAside {
+		if t == nil || t.Refuted || t.Stage != CrunchPrepared && t.Stage != CrunchAside {
 			continue
 		}
 		if why := cmp.Or(p.stuckWhy(u), p.childWhy(u)); why != "" {
@@ -584,7 +604,12 @@ func (p *crunchPlanner) start(plan *CrunchPlan) (startable bool) {
 			continue
 		}
 		files := crunchFiles(t.Files, t.Ref)
-		if why := crunchOverlap(files, busy); why != "" {
+		why := crunchOverlap(files, busy)
+		// Work set aside holds its files too, against new work only: two set aside would else wait for each other.
+		if why == "" && t.Stage == CrunchPrepared {
+			why = crunchOverlap(files, aside)
+		}
+		if why != "" {
 			p.wait(plan, u, why)
 			continue
 		}

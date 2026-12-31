@@ -158,6 +158,8 @@ The run checks every Issue it holds that is closed as done. A close you make you
 
 ## When the run ends
 
+A run ends only after its lead has been told how every Issue ended. When an Issue is closed without a command of the lead, the run sends the lead a message, and `next` names the close. If the lead is gone, or has run no command for 30 minutes since that message, the run ends without it, and the summary lists the Issues whose report nobody read.
+
 The run writes a summary as a comment on its own Issue, titled "Crunch run", and closes that Issue. The summary lists what was closed, handed over, needs you, is blocked and by what, was skipped and was left out, and the questions that got no answer. After a stop it also lists what was not started. Every Issue the run took is linked to it as related.
 
 These stay after the run:

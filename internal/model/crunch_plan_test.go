@@ -32,7 +32,7 @@ func ownedBy(owner string) func(*CrunchCandidate) {
 }
 
 func planEntry(id string, stage CrunchStage, files ...string) CrunchIssue {
-	return CrunchIssue{UID: id, Ref: "abc#" + id, Stage: stage, Files: files}
+	return CrunchIssue{UID: id, Ref: "abc#" + id, Stage: stage, Files: files, LeadTold: true}
 }
 
 func preparedEntries(ids ...string) []CrunchIssue {
@@ -207,7 +207,7 @@ func TestPlanCrunch(t *testing.T) {
 		{
 			name: "dependents of work this run finished wait for the merge",
 			run: CrunchRun{Started: 2, Issues: []CrunchIssue{
-				{UID: "1", Ref: "abc#1", Stage: CrunchClosed, Commit: "c1"},
+				{UID: "1", Ref: "abc#1", Stage: CrunchClosed, Commit: "c1", LeadTold: true},
 				{UID: "2", Ref: "abc#2", Stage: CrunchHanded, Finished: true},
 				planEntry("3", CrunchPrepared), planEntry("4", CrunchPrepared),
 			}},

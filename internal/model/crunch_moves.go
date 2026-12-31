@@ -60,8 +60,18 @@ func (r *CrunchRun) Prepare(uid, ref, title string, files, hold []string) error 
 		r.Issues = append(r.Issues, CrunchIssue{UID: uid, Stage: CrunchPrepared})
 		t = &r.Issues[len(r.Issues)-1]
 	}
-	t.Ref, t.Title, t.Files = ref, title, slices.Clone(files)
+	t.Ref, t.Title, t.Files, t.Refuted = ref, title, slices.Clone(files), false
 	t.holdFor(hold)
+	return nil
+}
+
+// Refute records that the second agent refuted the design of a prepared Issue.
+func (r *CrunchRun) Refute(uid string) error {
+	t, err := r.entry(uid, "refuted", CrunchPrepared)
+	if err != nil {
+		return err
+	}
+	t.Refuted, t.DesignCheck = true, ""
 	return nil
 }
 
@@ -194,6 +204,9 @@ func (r *CrunchRun) Claim(uid string) error {
 	if r.State != CrunchRunning {
 		return refused("The run is %s, so it starts nothing.", r.State)
 	}
+	if t.Refuted {
+		return refused("The design of %s was refuted, so it has to be prepared again.", t.Ref)
+	}
 	if err := r.answerable(t); err != nil {
 		return err
 	}
@@ -240,28 +253,49 @@ func (r *CrunchRun) Unclaim(uid string) error {
 	return nil
 }
 
-// PutBack puts an Issue nobody did anything on back to prepared, and gives back its count under `--limit`.
-func (r *CrunchRun) PutBack(uid string) error {
-	t, err := r.entry(uid, "put back", CrunchClaiming, CrunchWorking)
+// PutBack puts an Issue nobody did anything on back to prepared, and gives back its count under `--limit`. seen is the entry as
+// the caller read it: one that another lead or subagent has taken up since is left as it is.
+func (r *CrunchRun) PutBack(seen CrunchIssue) error {
+	t, err := r.entry(seen.UID, "put back", CrunchClaiming, CrunchWorking)
 	if err != nil {
 		return err
+	}
+	if !t.SameHold(seen) {
+		return refused("%s was started again meanwhile, so it cannot be put back.", t.Ref)
 	}
 	if t.StartedAt != nil && r.Started > 0 {
 		r.Started--
 	}
 	t.Stage = CrunchPrepared
-	t.StartedAt, t.StartSign, t.VerifyBefore, t.LeadBlock, t.Reopened = nil, nil, nil, "", ""
+	t.StartedAt, t.StartSign, t.VerifyBefore, t.LeadBlock = nil, nil, nil, ""
+	t.forgetRefusal()
 	return nil
 }
 
-// Reopen records that the close of an Issue was refused: it is being worked again, and why says what was missing. An accepted
-// close the lead reopened goes back to work the same way.
-func (r *CrunchRun) Reopen(uid, why string) error {
+// SameHold says whether the work on the Issue is still the one seen: the same stage, lead and subagent.
+func (t CrunchIssue) SameHold(seen CrunchIssue) bool {
+	return t.Stage == seen.Stage && t.LeadBlock == seen.LeadBlock && t.Agent == seen.Agent
+}
+
+func (t *CrunchIssue) forgetRefusal() { t.Reopened, t.RefusedAt, t.RefusalTold = "", nil, false }
+
+// Reopen records that the close of an Issue made at closed was refused: it is being worked again, or set aside again while a
+// question on it is open, and why says what was missing. An accepted close the lead reopened goes back to work the same way.
+func (r *CrunchRun) Reopen(uid, why string, closed time.Time) error {
 	t, err := r.entry(uid, "reopened", CrunchClaiming, CrunchWorking, CrunchAside, CrunchClosed)
 	if err != nil {
 		return err
 	}
-	t.Stage, t.Reopened, t.EndedAt = CrunchWorking, why, nil
+	// The same close judged again is no news.
+	if t.Reopened != why || t.RefusedAt == nil || !t.RefusedAt.Equal(closed) {
+		t.RefusalTold = false
+	}
+	t.Stage, t.Reopened, t.RefusedAt, t.EndedAt, t.LeadTold = CrunchWorking, why, &closed, nil, false
+	if slices.ContainsFunc(r.Questions, func(q CrunchQuestion) bool {
+		return q.IssueUID == uid && (q.State == CrunchWaiting || q.State == CrunchUnanswered)
+	}) {
+		t.Stage = CrunchAside
+	}
 	return nil
 }
 
@@ -275,7 +309,9 @@ func (r *CrunchRun) Begin(uid string, start CrunchBegin, now time.Time) error {
 	if t.Stage == CrunchWorking && (t.Worktree != "" || start.Worktree == "") {
 		return refused("%s is being worked already.", t.Ref)
 	}
-	if t.Stage != CrunchClaiming && r.State != CrunchRunning {
+	// A stopping run finishes a start that was interrupted: that work was begun already.
+	interrupted := t.Stage == CrunchWorking && t.Worktree == "" && r.State == CrunchStopping
+	if t.Stage != CrunchClaiming && r.State != CrunchRunning && !interrupted {
 		return refused("The run is %s, so it starts nothing.", r.State)
 	}
 	// Once the work was started, verify.required may read as the run set it, so the first reading stays.
@@ -300,20 +336,52 @@ func (r *CrunchRun) Begin(uid string, start CrunchBegin, now time.Time) error {
 func (t *CrunchIssue) end(stage CrunchStage, now time.Time) {
 	t.Stage = stage
 	t.EndedAt = &now
-	t.Reopened, t.StartSign = "", nil
+	t.StartSign = nil
+	t.forgetRefusal()
+}
+
+// Unread says whether the Issue ended without the lead having been told. An Issue handed over or skipped is ended by the lead
+// itself, or by a run that is ending.
+func (t CrunchIssue) Unread() bool {
+	return (t.Stage == CrunchClosed || t.Stage == CrunchPassed) && !t.LeadTold
+}
+
+// Unread are the Issues that ended without the lead having been told.
+func (r CrunchRun) Unread() []CrunchIssue {
+	var out []CrunchIssue
+	for _, t := range r.Issues {
+		if t.Unread() {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// OwnTeammate says whether a claim of the run's actor under teammate is the run's: no name, one of its leads', or the name
+// of the Issue's subagents, which kata-plugin writes lower-cased with a suffix.
+func (r CrunchRun) OwnTeammate(t CrunchIssue, teammate string) bool {
+	if teammate == "" || teammate == r.LeadTeammate || slices.Contains(r.PastTeammates, teammate) {
+		return true
+	}
+	_, short, _ := strings.Cut(t.Ref, "#")
+	agent, name := "crunch-"+strings.ToLower(short), strings.ToLower(teammate)
+	return short != "" && (name == agent || strings.HasPrefix(name, agent+"-"))
 }
 
 func (r *CrunchRun) resetFailures() { r.FailReason, r.FailCount = "", 0 }
 
-// Close records that an Issue the run holds is closed in Kata.
+// Close records that an Issue of the run is closed in Kata: one it holds, or one closed before it was started.
 func (r *CrunchRun) Close(uid, commit string, now time.Time) error {
-	t, err := r.entry(uid, "closed", CrunchClaiming, CrunchWorking, CrunchAside)
+	t, err := r.entry(uid, "closed", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside)
 	if err != nil {
 		return err
 	}
+	// Only work that was started breaks a row of failures.
+	if t.Stage != CrunchPrepared {
+		r.resetFailures()
+	}
 	t.end(CrunchClosed, now)
 	t.Commit = cmp.Or(commit, t.Commit)
-	r.resetFailures()
 	return nil
 }
 
@@ -341,7 +409,8 @@ func (r *CrunchRun) CloseMerged(uid string, now time.Time) error {
 		return refused("%s was not handed over as finished, so it cannot be closed as merged.", t.Ref)
 	}
 	t.end(CrunchClosed, now)
-	t.Finished, t.Reason, t.Commit = false, "", ""
+	// The lead reported the work when it was handed over.
+	t.Finished, t.Reason, t.Commit, t.LeadTold = false, "", "", true
 	return nil
 }
 

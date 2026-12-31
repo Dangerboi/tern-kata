@@ -61,6 +61,7 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 	for i := range candidates {
 		if commit := commits[candidates[i].UID]; commit != "" {
 			candidates[i].Merged = crunchMerged(ctx, run.Checkout, commit)
+			candidates[i].Unpulled = candidates[i].Merged && !crunchInBase(ctx, run.Checkout, commit)
 		}
 		for _, blocker := range blockers[candidates[i].UID] {
 			if !crunchHasCode(ctx, run, blocker) {
@@ -212,10 +213,26 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 		}
 	}
 	states := map[string]CrunchIssueState{}
-	if slices.ContainsFunc(run.Issues, func(t model.CrunchIssue) bool { return t.Stage.Held() }) {
+	// A prepared Issue may be closed without ever being started, as one with nothing left to change.
+	closable := func(t model.CrunchIssue) bool { return t.Stage.Held() || t.Stage == model.CrunchPrepared }
+	if slices.ContainsFunc(run.Issues, closable) {
 		if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 			for _, t := range run.Issues {
-				if !t.Stage.Held() {
+				if !closable(t) {
+					continue
+				}
+				if t.Stage == model.CrunchPrepared {
+					shown, err := c.crunchShow(ctx, t.UID)
+					if _, gone := errors.AsType[errNoSuchIssue](err); gone {
+						states[t.UID] = CrunchIssueState{Status: "closed"}
+						continue
+					}
+					if err != nil {
+						return err
+					}
+					if shown.Issue.Status != "open" {
+						states[t.UID] = CrunchIssueState{Status: shown.Issue.Status}
+					}
 					continue
 				}
 				state, err := c.ReadCrunchIssue(ctx, t.UID)
@@ -268,6 +285,12 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 				continue
 			}
 			state, read := states[t.UID]
+			if read && t.Stage == model.CrunchPrepared && state.Status != "open" {
+				if err := r.Close(t.UID, "", now); err != nil {
+					return err
+				}
+				continue
+			}
 			if !read || !t.Stage.Held() {
 				continue
 			}
@@ -328,7 +351,9 @@ func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, claiman
 	mark := crunchMark(shown.Issue.Metadata)
 	if shown.Issue.Status == "open" {
 		owner := derefString(shown.Issue.Owner)
-		if owner != "" && owner != claimant || mark == nil || crunchChangesAsked(shown, mark) {
+		// The hand-over released the claim, so one under a teammate is another session's.
+		teammate, _ := shown.Issue.Metadata[teammateKey].(string)
+		if owner != "" && (owner != claimant || teammate != "") || mark == nil || crunchChangesAsked(shown, mark) {
 			return false, nil
 		}
 		if err := c.CloseCrunchIssue(ctx, uid, actor, []model.CloseEvidence{{Kind: model.EvidenceCommit, Value: commit}}); err != nil {

@@ -142,8 +142,13 @@ type CrunchIssue struct {
 	EndedAt      *time.Time `json:"ended_at,omitempty"`
 	// StartSign is renewed by a `start` while it runs; a claim whose sign is old was left by one that died.
 	StartSign *time.Time `json:"start_sign,omitempty"`
-	// Reopened says why the close of the Issue was refused and it was reopened.
-	Reopened string `json:"reopened,omitempty"`
+	// Reopened says why the close of the Issue was refused and it was reopened. RefusedAt is when that close was made and
+	// RefusalTold that the lead was told of it.
+	Reopened    string     `json:"reopened,omitempty"`
+	RefusedAt   *time.Time `json:"refused_at,omitempty"`
+	RefusalTold bool       `json:"refusal_told,omitempty"`
+	// Refuted says that the second agent refuted the design, which has to be prepared again. What it was held for stays.
+	Refuted bool `json:"refuted,omitempty"`
 	// DesignCheck is the comment of the second agent's check of the design under `--verify`.
 	DesignCheck string `json:"design_check,omitempty"`
 
@@ -218,6 +223,8 @@ type CrunchRun struct {
 	LeadBlock    string `json:"lead_block,omitempty"`
 	LeadAddress  string `json:"lead_address,omitempty"`
 	LeadTeammate string `json:"lead_teammate,omitempty"`
+	// PastTeammates are those of the leads this one replaced, which claims they made may still carry.
+	PastTeammates []string `json:"past_teammates,omitempty"`
 	// Checkout is the folder the lead works in; CheckoutBefore maps each file that had changes there at the start to its content hash.
 	Checkout       string            `json:"checkout,omitempty"`
 	CheckoutBefore map[string]string `json:"checkout_before,omitempty"`
@@ -228,6 +235,11 @@ type CrunchRun struct {
 	// Stopped says that the person stopped the run.
 	Stopped   bool             `json:"stopped,omitempty"`
 	Published *CrunchPublished `json:"published,omitempty"`
+
+	// Offered are the Issues `next` told the lead to prepare, one of which may be closed without ever getting an entry.
+	Offered []CrunchOffer `json:"offered,omitempty"`
+	// UnreadNudged is when the lead was first told of an end it has not read, since it was last there.
+	UnreadNudged *time.Time `json:"unread_nudged,omitempty"`
 
 	Issues    []CrunchIssue    `json:"issues,omitempty"`
 	Questions []CrunchQuestion `json:"questions,omitempty"`
@@ -252,6 +264,13 @@ type CrunchRun struct {
 	DaemonName string `json:"daemon_name,omitempty"`
 
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// CrunchOffer is an Issue the lead was told to prepare.
+type CrunchOffer struct {
+	UID   string `json:"uid"`
+	Ref   string `json:"ref"`
+	Title string `json:"title,omitempty"`
 }
 
 // Issue is the run's entry for the Issue uid, nil when it has none.
@@ -328,7 +347,9 @@ type CrunchCandidate struct {
 	Finished     bool
 	Merged       bool
 	ChangesAsked bool
-	PRURL        string
+	// Unpulled says that merged work is not yet in the branch a new worktree starts from.
+	Unpulled bool
+	PRURL    string
 	// Unreadable says why the run cannot read enough of the Issue to take it, "" when it can.
 	Unreadable string
 	// ClosedBlockers are those of BlockedBy that are closed.
@@ -367,6 +388,8 @@ type CrunchPlan struct {
 	LeftOut []CrunchLeft      `json:"left_out,omitempty"`
 	// BelowFloor counts the Issues only the priority floor leaves out.
 	BelowFloor int `json:"below_floor,omitempty"`
-	// Done says that nothing is being worked and nothing is left to prepare, ask, start or close.
+	// Unread are the Issues that ended without the lead having been told.
+	Unread []string `json:"unread,omitempty"`
+	// Done says that nothing is being worked, nothing is left to prepare, ask, start or close, and the lead has seen every end.
 	Done bool `json:"done,omitempty"`
 }
