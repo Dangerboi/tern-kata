@@ -379,7 +379,7 @@ func sendAgentMessage(m Model, replacing string) (Model, []Cmd) {
 }
 
 // LooksExitedNote follows the word that a message was sent to an agent whose end is only guessed (AgentEnded).
-const LooksExitedNote = " It looks exited, so nobody may read it."
+const LooksExitedNote = " It looks exited: the message may go unread."
 
 // agentMessageSent applies kata's answer: a failure stays on the card, an unread message held at the address asks before replacing
 // it, and a written message closes the card with a Notice.

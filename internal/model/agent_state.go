@@ -9,7 +9,8 @@ const (
 	AgentWorking      AgentStateWord = "working"
 	AgentWaitingInput AgentStateWord = "waiting_input"
 	AgentExited       AgentStateWord = "exited"
-	// AgentEnded is an agent typed into a shell that the window takes to be gone, by what the shell ran. A guess: it is shown
+	// AgentEnded is an agent typed into a shell whose line ended with an error or a signal. The window reads that off the shell, and
+	// the agent may run again in another way it cannot see: it is shown
 	// as exited (Shown) and nothing is cleared, removed or refused for it, which only AgentExited, the word of a block's own
 	// program, does.
 	AgentEnded AgentStateWord = "ended"
@@ -36,8 +37,6 @@ type AgentState struct {
 	LastMessage string
 	Command     string
 	Hidden      AgentSeen
-	// Aside says the agent is suspended, or in the background, in the shell it was typed into: its state is its last one.
-	Aside bool
 }
 
 // Shown is the word a state is shown as: a guessed end reads as an exit.

@@ -245,7 +245,6 @@ local function agentStates(cx: WindowCx, tabs: { TabInfo }): string
             last_message = last,
             command = commandOf(agent) or "",
             hidden = if tab then hidden[tab] == true else nil,
-            aside = (agent :: any).aside,
         })
     end
     return tern.json.encode(list)

@@ -112,142 +112,35 @@ local function shell()
     return watch, run, done, look
 end
 
-test("a typed agent that was suspended keeps its state, and fg brings it back to be ended", function()
-    for _, fg in {"fg", "%", "%1", "fg 1", "fg %1", "fg %+", "fg %-", "fg %claude", "fg; true", "clear && fg", "cd x; fg"} do
-        local watch, run, done, look = shell()
-        run(claude)
-        status(watch, 4, "working")
-        same(done(148), false)
-        same(look(), "4:working")
-        run("ls")
-        same(look(), "4:working")
-        same(done(0), false)
-        same(look(), "4:working")
-        run(fg)
-        same(look(), "4:working")
-        same(done(148), false)
-        run(fg)
-        same(done(0), true)
-        same(look(), "4:ended")
-    end
-end)
-
-test("the agent fg brings back is in the state the daemon last said, which it does not repeat", function()
-    local watch, run, done = shell()
-    run(line("claude"))
-    status(watch, 4, "working")
-    done(148)
-    run("claude")
-    status(watch, 4, "waiting_input")
-    same(watch.states[4], "working")
-    done(0)
-    run("git log fg-branch")
-    same(watch.states[4], "working")
-    done(0)
-    run("fg")
-    same(watch.states[4], "waiting_input")
-end)
-
-test("fish ends a suspended line like a quit, so it reads ended until fg", function()
-    local watch, run, done, look = shell()
-    run(claude)
-    status(watch, 4, "working")
-    same(done(0), true)
-    same(look(), "4:ended")
-    run("fg")
-    same(look(), "4:working")
-    same(done(137), true)
-    run("fg")
-    same(look(), "4:ended")
-end)
-
-test("a stop status and `&` set a line aside, any other end of it ends the agent", function()
-    for status_, want in {[0] = "4:ended", [137] = "4:ended", [145] = "4:", [150] = "4:"} do
+test("an agent whose line ended with an error or a signal has ended; a stop or status 0 says nothing", function()
+    for status_, want in {[1] = "4:ended", [130] = "4:ended", [137] = "4:ended", [0] = "", [145] = "", [148] = "", [150] = ""} do
         local _, run, done, look = shell()
         run(claude)
-        done(status_)
+        same(done(status_), want ~= "")
         same(look(), want)
-    end
-    for _, typed in {claude .. " &", claude .. "&!"} do
-        local _, run, done = shell()
-        run(typed)
-        same(done(0), false)
     end
     -- A tmux or a wrapper script at the prompt says nothing of the agent inside.
     local _, run, done, look = shell()
     run("tmux attach")
-    same(done(0), false)
+    same(done(1), false)
     same(look(), "")
 end)
 
 test("an ended agent comes back only when an agent's line starts, whatever the daemon says", function()
-    local codex = line("codex")
     local watch, run, done, look = shell()
     run(claude)
     status(watch, 4, "working")
-    same(done(137), true)
-    run("ls")
-    same(look(), "4:ended")
-    same(done(0), false)
-    status(watch, 4, "idle")
-    same(look(), "4:ended")
-    -- A script, an alias or a plain `claude` in that shell.
-    run("./again.sh")
-    status(watch, 4, "working")
-    same(look(), "4:ended")
-    same(done(0), false)
-    -- The next agent's line is unknown until its program reports.
-    run(codex)
-    same(look(), "4:")
-    status(watch, 4, "idle")
-    same(look(), "4:")
-end)
-
-test("an agent set aside keeps its state while another line runs, and says it is set aside", function()
-    local watch, run, done = shell()
-    local function said(): string
-        local info = {pane = 4}
-        local agent = programstates.agents(watch, {}, {programstates.pane(watch, info)})[1]
-        return `{agent.state} {agent.aside}`
-    end
-    run(claude)
-    status(watch, 4, "idle", "done")
-    done(148)
-    same(said(), "idle true")
+    done(137)
     run("claude")
-    status(watch, 4, "working")
-    same(said(), "idle true")
+    same(programstates.apply(watch, {event = "status_changed", pane = 4, state = "waiting_input"}), nil)
+    same(look(), "4:ended")
     done(0)
-    -- A new subscription prints the pane's last word again, which the other program left.
-    table.clear(watch.states)
-    run("make")
+    same(look(), "4:ended")
+    -- The next agent's line is unknown until its program reports.
+    run(line("codex"))
+    same(look(), "4:")
     status(watch, 4, "working")
-    same(said(), " true")
-    done(0)
-    run("fg")
-    status(watch, 4, "waiting_input")
-    same(said(), "waiting_input nil")
-end)
-
-test("an agent Tern lists says it is set aside too", function()
-    local watch = programstates.watch()
-    status(watch, 4, "idle", "done")
-    local panes = {{pane = 4, line = line("claude"), aside = true}}
-    local listed = {{pane = 4, command = line("claude"), state = "idle"}}
-    same(programstates.agents(watch, listed, panes)[1].aside, true)
-end)
-
-test("a window opened later reads the end from the pane, and a stale last line does not undo a start", function()
-    local watch = programstates.watch()
-    local ended = {line = claude, status = 137}
-    same(programstates.pane(watch, {pane = 4, last = ended}).ended, true)
-    programstates.started(watch, 4, "fg")
-    programstates.started(watch, 4, line("pi"))
-    same(programstates.pane(watch, {pane = 4, last = ended}).ended, false)
-    -- A block's own program that exited is no guess.
-    local exited = programstates.pane(watch, {pane = 5, exited = 1, last = ended})
-    same(exited.exited, true)
-    same(exited.ended, nil)
+    same(look(), "4:working")
 end)
 
 test("an agent that never reported stays unknown after a new subscription", function()

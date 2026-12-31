@@ -87,8 +87,7 @@ const (
 func agentFinished(states []AgentState, block string) bool {
 	for _, s := range states {
 		if s.Block == block {
-			// A guess finishes nothing: AgentEnded is neither word, and an agent set aside only waits.
-			return !s.Aside && (s.State == AgentIdle || s.State == AgentExited)
+			return s.State == AgentIdle || s.State == AgentExited
 		}
 	}
 	return false

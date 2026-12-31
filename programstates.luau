@@ -4,10 +4,11 @@
 -- status_changed` prints a line for every running pane as it subscribes, then one at each change. It says working, waiting and
 -- idle only, and it keeps a pane's last word when the program there is gone, printing nothing for the next one until that word
 -- changes. An agent that is a block's own program exited when its pane says so (`info.exited`, "exited"). One typed into a shell
--- has no exit of its own: what the shell ran tells that it ended ("ended"), which is only a guess, shown as exited; nothing is
--- cleared, closed or refused for it. Tern's `cx.agents:list()` has the agent blocks (a block started with a command) but no program typed into a shell;
--- this adds those. internal/data/agent_states.go does the same for the host half, with no window. Plain data, no Tern call, so
--- `luau test/programstates_test.luau` tests it.
+-- has no exit of its own: when its line ended with an error or a signal it was not suspended, so it is gone ("ended", shown as
+-- exited). A line that ended with status 0 says nothing: fish ends a suspended one so too. Tern's
+-- `cx.agents:list()` has the agent blocks (a block started with a command) but no program typed into a shell; this adds those.
+-- internal/data/agent_states.go does the same for the host half, with no window. Plain data, no Tern call, so `luau
+-- test/programstates_test.luau` tests it.
 
 local promptfile = require("./promptfile")
 
@@ -29,24 +30,18 @@ local LAST_DELAY_MS = 60000
 M.SILENT_MS = 10000
 
 -- `states` is the daemon's last word of each pane, "" for one whose program has not reported yet: the daemon calls such a pane
--- idle too. `reported` says which panes have reported, and outlives a subscription. `typed` is the agent line each shell pane
--- last ran: it runs, is set aside (suspended, or in the background), or has ended. `zero`: it ended with status 0, which is
--- a quit, but for fish also a suspend, and nothing here tells a pane's shell. `heard` is
--- what the daemon said of the pane since, about another program there. `busy` are the panes whose shell runs a line.
-type Typed = { line: string, phase: "running" | "aside" | "ended", zero: boolean?, heard: string? }
-export type Watch = {
-    states: { [number]: string }, reported: { [number]: boolean }, typed: { [number]: Typed }, busy: { [number]: boolean },
-}
-export type Agent = { pane: number, command: string?, state: string, last_message: string?, aside: boolean? }
--- `exited` says the pane's own program is gone, `ended` that the agent typed into its shell is taken to be, `aside` that it
--- is suspended or in the background there.
-export type Pane = { pane: number, line: string?, exited: boolean?, ended: boolean?, aside: boolean? }
+-- idle too. `reported` says which panes have reported, and outlives a subscription. `ended` is the line of the agent that ended
+-- in a shell pane, until the next agent's line starts there.
+export type Watch = { states: { [number]: string }, reported: { [number]: boolean }, ended: { [number]: string } }
+export type Agent = { pane: number, command: string?, state: string, last_message: string? }
+-- `exited` says the pane's own program is gone, `ended` that the agent typed into its shell is.
+export type Pane = { pane: number, line: string?, exited: boolean?, ended: boolean? }
 -- 128 + a signal that stops a job (SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU on Linux and macOS): a suspended program's command ends
 -- with one.
 local STOPPED: { [number]: boolean } = {[145] = true, [146] = true, [147] = true, [148] = true, [149] = true, [150] = true}
 
 function M.watch(): Watch
-    return {states = {}, reported = {}, typed = {}, busy = {}}
+    return {states = {}, reported = {}, ended = {}}
 end
 
 -- Whether `line` runs a tern-kata agent of one of the programs: `tern-kata agent <flags> -- <program> ... @<prompt file>`. The
@@ -61,70 +56,27 @@ function M.covers(line: string?): boolean
     return PROGRAMS[(string.gsub(base, "%.%w+$", ""))] == true
 end
 
--- The shell of `pane` runs `line`: a new agent, or `fg` bringing back the one set aside.
-local function runs(watch: Watch, pane: number, line: string)
-    local typed = watch.typed :: { [number]: Typed? }
-    local kept = typed[pane]
-    if M.covers(line) then
-        typed[pane] = {line = line, phase = "running"}
-    elseif kept and (kept.phase == "aside" or kept.zero)
-        and ((";" .. line .. " "):match("[;&|]%s*fg[%s;&|]") or line:match("^%s*%%")) then
-        kept.phase, kept.zero = "running", nil
-        -- The daemon says nothing while the agent is in the state it last said of the pane, so that one counts from here.
-        if kept.heard then watch.states[pane], kept.heard = kept.heard, nil end
-    end
-end
-
--- `line` ended with `status` in `pane`. True when that ended its agent.
-local function rests(watch: Watch, pane: number, line: string, status: number): boolean
-    local typed = watch.typed :: { [number]: Typed? }
-    if M.covers(line) then typed[pane] = {line = line, phase = "running"} end
-    local kept = typed[pane]
-    if kept == nil or kept.phase ~= "running" then return false end
-    if STOPPED[status] or line:match("[^&]&[!|]?%s*$") then
-        kept.phase = "aside"
-        return false
-    end
-    kept.phase, kept.zero = "ended", status == 0
-    return true
-end
-
--- What a pane (`info`, a PaneInfo of Tern) says of its agent. It also takes in what the window's command events did not say,
--- as after a reload; while the events say a line runs, the line `info` calls the last one is an older one.
+-- What a pane (`info`, a PaneInfo of Tern) says of its agent.
 function M.pane(watch: Watch, info: any): Pane
-    local running, last = info.running, info.last
-    if info.exited ~= nil then
-        local command = running or last
-        return {pane = info.pane, line = if command then command.line else nil, exited = true}
-    end
-    if running then
-        runs(watch, info.pane, running.line)
-    elseif last and not watch.busy[info.pane] then
-        rests(watch, info.pane, last.line, last.status)
-    end
-    local kept = (watch.typed :: { [number]: Typed? })[info.pane]
-    if kept then
-        return {pane = info.pane, line = kept.line, ended = kept.phase == "ended", aside = kept.phase == "aside"}
-    end
-    return {pane = info.pane, line = if running then running.line else nil}
+    local command = info.running or (if info.exited ~= nil then info.last else nil)
+    local ended = (watch.ended :: { [number]: string? })[info.pane]
+    if ended and info.exited == nil then return {pane = info.pane, line = ended, ended = true} end
+    return {pane = info.pane, line = if command then command.line else nil, exited = info.exited ~= nil}
 end
 
 -- A shell began `line` in `pane`. A new agent's line starts with no state of its own: the words kept are an earlier one's.
 function M.started(watch: Watch, pane: number, line: string)
-    local busy = watch.busy :: { [number]: boolean? }
-    busy[pane] = true
-    if M.covers(line) then
-        local states, reported = watch.states :: { [number]: string? }, watch.reported :: { [number]: boolean? }
-        states[pane], reported[pane] = nil, nil
-    end
-    runs(watch, pane, line)
+    if not M.covers(line) then return end
+    (watch.ended :: { [number]: string? })[pane] = nil
+    (watch.states :: { [number]: string? })[pane] = nil
+    (watch.reported :: { [number]: boolean? })[pane] = nil
 end
 
--- A shell's `line` ended in `pane`. True when that ended an agent: the daemon says nothing of it.
+-- A shell's `line` ended with `status` in `pane`. True when that was an agent's end: the daemon says nothing of it.
 function M.finished(watch: Watch, pane: number, line: string, status: number): boolean
-    local busy = watch.busy :: { [number]: boolean? }
-    busy[pane] = nil
-    return rests(watch, pane, line, status)
+    if status == 0 or STOPPED[status] or not M.covers(line) then return false end
+    watch.ended[pane] = line
+    return true
 end
 
 -- Whether a decoded line of `tern events` is an event. A Tern that answers the subscription with an error and ends was not heard.
@@ -149,15 +101,10 @@ function M.apply(watch: Watch, event: any): (number?, string?, string?)
         else
             watch.reported[pane] = true
         end
-        -- While an unrelated line runs, a word is not about the agent set aside or ended there. Only an agent's line brings one
-        -- back (`runs`): run again through a script or an alias it stays shown as ended.
-        local kept = (watch.typed :: { [number]: Typed? })[pane]
-        if kept ~= nil and kept.phase ~= "running" and watch.busy[pane] then
-            kept.heard = state
-            return nil, nil, nil
-        end
         if old == state then return nil, nil, nil end
         states[pane] = state
+        -- A word about another program in the shell is no news of the agent that ended there.
+        if (watch.ended :: { [number]: string? })[pane] then return nil, nil, nil end
         return pane, old, state
     elseif event.event == "pane_exited" then
         watch.reported[pane] = true
@@ -165,8 +112,7 @@ function M.apply(watch: Watch, event: any): (number?, string?, string?)
     elseif event.event == "pane_closed" or event.event == "pane_hibernated" then
         states[pane] = nil
         (watch.reported :: { [number]: boolean? })[pane] = nil
-        (watch.typed :: { [number]: Typed? })[pane] = nil
-        (watch.busy :: { [number]: boolean? })[pane] = nil
+        (watch.ended :: { [number]: string? })[pane] = nil
         if old == nil then return nil, nil, nil end
         return pane, old, nil
     end
@@ -194,10 +140,9 @@ function M.agents(watch: Watch, listed: { any }, panes: { Pane }): { any }
                 state = ""
             end
         end
-        local aside = if info ~= nil and info.aside then true else nil
-        if state ~= agent.state or aside then
+        if state ~= agent.state then
             agent = table.clone(agent)
-            agent.state, agent.aside = state, aside
+            agent.state = state
         end
         table.insert(agents, agent)
     end
@@ -205,8 +150,7 @@ function M.agents(watch: Watch, listed: { any }, panes: { Pane }): { any }
         if not seen[info.pane] and info.pane < FOREIGN and M.covers(info.line) then
             if info.exited or info.ended then watch.reported[info.pane] = true end
             local state = if info.exited then "exited" elseif info.ended then "ended" else watch.states[info.pane] or ""
-            local aside = if info.aside then true else nil
-            table.insert(agents, {pane = info.pane, command = info.line, state = state, last_message = "", aside = aside} :: Agent)
+            table.insert(agents, {pane = info.pane, command = info.line, state = state, last_message = ""} :: Agent)
         end
     end
     return agents
