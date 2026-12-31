@@ -119,10 +119,10 @@ test("only the three programs' agents are added, once, and Tern's own entries st
     same(programstates.covers(line('"/my tools/claude"')), true)
 end)
 
-test("a subscription that prints nothing is made again ever later, then left alone", function()
+test("a subscription that prints nothing is made again ever later, at last once a minute", function()
     local delays = {}
     for failures = 0, 8 do table.insert(delays, tostring(programstates.retryDelay(failures))) end
-    same(table.concat(delays, " "), "1000 1000 2000 4000 8000 16000 nil nil nil")
+    same(table.concat(delays, " "), "1000 1000 2000 4000 8000 16000 32000 60000 60000")
 end)
 
 harness.finish()

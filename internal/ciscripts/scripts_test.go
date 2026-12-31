@@ -315,7 +315,7 @@ func TestRestGroupRunsWhatNoGroupNames(t *testing.T) {
 		}
 	}
 	want := append([]string{"go test example/other"}, splitSkips(t)...)
-	want = append(want, "bun test internal/data/ompext")
+	want = append(want, "bun test internal/data/ompext internal/data/piext internal/data/claudeplugin")
 	if len(want) != 5 || !slices.Equal(ran, want) {
 		t.Errorf("ran\n%s\nwant\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))
 	}

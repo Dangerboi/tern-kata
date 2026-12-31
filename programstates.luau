@@ -21,9 +21,9 @@ local PROGRAMS: { [string]: boolean } = {claude = true, pi = true, codex = true}
 -- Tern packs another machine's pane id with bit 52 set: that agent's state stays unknown here.
 local FOREIGN = 2 ^ 52
 
--- A subscription that printed nothing is asked again after a growing delay, and left alone after this many in a row.
-local MAX_FAILURES = 6
+-- A subscription that printed nothing is asked again after a delay that grows from the first to the last of these.
 local FIRST_DELAY_MS = 1000
+local LAST_DELAY_MS = 60000
 -- A subscription that printed nothing for this long is ended, and counts as a failure.
 M.SILENT_MS = 10000
 
@@ -117,11 +117,10 @@ function M.agents(watch: Watch, listed: { any }, panes: { Pane }): { any }
     return agents
 end
 
--- The delay before subscribing again after `failures` subscriptions in a row that printed nothing; nil to rest until the plugin
--- is loaded again.
-function M.retryDelay(failures: number): number?
-    if failures >= MAX_FAILURES then return nil end
-    return FIRST_DELAY_MS * 2 ^ math.max(failures - 1, 0)
+-- The delay before subscribing again after `failures` subscriptions in a row that printed nothing. It grows to LAST_DELAY_MS and
+-- stays there: a daemon that was away for long is found again, and a Tern without the events costs one short process a minute.
+function M.retryDelay(failures: number): number
+    return math.min(FIRST_DELAY_MS * 2 ^ math.max(failures - 1, 0), LAST_DELAY_MS)
 end
 
 return M

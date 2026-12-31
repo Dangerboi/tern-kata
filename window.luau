@@ -1011,7 +1011,7 @@ end)
 
 -- One subscription to the daemon's states per window. It ends with a daemon that stops or restarts, and is made again: the new
 -- one starts with every running pane's state, so the old ones are dropped. One that prints nothing, on a Tern without the events
--- or with no daemon, is made again ever later and then no more (programstates.retryDelay).
+-- or with no daemon, is made again ever later, at last once a minute (programstates.retryDelay).
 local stateWatcher: Child? = nil
 local statesEnded = false
 local stateFailures = 0
@@ -1056,8 +1056,7 @@ local function watchStates()
     local function ended()
         stateWatcher = nil
         stateFailures = if heard then 0 else stateFailures + 1
-        local delay = programstates.retryDelay(stateFailures)
-        if delay ~= nil then tern.timer(delay, watchStates) end
+        tern.timer(programstates.retryDelay(stateFailures), watchStates)
     end
     local ok, child = pcall(tern.process.spawn, programstates.ARGV, {
         stdout = function(line: string, cx: WindowCx?)
