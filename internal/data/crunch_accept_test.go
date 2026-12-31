@@ -166,6 +166,36 @@ func TestACrunchLeadsNextCommandLiftsThePauseForItsSilence(t *testing.T) {
 	}
 }
 
+func TestACrunchPauseForSilenceThePersonConfirmsStays(t *testing.T) {
+	f := newLeadFixture(t, model.CrunchFlags{})
+	f.change(func(r *model.CrunchRun) { r.PauseFor(model.CrunchPauseLeadSilent, "silent") })
+	run := f.record()
+	if set := f.gateway.setCrunchState(t.Context(), model.SetCrunchState{IssueUID: run.IssueUID, IssueRef: run.IssueRef}); set.Err != nil {
+		t.Fatal(set.Err)
+	}
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadState})
+	if got := f.record(); got.State != model.CrunchPaused || got.Pause != model.CrunchPauseAsked {
+		t.Errorf("record %+v", got)
+	}
+}
+
+func TestACrunchProviderErrorIsNoSignOfTheLead(t *testing.T) {
+	f := newLeadFixture(t, model.CrunchFlags{})
+	f.change(func(r *model.CrunchRun) { r.PauseFor(model.CrunchPauseLeadSilent, "silent") })
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadProviderError, Status: 500, Text: "overloaded"})
+	if got := f.record(); got.State != model.CrunchPaused {
+		t.Errorf("the extension's report lifted the pause: %+v", got)
+	}
+}
+
+func TestCrunchKnowsADelegateByTheNameThePluginMakesOfIt(t *testing.T) {
+	run := model.CrunchRun{LeadSessions: []string{"s1"}}
+	state := CrunchIssueState{Teammate: "fix-auth-1a2b3c", Subagent: "Fix:Auth", Session: "s1"}
+	if !crunchDelegated(run, state) {
+		t.Error("a delegate with a colon in its id is taken for another session's")
+	}
+}
+
 func TestACrunchLeadThatAnsweredIsNotSilentAfterTheClockWentBack(t *testing.T) {
 	h := newDriveHost(t)
 	uid := h.issue("Worked", 1)

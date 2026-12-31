@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -191,7 +192,16 @@ func crunchKnownCloser(run model.CrunchRun, t model.CrunchIssue, state CrunchIss
 // with a suffix. A session mark alone may be left over from before another session took the Issue over.
 func crunchDelegated(run model.CrunchRun, state CrunchIssueState) bool {
 	i := strings.LastIndex(state.Teammate, "-")
-	return i > 0 && run.OwnSession(state.Session) && strings.HasPrefix(strings.ToLower(state.Subagent), strings.ToLower(state.Teammate[:i]))
+	return i > 0 && run.OwnSession(state.Session) && strings.HasPrefix(crunchTeammateOf(state.Subagent), strings.ToLower(state.Teammate[:i]))
+}
+
+// crunchOutsideTeammate matches what kata-plugin does not keep of a subagent's id in its teammate name.
+var crunchOutsideTeammate = regexp.MustCompile(`[^a-z0-9._-]`)
+
+// crunchTeammateOf is the teammate name kata-plugin makes of a subagent's id, without its suffix.
+func crunchTeammateOf(subagent string) string {
+	name := crunchOutsideTeammate.ReplaceAllString(strings.ToLower(subagent), "-")
+	return strings.TrimLeft(name, "._-")
 }
 
 // crunchTheirs says whether the claim on an Issue the run closed and that is open again is not the run's to take back: another

@@ -105,7 +105,10 @@ func (g *Gateway) newCrunchCall(ctx context.Context, cmd model.CrunchLeadCall) (
 	if err := c.update(func(r *model.CrunchRun) error {
 		// A worker's report says nothing about the lead.
 		if cmd.Worker == "" {
-			r.Heard(now)
+			// The omp extension reports provider errors by itself, so they are no sign of the lead.
+			if cmd.Verb != model.CrunchLeadProviderError {
+				r.Heard(now)
+			}
 			if cmd.Session != "" && !r.OwnSession(cmd.Session) {
 				r.LeadSessions = append(r.LeadSessions, cmd.Session)
 			}
@@ -1922,6 +1925,9 @@ func (c *crunchCall) accept(t model.CrunchIssue) (string, error) {
 	}
 	if err := c.update(func(r *model.CrunchRun) error { crunchAccept(r, t.UID); return nil }); err != nil {
 		return "", err
+	}
+	if state.Status == "open" {
+		return fmt.Sprintf("%s is open again and somebody else has it, so the run leaves it to them.\n", t.Ref) + c.checkoutNote(), nil
 	}
 	return fmt.Sprintf("%s is accepted as closed.\n", t.Ref) + c.checkoutNote(), nil
 }
