@@ -476,9 +476,17 @@ type AgentCardFact struct {
 func (m Model) AgentCardFacts(block string) []AgentCardFact {
 	var facts []AgentCardFact
 	if s, ok := m.AgentSessionFor(block); ok {
-		if s.Reason != "" {
+		switch {
+		case s.Program != "":
+			for _, f := range []AgentCardFact{{Label: "Waiting for", Text: s.Question}, {Label: "Provider error", Text: s.ProviderError}, {Label: "Note", Text: s.Note}} {
+				if f.Text != "" {
+					f.Text = truncateRunes(f.Text, agentLastLineMax)
+					facts = append(facts, f)
+				}
+			}
+		case s.Reason != "":
 			facts = append(facts, AgentCardFact{Label: "Session", Text: s.Reason, Muted: true})
-		} else {
+		default:
 			facts = append(facts, AgentCardFact{Label: "Session", Text: sessionSummary(s)})
 		}
 		// The session file keeps a request a killed omp left open; only a waiting agent has a dialog up.

@@ -128,10 +128,10 @@ func TestStartingAnAgentPublishesItsRecordOnItsIssue(t *testing.T) {
 }
 
 func TestAnAgentThatIsNotOmpPublishesARecordThatSaysWhyItHasNoAddress(t *testing.T) {
-	f := newRecordFixture(t, "command = [\"claude\"]\n")
+	f := newRecordFixture(t, "command = [\"aider\"]\n")
 	f.start(t, model.AgentSplit)
 	got := f.records(t)
-	if len(got) != 1 || got[0].Address != "" || got[0].NoAddress != model.AgentNoMessages || got[0].Name != "claude" || got[0].MessageFrom == nil {
+	if len(got) != 1 || got[0].Address != "" || got[0].NoAddress != model.AgentNoMessages || got[0].Name != "aider" || got[0].MessageFrom == nil {
 		t.Fatalf("records %+v, want one without an address that says it is not omp", got)
 	}
 }

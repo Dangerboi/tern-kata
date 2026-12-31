@@ -190,7 +190,7 @@ func TestATeamIsRefusedWithItsReasonAndStartsNothing(t *testing.T) {
 		limit    int
 		want     string
 	}{
-		"an agent that is not omp":     {"command = [\"claude\"]\n", 1, 2, "not omp"},
+		"an agent that is not omp":     {"command = [\"aider\"]\n", 1, 2, "not omp"},
 		"a name too long to be a mate": {"name = \"" + strings.Repeat("a", 50) + "\"\n", 1, 2, "cannot be a teammate"},
 		"no open child":                {"", 0, 2, "no open child in the Project demo"},
 		"a limit out of range":         {"", 1, 9, "1 to 8"},

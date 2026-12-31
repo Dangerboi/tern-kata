@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
+	"github.com/Dangerboi/tern-kata/internal/data/codexagent"
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/program"
@@ -560,6 +561,7 @@ func removePrompt(path string) {
 		_ = os.Remove(path + s.Suffix)
 	}
 	_ = os.Remove(path + AgentSessionSuffix)
+	_ = os.Remove(path + codexagent.StateSuffix)
 	_ = os.Remove(unparkAskFile(path))
 }
 

@@ -3,13 +3,15 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createExtension,
   createFollower,
-  promptFileFromArgv,
   readConfig,
   slotKey,
-  type ExtensionApi,
   type FollowerDeps,
+} from "./follow";
+import {
+  createExtension,
+  promptFileFromArgv,
+  type ExtensionApi,
   type KataIo,
   type Spawned,
 } from "./tern-kata";
@@ -818,6 +820,19 @@ describe("createFollower", () => {
     ]);
     expect(h.children[0].args).toEqual(["events", "--tail", "--json", "--all"]);
     expect(h.runs).toEqual([["inbox", "--for", ADDRESS, "--json", "--project", "demo"]]);
+  });
+
+  test("of the writes a new stream replays, only the one the inbox still holds is delivered", async () => {
+    const held = { from: "dangerboi", message: "the latest" };
+    const h = harness(() => inboxWith({ ref: "3909", ...held }));
+    h.follower.start();
+    const replayed = (id: number, to: Record<string, unknown>) =>
+      JSON.stringify({ ...JSON.parse(slotLine(id, to)), created_at: new Date(NOW - 5000).toISOString() });
+    h.children[0].push(replayed(3, { from: "dangerboi", message: "long handled" }));
+    h.children[0].push(replayed(4, held));
+    await flush();
+    expect(h.delivered).toHaveLength(1);
+    expect(h.delivered[0]).toContain("the latest");
   });
 
   test("re and kind appear in the delivery text", async () => {

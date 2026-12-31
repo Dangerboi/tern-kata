@@ -260,7 +260,7 @@ func (g *Gateway) teamPaths() (teams, agents string, err error) {
 }
 
 // teamRefusal is why the agent settings cannot make a team, "" when they can: a coordinator directs children by message, so it
-// needs an omp agent with an Agent address, and a child needs a name for which <name>-<block id> is a teammate: without one it
+// needs an agent of a program that can lead one, with an Agent address, and a child needs a name for which <name>-<block id> is a teammate: without one it
 // cannot tell its coordinator from the person.
 func teamRefusal(settings AgentSettings, actor string) string {
 	if reason := program.Of(settings.Command).Missing(program.LeadsTeam); reason != "" {

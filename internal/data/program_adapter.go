@@ -39,12 +39,8 @@ type programLaunch struct {
 type programAdapter interface {
 	// prepareStart writes the files the agent needs and says what to add to its launch.
 	prepareStart(ctx context.Context, start programStart) (programLaunch, error)
-	// deliver sends message to the agent from outside. sent is false for a program that listens for its messages itself.
-	deliver(ctx context.Context, e model.AgentEntry, message string) (sent bool, err error)
 	// interrupt ends the current turn of the agent in block and keeps its session.
 	interrupt(ctx context.Context, block string) error
-	// resumeCommand is the command line that continues the session, nil when there is none.
-	resumeCommand(sessionID, sessionDir string) []string
 	// question is what the waiting agent asks, "" when it is not read here.
 	question(ctx context.Context, e model.AgentEntry) (string, error)
 	// providerError is the refusal of the model provider the agent stopped on, message "" when there is none to read here.
@@ -56,6 +52,15 @@ func (g *Gateway) adapterFor(p program.Program) programAdapter {
 	if p == program.Omp || p == "" {
 		return ompAdapter{g: g}
 	}
+	if p == program.Pi {
+		return piAdapter{g: g}
+	}
+	if p == program.Codex {
+		return codexAdapter{g: g}
+	}
+	if p == program.Claude {
+		return claudeAdapter{g: g}
+	}
 	return plainAdapter{}
 }
 
@@ -66,15 +71,9 @@ func (plainAdapter) prepareStart(context.Context, programStart) (programLaunch, 
 	return programLaunch{}, nil
 }
 
-func (plainAdapter) deliver(context.Context, model.AgentEntry, string) (bool, error) {
-	return false, nil
-}
-
 func (plainAdapter) interrupt(context.Context, string) error {
 	return errors.New("tern-kata cannot interrupt that agent")
 }
-
-func (plainAdapter) resumeCommand(string, string) []string { return nil }
 
 func (plainAdapter) question(context.Context, model.AgentEntry) (string, error) { return "", nil }
 

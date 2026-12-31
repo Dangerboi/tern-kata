@@ -40,9 +40,13 @@ func TestOnlyOmpHasAbilitiesAndTheOthersSayWhy(t *testing.T) {
 		{Other, Interrupt, OtherInterrupt},
 		{Other, LeadsTeam, "A team needs an omp agent: the agent command is not omp, so no extension loads."},
 		{Other, LeadsCrunch, "Crunch needs an omp agent: the agent command is not omp, so no extension loads."},
-		{Claude, Messages, "The agent is Claude Code, not omp; tern-kata cannot send it messages yet."},
-		{Pi, Interrupt, "The agent is pi, not omp; tern-kata cannot interrupt it yet."},
-		{Codex, LeadsTeam, "tern-kata cannot make a team of Codex agents yet: the agent command is not omp."},
+		{Claude, Messages, ""},
+		{Claude, LeadsCrunch, "tern-kata cannot lead a Crunch run with Claude Code yet: the agent command is not omp."},
+		{Pi, Interrupt, ""},
+		{Pi, ShowsQuestion, "pi has no question tool of its own, so tern-kata has no question to show."},
+		{Pi, LeadsCrunch, "tern-kata cannot lead a Crunch run with pi yet: the agent command is not omp."},
+		{Codex, LeadsCrunch, "tern-kata cannot lead a Crunch run with Codex yet: the agent command is not omp."},
+		{Codex, ShowsQuestion, "Codex records no open question or approval anywhere tern-kata can read it."},
 	} {
 		if got := c.program.Missing(c.ability); got != c.want {
 			t.Errorf("%s.Missing(%b) = %q, want %q", c.program, c.ability, got, c.want)
@@ -50,8 +54,8 @@ func TestOnlyOmpHasAbilitiesAndTheOthersSayWhy(t *testing.T) {
 	}
 	for _, p := range []Program{Claude, Pi, Codex, Other} {
 		for a := Messages; a <= LeadsCrunch; a <<= 1 {
-			if p.Abilities().Has(a) || strings.TrimSpace(p.Missing(a)) == "" {
-				t.Errorf("%s ability %b: has %t, sentence %q; want it off with a sentence", p, a, p.Abilities().Has(a), p.Missing(a))
+			if p.Abilities().Has(a) != (strings.TrimSpace(p.Missing(a)) == "") {
+				t.Errorf("%s ability %b: has %t, sentence %q; want a sentence exactly when it is off", p, a, p.Abilities().Has(a), p.Missing(a))
 			}
 		}
 	}

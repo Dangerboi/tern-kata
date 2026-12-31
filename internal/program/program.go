@@ -5,6 +5,7 @@ package program
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -60,7 +61,17 @@ func (a Abilities) Has(want Abilities) bool { return a&want == want }
 
 // abilities is what each program can do; a program without a row can do none of it.
 var abilities = map[Program]Abilities{
-	Omp: Messages | Interrupt | Resume | ShowsQuestion | ReportsProviderError | LeadsTeam | LeadsCrunch,
+	Claude: Messages | Interrupt | Resume | ShowsQuestion | ReportsProviderError | LeadsTeam,
+	Omp:    Messages | Interrupt | Resume | ShowsQuestion | ReportsProviderError | LeadsTeam | LeadsCrunch,
+	Pi:     Messages | Interrupt | Resume | ReportsProviderError | LeadsTeam,
+}
+
+// Codex cannot listen, so tern-kata delivers to the thread it finds among the agent process's open files. Windows has no such
+// list, so Codex has no abilities there.
+func init() {
+	if runtime.GOOS != "windows" {
+		abilities[Codex] = Messages | Interrupt | Resume | ReportsProviderError | LeadsTeam
+	}
 }
 
 func (p Program) Abilities() Abilities { return abilities[p] }
@@ -75,6 +86,12 @@ const (
 	otherLeadsTeam            = "A team needs an omp agent: the agent command is not omp, so no extension loads."
 	otherLeadsCrunch          = "Crunch needs an omp agent: the agent command is not omp, so no extension loads."
 )
+
+// reasons are the sentences of a program whose lack is its own doing: nothing tern-kata adds later would change it.
+var reasons = map[Program]map[Abilities]string{
+	Codex: {ShowsQuestion: "Codex records no open question or approval anywhere tern-kata can read it."},
+	Pi:    {ShowsQuestion: "pi has no question tool of its own, so tern-kata has no question to show."},
+}
 
 // names is how a person knows each program that has sentences of its own.
 var names = map[Program]string{Claude: "Claude Code", Pi: "pi", Codex: "Codex"}
@@ -95,6 +112,9 @@ var missing = map[Abilities]struct{ other, before, after string }{
 func (p Program) Missing(want Abilities) string {
 	if p.Abilities().Has(want) {
 		return ""
+	}
+	if reason := reasons[p][want]; reason != "" {
+		return reason
 	}
 	s := missing[want]
 	if name := names[p]; name != "" {

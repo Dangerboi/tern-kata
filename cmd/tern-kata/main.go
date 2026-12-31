@@ -21,6 +21,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/resume"
 	"github.com/stencil-hq/tern/sdk/go/tern"
 	"go.kenn.io/kit/consolewindow"
@@ -183,6 +184,12 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		}
 		if len(plan.AgentMessageFrom) > 0 { // verified senders only decide whether a message_from actor's slot is delivered
 			plan.AgentVerifiedSenders = verifyAgentRoute(environ)
+		}
+		// Read before the rerun, which drops the prompt word from a line it resumes.
+		promptFile := data.CodexPromptFile(plan.Operands)
+		reportRerun(&plan, environ, reporter)
+		if program.Of(plan.Operands) == program.Codex {
+			return runCodex(plan, environ, promptFile)
 		}
 		return execAgent(plan, environ)
 	}

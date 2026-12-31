@@ -289,7 +289,7 @@ When a kata agent that waited for you goes back to work while its pane is not fo
 - **How it arrives**: tern-kata's omp extension, which every omp agent tern-kata starts loads, follows kata's event stream and hands the message to the agent at once: an agent waiting for you or idle starts a turn on it, a working one gets it at its next step between tool calls without its work being stopped. Text half typed in its prompt stays as it was. A question it waits on stays: a pending `ask` is neither answered nor lost, and a pending tool approval is neither approved nor denied; the message lands after you answer. Your own Attention request ("agent waiting for you") stays until you answer, as before.
 - **What the agent sees**: who sent it, the Issue, the message, and the command that clears it, `kata notify <ref> --to <address> --clear`. The request stays until the agent clears it. The extension delivers only requests from the actors the agent acts on (see [Who may message an agent](#who-may-message-an-agent)), and the agent's first message names them and tells it to act only on those; a request someone else writes to the address is never delivered.
 - **An unread message**: kata keeps one request per Issue and address. When the agent has not cleared the last one, the card asks "<agent> has an unread message from <actor>. Replace it?" with **Replace** (`Enter`) and **Keep editing** (`Esc`, back to your message).
-- **When it is off**: `M` opens no card and says why for an agent that has exited, an agent whose command is not omp (only omp loads the extension), one started before agents had an address, one whose `message_from` does not list your actor and another actor started, a message from another actor on a daemon without identity mode (the reason names `[auth] require_token_identity`), and a request no agent raised.
+- **When it is off**: `M` opens no card and says why for an agent that has exited, an agent of a program tern-kata cannot send messages to (omp and [pi](#pi-agents) are reached through its extension), one started before agents had an address, one whose `message_from` does not list your actor and another actor started, a message from another actor on a daemon without identity mode (the reason names `[auth] require_token_identity`), and a request no agent raised.
 - **After the agent**: when an agent exits, its block closes, a finished Background agent is ended, or the next Pane to start finds its block gone, whatever is left at its address is cleared.
 - **The extension**: it ships in the binary and is written to `omp/tern-kata.ts` in tern-kata's state folder on each start, replaced when its content changes; a running agent keeps the one it loaded. It needs `kata` on the agent's `PATH`, as the agent does. It loads even under `--no-extensions`.
 - **With kata-omp installed**: kata-omp lists the message in its inbox section of the agent's system prompt too, until the agent clears it, so the agent sees it twice; that does no harm. The wrapper's `KATA_OMP_LIVE_INBOX=0` tells a kata-omp that delivers messages live itself to leave that to tern-kata's extension.
@@ -325,6 +325,39 @@ The **Wrap up all agents** palette command ends the working day: it sends the qu
 #### Quick replies
 
 `R` on the Attention Page (on a request an agent raised) and on the Agent card (on the selected agent) opens a card with three canned replies, each a button with the reply's name and the reply text muted beside it: `1` "continue", `2` "wrap up: commit what you have and comment your status", `3` "commit and close if the acceptance criteria hold". The keys `1`, `2` and `3` send at once and are not printed on the buttons; **Cancel** (`Esc`) ends the card. A quick reply is the typed message with that text: the same address, the same delivery, the same question before replacing an unread message, and `R` is off, with the same reason, wherever `M` is. The Notice reads "Sent the message to <agent> on #12."
+
+#### pi agents
+
+An agent whose command is `pi` is messaged like an omp agent: tern-kata runs its omp extension in pi, so the senders it acts on, the follow-up of blockers and comments, and what a coordinator or a Team's child hears are the same. A pi agent can coordinate a Team or be its child, but cannot lead a Crunch run.
+
+- **While it works**: a message waits until the running tools are done, then reaches the same run. Messages that arrive in between are handed over together.
+- **Escape**: interrupting keeps the session. A message that had not reached the agent yet goes with its next turn.
+- **After a restart**: tern-kata chooses the session with `--session-id` at the start, and the agent continues it. A message sent while it was down arrives then.
+- **kata's pi plugin**: its live inbox is off in these agents (`KATA_PI_LIVE_INBOX=0`), so a message does not arrive twice. Your pi settings are not changed; the extension is written under tern-kata's state folder.
+- **Questions**: pi has no question tool of its own, so there is no question to show.
+
+#### Claude Code agents
+
+An agent whose command is `claude` is messaged like an omp agent: tern-kata loads a small plugin of its own for that agent (`--plugin-dir`), which applies the omp extension's sender rules and follow-ups. A Claude Code agent can coordinate a Team or be its child, but cannot lead a Crunch run. Your Claude Code settings are not changed.
+
+- **While it works**: a message joins the running turn after its tool calls, or starts the next one.
+- **Escape**: interrupting keeps the session. Claude Code then takes no message until you type into its pane; the message is held and the Agent card says how many are.
+- **What it waits on**: the Agent card shows the pending question or permission request under **Waiting for**, and a usage limit or login error under **Provider error**.
+- **First start**: a folder trust or update dialog comes before the session. Until it is answered the Agent card says the agent has not started.
+- **After a restart**: tern-kata chooses the session with `--session-id` at the start, and Tern's restart of the line continues it with `--resume`. The task is not sent again.
+- **kata's Claude Code plugin**: its live inbox is off in these agents (`KATA_CLAUDE_LIVE_INBOX=off`), so a message does not arrive twice.
+
+#### Codex agents
+
+An agent whose command is `codex` cannot listen, so `tern-kata agent` stays beside it, follows kata for it with the omp extension's sender rules, and hands each message and notice to `codex queue`. It can be messaged, interrupted and resumed, and can coordinate or join a team. Not on Windows, where tern-kata cannot tell which session is the agent's.
+
+- **When a message arrives**: after the agent's current turn, never in the middle of one. An open approval or question and a half-typed line are left as they are.
+- **After an interrupt**: Codex holds queued messages until another turn starts, so a message sent after Escape waits until you type something into the agent's terminal.
+- **Read or not**: a message stays unread on the Agent card until the agent has read it and cleared it.
+- **What is added to your command**: `--no-daemon`, because Codex's shared background server would give the agent's commands its own environment instead of the agent's; and the prompt itself in place of `@file`, with a note that messages arrive only between turns.
+- **After a restart**: the agent continues with `codex resume` and its own session, and hears what was sent while it was down.
+- **Approvals and questions**: Codex records an open one nowhere tern-kata can read, so the Agent card does not show it. A usage limit or a login error is shown.
+- **Sandbox**: your Codex settings apply. Under a sandbox without network access, Codex asks you to approve the agent's `kata` commands.
 
 ### Teams
 
