@@ -14,6 +14,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - pi agents can be messaged and interrupted, continue their session after a restart, and can coordinate or join a Team. A message sent while one was down arrives when it continues.
 - Codex agents can be messaged and interrupted, continue their session after a restart, and can coordinate or join a Team. A message arrives after the current turn; after an interrupt it waits until you type into the agent. Not on Windows.
 - Claude Code agents can be messaged and interrupted, continue their session after a restart, and can coordinate or join a Team. The Agent card shows the question or permission they wait on and a usage limit or login error.
+- The Agent badge and card show whether a Claude Code, pi or Codex agent is working, waiting for you, idle or exited. A waiting one raises an Attention request, as an omp agent does.
 
 ### Changed
 
