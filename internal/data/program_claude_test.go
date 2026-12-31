@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/Dangerboi/tern-kata/internal/data/codexagent"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/program"
 )
@@ -146,6 +147,59 @@ func TestTheCardOfAClaudeCodeAgentSaysWhatItWaitsOn(t *testing.T) {
 	for _, suffix := range []string{ClaudeStateSuffix, AgentRunSuffix} {
 		if _, err := os.Stat(prompt + suffix); err == nil {
 			t.Errorf("%s was left behind", suffix)
+		}
+	}
+}
+
+// The note of the first run can fail to be written, as on a full disk: what shows the task arrived still counts.
+func TestProofThatTheTaskWasSentOutweighsAMissingRunNote(t *testing.T) {
+	if program.Of([]string{"claude"}).Missing(program.Resume) != "" {
+		t.Skip("Claude Code is not resumed here")
+	}
+	for name, prove := range map[string]func(home, prompt string) string{
+		"a turn that started": func(_, prompt string) string { return prompt + AgentSentSuffix },
+		"a transcript":        func(home, _ string) string { return filepath.Join(home, "projects", "-work", "chosen.jsonl") },
+	} {
+		home := t.TempDir()
+		prompt := filepath.Join(home, "prompt-1.md")
+		environ := []string{ClaudeStateEnv + "=" + prompt + ClaudeStateSuffix, "CLAUDE_CONFIG_DIR=" + home}
+		proof := prove(home, prompt)
+		if err := os.MkdirAll(filepath.Dir(proof), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(proof, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, _, _ := RerunCommand([]string{"claude", "--session-id", "chosen", "@" + prompt}, environ)
+		if !slices.Equal(got, []string{"claude"}) {
+			t.Errorf("with %s and no run note it ran %q", name, got)
+		}
+	}
+}
+
+// pi's session file and the thread recorded for Codex show the same.
+func TestASessionOfPiOrCodexShowsTheTaskWasSent(t *testing.T) {
+	for name, proof := range map[string]func(prompt string) map[string]string{
+		"pi": func(prompt string) map[string]string {
+			session := filepath.Join(filepath.Dir(prompt), "session.jsonl")
+			return map[string]string{session: "", prompt + AgentSessionSuffix: session}
+		},
+		"codex": func(prompt string) map[string]string {
+			return map[string]string{prompt + codexagent.StateSuffix: `{"thread":"t1"}`}
+		},
+	} {
+		if program.Of([]string{name}).Missing(program.Resume) != "" {
+			continue
+		}
+		prompt := filepath.Join(t.TempDir(), "prompt-1.md")
+		for path, content := range proof(prompt) {
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		start := []string{name, "@" + prompt}
+		if got, _, _ := RerunCommand(start, nil); slices.Equal(got, start) {
+			t.Errorf("%s was sent its task again: %q", name, got)
 		}
 	}
 }

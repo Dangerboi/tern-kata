@@ -156,40 +156,57 @@ func (claudeAdapter) ownSession(command, environ []string) ([]string, bool) {
 	return withoutFlags(WithoutPromptWord(command), []string{"-c", "--continue", "--fork-session"}, []string{"--session-id"}), true
 }
 
-// unsent: Claude Code writes a session's transcript at its first message, and the plugin says when a turn starts. Without
-// either, of the session chosen at the start or of the one the plugin last heard of, it never had the task.
+// sent: Claude Code writes a session's transcript at its first message, of the session chosen at the start or of the one the
+// plugin last heard of. A command that picks its own session has neither: its transcript may be older than the task.
+func (claudeAdapter) sent(command, environ []string) bool {
+	found, _ := claudeTranscript(command, environ)
+	return getenv(environ, ClaudeStateEnv) != "" && found
+}
+
+// unsent: neither a transcript nor the plugin's word that a turn started.
 func (claudeAdapter) unsent(command, environ []string) bool {
-	state := getenv(environ, ClaudeStateEnv)
 	i := slices.Index(command, "--session-id")
-	if state == "" || i < 0 || i+1 >= len(command) || turnReported(promptWord(command)) {
+	if getenv(environ, ClaudeStateEnv) == "" || i < 0 || i+1 >= len(command) || turnReported(promptWord(command)) {
 		return false
 	}
-	session, err := readClaudeSession(state)
+	found, known := claudeTranscript(command, environ)
+	return known && !found
+}
+
+// claudeTranscript looks for a transcript of the agent of command; known is false when that cannot be told.
+func claudeTranscript(command, environ []string) (found, known bool) {
+	session, err := readClaudeSession(getenv(environ, ClaudeStateEnv))
 	if err != nil {
-		return false
+		return false, false
 	}
-	if _, err := os.Stat(session.Transcript); session.Transcript != "" && !errors.Is(err, fs.ErrNotExist) {
-		return false
+	if session.Transcript != "" {
+		if _, err := os.Stat(session.Transcript); !errors.Is(err, fs.ErrNotExist) {
+			return err == nil, err == nil
+		}
+	}
+	i := slices.Index(command, "--session-id")
+	if i < 0 || i+1 >= len(command) {
+		return false, false
 	}
 	config := getenv(environ, "CLAUDE_CONFIG_DIR")
 	if config == "" {
 		home := cmp.Or(getenv(environ, "HOME"), getenv(environ, "USERPROFILE"))
 		if home == "" {
-			return false
+			return false, false
 		}
 		config = filepath.Join(home, ".claude")
 	}
 	projects := filepath.Join(config, "projects")
 	folders, err := os.ReadDir(projects)
 	if err != nil {
-		return errors.Is(err, fs.ErrNotExist)
+		return false, errors.Is(err, fs.ErrNotExist)
 	}
 	for _, folder := range folders {
 		if _, err := os.Stat(filepath.Join(projects, folder.Name(), command[i+1]+".jsonl")); err == nil {
-			return false
+			return true, true
 		}
 	}
-	return true
+	return false, true
 }
 
 // continueSession resumes the session the plugin last recorded, which is another than the one chosen at the start after /clear

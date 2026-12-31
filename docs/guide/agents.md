@@ -362,8 +362,8 @@ An agent whose command is `codex` cannot listen, so `tern-kata agent` stays besi
 - **Read or not**: a message stays unread on the Agent card until the agent has read it and cleared it.
 - **What is added to your command**: `--no-daemon`, because Codex's shared background server would give the agent's commands its own environment instead of the agent's; and the prompt itself in place of `@file`, with a note that messages arrive only between turns.
 - **After a restart**: the agent continues with `codex resume` the thread it was last in, and hears what was sent while it was down. When that thread cannot be found, Codex starts a new one without the task and the Agent card says so: Codex gives no sign of a task before its first answer, so tern-kata does not send it a second time, unless `codex` itself was not found the last time. A command with its own `resume` or `fork` is not resumed for you: a later run sends no task and drops `--last`, and messages wait until Codex holds a thread.
-- **`/new` and `/resume`**: messages follow you to the thread once Codex opens or writes it. One that arrives before that goes to the thread you left.
-- **A message Codex refuses** is tried again, ever less often, and the Agent card says why. After three tries the messages behind it go past.
+- **`/new` and `/resume`**: messages follow you to the thread once Codex writes it, or has held it open for a second or two. One that arrives before that goes to the thread you left.
+- **A message Codex refuses** is tried again, ever less often, and the Agent card says why. After three tries the messages behind it go past. One whose slot the sender has cleared or replaced meanwhile is dropped.
 - **The prompt is visible**: it is an argument of the running `codex`, which other users of the machine can read in the process list. It names the Issue and its title, not its text.
 - **On Windows**: Codex starts as any other program, with `@<prompt file>` and nothing added.
 - **Approvals and questions**: Codex records an open one nowhere tern-kata can read, and the Agent card of a waiting Codex agent says so. A usage limit or a login error is shown.

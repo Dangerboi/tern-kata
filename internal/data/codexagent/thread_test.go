@@ -47,7 +47,18 @@ func TestAThreadOpenedSinceTheLastLookIsTheOneMovedTo(t *testing.T) {
 		return thread
 	}
 	look()
+	// One held for a moment, as a list of sessions may, is not moved to.
 	files = []string{left, moved}
+	if thread := look(); thread != "left" {
+		t.Errorf("thread %q while one was first held", thread)
+	}
+	files = []string{left}
+	look()
+	// Nor is the same one found open again at one later look.
+	files = []string{left, moved}
+	if thread := look(); thread != "left" {
+		t.Errorf("thread %q when it was opened again", thread)
+	}
 	if thread := look(); thread != "moved to" {
 		t.Errorf("thread %q", thread)
 	}

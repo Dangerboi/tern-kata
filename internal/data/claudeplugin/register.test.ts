@@ -296,3 +296,35 @@ test("the session record is left as it is until another session is heard of, and
   await s.fire("classic.PermissionRequest", { tool_name: "Bash", tool_input: { command: "rm x" } });
   expect(s.files).toEqual({});
 });
+
+test("a message set to go again whose row arrives late is not sent again", async () => {
+  let inbox: unknown[] = [slot];
+  const s = await session("late-row-", () => inbox);
+  await s.fire("session.start", {});
+  await s.fire("turn.complete", {});
+  const gate = Promise.withResolvers<void>();
+  s.gate = gate.promise;
+  inbox = [slot, other];
+  await s.fire("session.end", { reason: "other" });
+  await s.fire("session.start", {});
+  await s.fireTimers();
+  await s.fire("session.append", row(s.submitted[0]!));
+  s.gate = undefined;
+  gate.resolve();
+  await settle();
+  expect(bodies(s.submitted)).toEqual(["hello", "second"]);
+});
+
+test("a call whose run names no id closes one of two same permission requests, not both", async () => {
+  const s = await session("unnamed-", () => []);
+  await s.fire("session.start", {});
+  const asks = { tool_name: "Bash", tool_input: { command: "rm x" } };
+  await s.fire("classic.PermissionRequest", asks);
+  await s.fire("classic.PermissionRequest", asks);
+  await s.fire("tool.run", { tool: "Bash", command: "rm x" });
+  await s.fire("classic.PostToolUse", { ...asks, tool_use_id: "a" });
+  expect(s.state.question).toBe("Bash: rm x");
+  await s.fire("tool.run", { tool: "Bash", command: "rm x" });
+  await s.fire("classic.PostToolUse", { ...asks, tool_use_id: "b" });
+  expect(s.state.question).toBeUndefined();
+});

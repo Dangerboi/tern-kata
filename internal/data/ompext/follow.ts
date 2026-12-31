@@ -361,6 +361,9 @@ export function createFollower(deps: FollowerDeps): Follower {
   let log: { head?: Promise<number | undefined>; replay?: Promise<string | undefined> } = {};
   // Slot events are taken one at a time in stream order, apart from the reactions, so a read for one does not hold those up.
   let slots: Promise<void> = Promise.resolve();
+  // The slot events not yet handled, in stream order, and whether a reset still to be taken says the log went back.
+  const unhandled = new Set<{ id: number }>();
+  let wentBack = false;
   let reacted = 0;
   let blockers = new Set<string>();
   let children = new Map<string, Child>();
@@ -395,12 +398,13 @@ export function createFollower(deps: FollowerDeps): Follower {
     enqueue(gen, async () => void (await readBlockers(gen)));
   }
 
+  // What is read is returned to a reaction even when a newer stream started meanwhile; only the cache is left to the new one.
   async function readBlockers(gen: number): Promise<Blocker[] | undefined> {
     const at = streams;
     const stdout = await showOf(deps.ref);
     const current = gen === generation && at === streams;
-    const list = stdout === undefined || !current ? undefined : parseBlockers(stdout, deps.ref);
-    if (list) blockers = new Set(list.map((b) => b.ref));
+    const list = stdout === undefined || gen !== generation ? undefined : parseBlockers(stdout, deps.ref);
+    if (list && current) blockers = new Set(list.map((b) => b.ref));
     const kids = coordinating && stdout !== undefined && current ? parseChildren(stdout, deps.project) : undefined;
     if (kids) children = kids;
     return list;
@@ -554,14 +558,14 @@ export function createFollower(deps: FollowerDeps): Follower {
   // kata gives a new stream every event from the first one. A slot written before this start is news only while the inbox still
   // holds it, or every message the agent ever got would come again after a resume; the write is still what names its actor.
   // Without a head no event is known to be new, so each is checked against its own read. A failed read delivers from the event.
-  async function slotEvent(ref: string, eventId: number, actor: string | undefined, to: Slot | null, gen: number): Promise<void> {
+  async function slotEvent(ref: string, eventId: number, actor: string | undefined, to: Slot | null, stale: () => boolean): Promise<void> {
     const at = log;
     const upTo = await headOf(at);
-    if (gen !== generation) return;
+    if (stale()) return;
     if (upTo === undefined || (eventId <= upTo && to !== null)) {
       const read = upTo === undefined ? readInboxText() : (at.replay ??= readInboxText());
       const stdout = await read;
-      if (gen !== generation) return;
+      if (stale()) return;
       const listed = stdout === undefined ? undefined : parseInbox(stdout, deps.project);
       if (listed) {
         const held = listed.find((entry) => entry.ref === ref);
@@ -611,20 +615,36 @@ export function createFollower(deps: FollowerDeps): Follower {
     }
   }
 
-  // Nothing of a new stream waits for a read begun for the one before.
-  function freshStream(): void {
-    streams++;
-    slots = Promise.resolve();
-    queue = Promise.resolve();
+  // kata resets a stream after a purge and when its database went back to an earlier state: what was cached is dropped and asked
+  // again. A purge leaves the other events their ids, so what was taken from those still holds; a log that went back uses them
+  // again.
+  function forget(back: boolean): void {
+    log = {};
     reading = undefined;
-    log.replay = undefined;
+    if (!back) return;
+    for (const state of states.values()) state.eventId = undefined;
+    attention.clear();
   }
 
-  // A reset says the log is another one than the ids were taken from: all that came of them starts afresh.
-  function reset(after: number): void {
-    log = { head: Promise.resolve(after) };
-    for (const state of states.values()) state.eventId = undefined;
-    void readInbox();
+  // A new stream goes on from the last event that was handled, not the last one read from the old one, and nothing of it waits
+  // for a read begun before. What is known of the log is asked again, so that the events read once more are checked against the
+  // inbox.
+  function freshStream(): void {
+    streams++;
+    const [first] = unhandled;
+    if (first) cursor = first.id - 1;
+    unhandled.clear();
+    slots = Promise.resolve();
+    forget(wentBack);
+    wentBack = false;
+  }
+
+  // Runs task behind the slot events read before it, unless the stream it came from has ended by then.
+  function inOrder(task: (stale: () => boolean) => Promise<void>): void {
+    const gen = generation;
+    const at = streams;
+    const stale = (): boolean => gen !== generation || at !== streams;
+    slots = slots.then(() => (stale() ? undefined : task(stale))).catch(() => {});
   }
 
   function onLine(line: string): void {
@@ -637,18 +657,30 @@ export function createFollower(deps: FollowerDeps): Follower {
       return;
     }
     if (event.type === "reset") {
+      // The reset's own id is counted above, so the cursor is above it only for a log that went back.
+      const back = event.after < cursor;
       cursor = event.after;
       reacted = 0;
-      const gen = generation;
-      // Behind the slot events read before it, which belong to the log as it was.
-      slots = slots.then(() => (gen === generation ? reset(event.after) : undefined)).catch(() => {});
-      enqueueBlockers(gen);
+      // What came before is of the log as it was, and a new stream goes on from the reset.
+      unhandled.clear();
+      wentBack ||= back;
+      inOrder(async () => {
+        forget(wentBack);
+        wentBack = false;
+        // What the inbox holds is noted before the events read again are taken.
+        await readInbox();
+      });
+      enqueueBlockers(generation);
       return;
     }
     if (!event.ref.startsWith(`${deps.project}#`)) return;
     const { ref, eventId, actor, to } = event;
-    const gen = generation;
-    slots = slots.then(() => slotEvent(ref, eventId, actor, to, gen)).catch(() => {});
+    const waiting = { id: eventId };
+    unhandled.add(waiting);
+    inOrder(async (stale) => {
+      await slotEvent(ref, eventId, actor, to, stale);
+      if (!stale()) unhandled.delete(waiting);
+    });
   }
 
   function spawnStream(): Spawned | undefined {
@@ -686,7 +718,7 @@ export function createFollower(deps: FollowerDeps): Follower {
       timer = undefined;
       freshStream();
       launch(gen);
-      void readInbox();
+      slots = readInbox().catch(() => {});
       enqueueBlockers(gen);
     }, delay);
   }
@@ -705,7 +737,7 @@ export function createFollower(deps: FollowerDeps): Follower {
       backoff = MIN_BACKOFF_MS;
       startedAt = deps.now();
       freshStream();
-      log = {};
+      queue = Promise.resolve();
       void headOf(log);
       enqueueBlockers(generation);
       launch(generation);

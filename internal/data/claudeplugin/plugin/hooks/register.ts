@@ -106,7 +106,8 @@ function flush($: EngineInterface): void {
 }
 
 function seen(texts: string[]): void {
-  messages = messages.filter((m) => m.status === "waiting" || !texts.some((t) => t.includes(m.text.trim())));
+  // One waiting to go again has been submitted before, and this can be its row arriving late.
+  messages = messages.filter((m) => (m.status === "waiting" && m.submits === 0) || !texts.some((t) => t.includes(m.text.trim())));
 }
 
 // Claude Code accepts a message sent during a final answer and can then drop it. One accepted when the turn ended that no row
@@ -217,6 +218,8 @@ let open: Array<{ question: string; ask: string }> = [];
 // The tool calls of the conversation that have no result yet, by id, and the ids that have already closed a question.
 const calls = new Map<string, { tool: string; input: unknown }>();
 const closed = new Set<string>();
+// The questions closed by an event that named no call: that call's later events close no other one.
+let unnamed: string[] = [];
 
 function showOpen($: EngineInterface): void {
   state.question = open.length > 0 ? [...new Set(open.map((o) => o.question))].join("\n") : undefined;
@@ -237,9 +240,16 @@ function answered($: EngineInterface, tool: string, input: unknown, call: unknow
   const id = text(call);
   if (closed.has(id)) return;
   const question = asked(tool, input);
+  const ran = id === "" ? -1 : unnamed.indexOf(question);
+  if (ran >= 0) {
+    unnamed.splice(ran, 1);
+    closed.add(id);
+    return;
+  }
   const at = open.findIndex((o) => o.question === question);
   if (at < 0) return;
   if (id !== "") closed.add(id);
+  else unnamed.push(question);
   open.splice(at, 1);
   showOpen($);
 }
@@ -247,6 +257,7 @@ function answered($: EngineInterface, tool: string, input: unknown, call: unknow
 function forgetOpen($: EngineInterface): void {
   calls.clear();
   closed.clear();
+  unnamed = [];
   if (open.length === 0) return;
   open = [];
   showOpen($);

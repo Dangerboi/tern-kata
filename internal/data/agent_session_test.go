@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Dangerboi/tern-kata/internal/data/codexagent"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
@@ -135,7 +136,13 @@ func TestReadAgentSessionReadsTheFileThePathFileNames(t *testing.T) {
 	if got.Reason != "" || got.Model != "m" || got.CurrentTool != "bash" || got.ToolCalls != 1 {
 		t.Errorf("got %+v", got)
 	}
+	if err := os.WriteFile(prompt+codexagent.StateTempSuffix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	removePrompt(prompt)
+	if _, err := os.Stat(prompt + codexagent.StateTempSuffix); !os.IsNotExist(err) {
+		t.Errorf("removePrompt left the half-written state: %v", err)
+	}
 	if _, err := os.Stat(prompt + AgentSessionSuffix); !os.IsNotExist(err) {
 		t.Errorf("removePrompt left the session path file: %v", err)
 	}

@@ -57,6 +57,8 @@ func runCodex(plan LaunchPlan, environ []string, promptFile string) error {
 		}
 	}()
 	err = cmd.Wait()
+	// With Codex gone nothing is left to hand a signal to: each does what it does to any command, so it ends the wait below.
+	signal.Reset(os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	cancel()
 	// A `codex queue` under way is waited for, so that what it stored is recorded; every command has its own time limit.
 	<-watched

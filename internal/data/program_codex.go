@@ -71,6 +71,11 @@ func (codexAdapter) ownSession(command, _ []string) ([]string, bool) {
 	return withoutFlags(WithoutPromptWord(command), []string{"--last"}, nil), true
 }
 
+// sent: Codex holds a thread only from its first message, which the watcher records.
+func (codexAdapter) sent(command, _ []string) bool {
+	return codexagent.LoadState(promptWord(command)).Thread != ""
+}
+
 // unsent: Codex says nothing of a task it has not answered, and its session file exists only from the first message, which
 // the watcher may not have seen. So it is never known.
 func (codexAdapter) unsent(_, _ []string) bool { return false }

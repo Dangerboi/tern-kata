@@ -290,3 +290,61 @@ func TestARemovedAgentsStateIsNotWrittenAgain(t *testing.T) {
 		t.Error("the state was written beside a removed prompt")
 	}
 }
+
+// A message that fails once holds the ones behind it, however long another one has been refused.
+func TestEachMessageHasTriesOfItsOwn(t *testing.T) {
+	defer func(d time.Duration) { retryUnit = d }(retryUnit)
+	retryUnit = time.Millisecond
+	s := newStandIn(t, `[ "$1 $2" = "events --tail" ] && sleep 60
+exit 0
+`, `[ "$3" = --message=bad ] && exit 1
+[ "$3" = --message=once ] && [ ! -e tried ] && { touch tried; exit 1; }
+printf '%s\n' "$3" >>queued
+`)
+	State{Thread: "t1", Outbox: []Message{{Text: "bad"}, {Text: "once"}, {Text: "after"}}}.save(s.prompt)
+	s.watch(t, func(state State) bool { return len(state.Outbox) == 1 })
+	if got := s.queued(); got != "--message=once\n--message=after\n" {
+		t.Errorf("queued %q", got)
+	}
+}
+
+// A slot the sender replaced while Codex refused its message is not handed on afterwards.
+func TestAMessageItsSlotNoLongerHoldsIsNotTriedAgain(t *testing.T) {
+	defer func(d time.Duration) { retryUnit = d }(retryUnit)
+	retryUnit = time.Millisecond
+	s := newStandIn(t, `case "$1 $2" in
+"inbox --for") echo '{"requests":[{"ref":"me","from":"ann","message":"withdrawn"}]}' ;;
+"events --after") echo '{"reset_required":true,"reset_after_id":1}' ;;
+"events --tail")
+  while [ ! -e refused ]; do sleep 0.05; done
+  echo '{"event_id":5,"type":"issue.metadata_updated","project_name":"app","issue_short_id":"me","actor":"ann","payload":{"diff":{"notify.YW5uL2NvZGV4LXAx":{"to":{"from":"ann","message":"replacement"}}}}}'
+  sleep 0.3
+  touch ok
+  sleep 60 ;;
+esac
+`, `[ -e ok ] || { touch refused; exit 1; }
+printf '%s\n' "$3" >>queued
+`)
+	s.watch(t, func(state State) bool { return s.queued() != "" && len(state.Outbox) == 0 })
+	if got := s.queued(); strings.Contains(got, "withdrawn") || !strings.Contains(got, "replacement") {
+		t.Errorf("queued %q", got)
+	}
+}
+
+// A state that cannot be written whole, as on a full disk, is not left behind: it holds message text.
+func TestAHalfWrittenStateIsRemoved(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("/dev/full stands for a full disk")
+	}
+	prompt := filepath.Join(t.TempDir(), "prompt-a.md")
+	if err := os.WriteFile(prompt, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/full", prompt+StateTempSuffix); err != nil {
+		t.Fatal(err)
+	}
+	State{Outbox: []Message{{Text: "secret"}}}.save(prompt)
+	if _, err := os.Lstat(prompt + StateTempSuffix); err == nil {
+		t.Error("the temporary file is still there")
+	}
+}

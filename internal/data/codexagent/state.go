@@ -13,6 +13,9 @@ import (
 // values already taken for it, what still waits to be queued and how far the event stream was read.
 const StateSuffix = ".codex"
 
+// StateTempSuffix names the file a new state is written to before it takes the old one's place; a kill can leave it behind.
+const StateTempSuffix = StateSuffix + ".tmp"
+
 // State is what the file holds.
 type State struct {
 	Thread string `json:"thread,omitempty"`
@@ -62,8 +65,8 @@ func (s State) save(promptFile string) {
 		return
 	}
 	// A temporary file renamed over the old one, so that a kill cannot leave half a state.
-	temp := promptFile + StateSuffix + ".tmp"
-	if os.WriteFile(temp, b, 0o600) == nil && os.Rename(temp, promptFile+StateSuffix) != nil {
+	temp := promptFile + StateTempSuffix
+	if os.WriteFile(temp, b, 0o600) != nil || os.Rename(temp, promptFile+StateSuffix) != nil {
 		_ = os.Remove(temp)
 	}
 }

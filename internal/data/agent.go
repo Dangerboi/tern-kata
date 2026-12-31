@@ -562,6 +562,7 @@ func removePrompt(path string) {
 	}
 	_ = os.Remove(path + AgentSessionSuffix)
 	_ = os.Remove(path + codexagent.StateSuffix)
+	_ = os.Remove(path + codexagent.StateTempSuffix)
 	_ = os.Remove(path + ClaudeStateSuffix)
 	_ = os.Remove(path + ClaudeStateSuffix + claudeSessionSuffix)
 	_ = os.Remove(path + AgentSentSuffix)

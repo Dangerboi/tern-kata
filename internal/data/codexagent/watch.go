@@ -2,6 +2,7 @@ package codexagent
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"os/exec"
@@ -30,7 +31,7 @@ type Agent struct {
 	SaveThread func(thread string) bool
 }
 
-// retryUnit is doubled for each refused try in a row before the next one.
+// retryUnit is doubled for each refused try of a message before its next one.
 var retryUnit = time.Second
 
 const (
@@ -53,14 +54,8 @@ func Watch(ctx context.Context, agent Agent) {
 			return out, err == nil
 		}, func(m Message) { state.Outbox = append(state.Outbox, m) })
 		follower.cursor = state.Cursor
-		waiting := state.Outbox
-		state.Outbox = nil
+		// What an earlier run left waiting goes first.
 		follower.Read()
-		// What an earlier run left waiting goes first, without a slot's message the Issue has since dropped or replaced.
-		waiting = slices.DeleteFunc(waiting, func(m Message) bool {
-			return m.Ref != "" && follower.Delivered()[m.Ref].Value != m.Value
-		})
-		state.Outbox = append(waiting, state.Outbox...)
 		lines = make(chan string)
 		go agent.stream(ctx, follower.Cursor(), lines)
 	}
@@ -74,9 +69,6 @@ func Watch(ctx context.Context, agent Agent) {
 	save()
 	saved := ""
 	held := &openings{}
-	// refusals counts the tries in a row Codex refused a message at, and the next one waits for retryAt.
-	refusals := 0
-	var retryAt time.Time
 	// look finds the thread, which the agent has only after its first message and changes with /new, and hands on what waits.
 	look := func() {
 		if thread, rollout := openThread(agent.PID, held); thread != "" && thread != state.Thread {
@@ -90,35 +82,44 @@ func Watch(ctx context.Context, agent Agent) {
 		if state.Thread != saved && agent.SaveThread(state.Thread) {
 			saved = state.Thread
 		}
-		if len(state.Outbox) == 0 || time.Now().Before(retryAt) {
+		if len(state.Outbox) == 0 {
 			save()
 			return
 		}
-		refused := ""
 		// No new command starts once Codex has ended; the one that runs is waited for.
 		for i := 0; i < len(state.Outbox) && ctx.Err() == nil; {
-			// Success means Codex stored the message; the slot itself stays until the agent, having read it, clears it.
-			err := agent.queue(ctx, state.Thread, state.Outbox[i].Text)
-			if errors.Is(err, errUndeliverable) {
-				state.Undeliverable++
-			} else if err != nil {
-				refused = reason(err)
-				// Order holds while the fault may be Codex's own. After that the message may be what it refuses, and those
-				// behind it go past.
-				if refusals < passAfter {
-					break
-				}
-				i++
+			m := &state.Outbox[i]
+			// A slot's message goes only while the slot still holds it: the sender may have cleared or replaced it.
+			if follower != nil && m.Ref != "" && follower.Delivered()[m.Ref].Value != m.Value {
+				state.Outbox = slices.Delete(state.Outbox, i, i+1)
+				save()
 				continue
 			}
-			state.Outbox = slices.Delete(state.Outbox, i, i+1)
-			save()
+			if !time.Now().Before(m.retryAt) {
+				// Success means Codex stored the message; the slot itself stays until the agent, having read it, clears it.
+				err := agent.queue(ctx, state.Thread, m.Text)
+				if errors.Is(err, errUndeliverable) {
+					state.Undeliverable++
+				}
+				if err == nil || errors.Is(err, errUndeliverable) {
+					state.Outbox = slices.Delete(state.Outbox, i, i+1)
+					save()
+					continue
+				}
+				m.tries++
+				m.retryAt = time.Now().Add(min(retryUnit<<min(m.tries, 5), maxBackoff))
+				m.refused = reason(err)
+			}
+			// Order holds while the fault may be Codex's own. After that the message may be what it refuses, and those behind it
+			// go past.
+			if m.tries < passAfter {
+				break
+			}
+			i++
 		}
-		if state.Refused = refused; refused == "" {
-			refusals = 0
-		} else {
-			refusals++
-			retryAt = time.Now().Add(min(retryUnit<<min(refusals, 5), maxBackoff))
+		state.Refused = ""
+		for _, m := range state.Outbox {
+			state.Refused = cmp.Or(state.Refused, m.refused)
 		}
 		save()
 	}
@@ -146,7 +147,7 @@ func Watch(ctx context.Context, agent Agent) {
 	}
 }
 
-// passAfter is how many refused tries in a row hold the messages behind a refused one.
+// passAfter is how many refused tries in a row a message holds the ones behind it for.
 const passAfter = 3
 
 // reason is what a failed command said of itself, cut to fit the Agent card.

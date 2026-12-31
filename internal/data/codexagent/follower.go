@@ -96,6 +96,10 @@ type Message struct {
 	Text  string `json:"text"`
 	Ref   string `json:"ref,omitempty"`
 	Value string `json:"value,omitempty"`
+	// What Codex's refusals of this message left: how many tries in a row, when the next one is due, and what it last said.
+	tries   int
+	retryAt time.Time
+	refused string
 }
 
 // Follower decides what the agent hears. It is not safe for concurrent use.
@@ -147,9 +151,10 @@ func (f *Follower) Cursor() int64 { return f.cursor }
 // Delivered is the record of every slot seen, for a later run of the agent.
 func (f *Follower) Delivered() map[string]Record { return f.states }
 
-// Read reads the Issue's blockers and children and the open slots: at the start, after a reset and after the stream restarted.
+// Read reads the Issue's blockers and children and the open slots: at the start and after the stream restarted. kata's newest event
+// is asked for again, so what the new stream reads once more is checked against the inbox.
 func (f *Follower) Read() {
-	f.replayInbox = nil
+	f.replayInbox, f.head, f.headKnown = nil, 0, false
 	f.readHead()
 	f.readBlockers()
 	f.readInbox()
@@ -189,12 +194,19 @@ func (f *Follower) Line(line string) {
 	}
 }
 
-// reset takes a stream reset: the log is another one than the ids were taken from, so all that came of them starts afresh.
+// reset takes a stream reset, which kata sends after a purge and when its database went back to an earlier state: what was cached
+// is dropped and asked again. A purge leaves the other events their ids, so what was taken from those still holds; a log that
+// went back, to below what was read of it, uses them again.
 func (f *Follower) reset(after int64) {
-	f.cursor, f.head, f.headKnown, f.replayInbox, f.reacted = after, after, true, nil, 0
-	for ref, r := range f.states {
-		f.states[ref] = Record{Value: r.Value}
+	// Line has already counted the reset's own id, so the cursor is above after only for a log that went back.
+	if after < f.cursor {
+		for ref, r := range f.states {
+			f.states[ref] = Record{Value: r.Value}
+		}
+		clear(f.attention)
 	}
+	f.cursor, f.head, f.headKnown, f.replayInbox, f.reacted = after, 0, false, nil, 0
+	f.readHead()
 }
 
 // slotEvent handles event when it writes or clears the agent's slot.

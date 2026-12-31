@@ -1212,53 +1212,23 @@
   ]
  },
  {
-  "name": "a reset below the newest event starts the ids, the head and the cached inbox afresh",
+  "name": "a reset after a purge brings nothing old back",
   "config": {
    "address": "ann/codex-p1",
    "project": "app",
    "ref": "app#me"
   },
-  "head": 3,
+  "head": 5,
   "inbox": {
-   "requests": []
+   "requests": [
+    {
+     "ref": "me",
+     "from": "ann",
+     "message": "current"
+    }
+   ]
   },
   "lines": [
-   {
-    "event_id": 1,
-    "type": "issue.metadata_updated",
-    "project_name": "app",
-    "issue_short_id": "me",
-    "actor": "ann",
-    "created_at": "2099-01-01T00:00:00Z",
-    "payload": {
-     "diff": {
-      "notify.YW5uL2NvZGV4LXAx": {
-       "to": {
-        "from": "ann",
-        "message": "long gone"
-       }
-      }
-     }
-    }
-   },
-   {
-    "event_id": 4,
-    "type": "issue.metadata_updated",
-    "project_name": "app",
-    "issue_short_id": "me",
-    "actor": "ann",
-    "created_at": "2099-01-01T00:00:00Z",
-    "payload": {
-     "diff": {
-      "notify.YW5uL2NvZGV4LXAx": {
-       "to": {
-        "from": "ann",
-        "message": "one"
-       }
-      }
-     }
-    }
-   },
    {
     "reset_required": true,
     "reset_after_id": 1
@@ -1275,7 +1245,40 @@
       "notify.YW5uL2NvZGV4LXAx": {
        "to": {
         "from": "ann",
-        "message": "two"
+        "message": "old"
+       }
+      }
+     }
+    }
+   },
+   {
+    "event_id": 3,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": null
+      }
+     }
+    }
+   },
+   {
+    "event_id": 4,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "current"
        }
       }
      }
@@ -1283,8 +1286,69 @@
    }
   ],
   "delivered": [
-   "Message from ann on app#me, sent to you through kata:\n\none\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`",
-   "Message from ann on app#me, sent to you through kata:\n\ntwo\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+   "Message from ann on app#me, sent to you through kata:\n\ncurrent\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ],
+  "show": {}
+ },
+ {
+  "name": "a reset to a restored database loses nothing new",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "heads": [
+   10,
+   2
+  ],
+  "inbox": {
+   "requests": []
+  },
+  "lines": [
+   {
+    "event_id": 11,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "before"
+       }
+      }
+     }
+    }
+   },
+   {
+    "reset_required": true,
+    "reset_after_id": 2
+   },
+   {
+    "event_id": 3,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "after"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\nbefore\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`",
+   "Message from ann on app#me, sent to you through kata:\n\nafter\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
   ],
   "show": {}
  },

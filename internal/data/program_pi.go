@@ -77,6 +77,12 @@ func (piAdapter) ownSession(command, _ []string) ([]string, bool) {
 	return withoutFlags(WithoutPromptWord(command), []string{"-c", "--continue"}, nil), true
 }
 
+// sent: pi writes a session file from the first answer on.
+func (piAdapter) sent(command, _ []string) bool {
+	_, err := os.Stat(piSessionFile(promptWord(command)))
+	return err == nil
+}
+
 // unsent: the extension says when a turn starts, and pi writes a session file from the first answer on.
 func (piAdapter) unsent(command, _ []string) bool {
 	prompt := promptWord(command)

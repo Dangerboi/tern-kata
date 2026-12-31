@@ -31,6 +31,8 @@ type rerunner interface {
 	// ownSession is, for a command that picks its session itself, the line a later run runs: without the prompt and without the
 	// flags that would continue whichever session is newest, which may be another agent's. own is false for every other command.
 	ownSession(command, environ []string) (line []string, own bool)
+	// sent reports proof, beside what the program's hooks write, that the program had the task.
+	sent(command, environ []string) bool
 	// unsent reports that the program is known never to have had the task, so that running command again sends it once.
 	unsent(command, environ []string) bool
 	// continueSession is the line that continues the session the agent was last in. found is false when that session cannot be
@@ -54,7 +56,10 @@ func RerunCommand(command, environ []string) (line []string, rerunnable bool, fo
 	if own {
 		note = runOwnSession
 	}
-	if _, err := os.Stat(prompt + AgentRunSuffix); errors.Is(err, fs.ErrNotExist) {
+	// Proof that the task was sent counts before the note of an earlier run, which may never have been written.
+	_, reported := os.Stat(prompt + AgentSentSuffix)
+	_, noted := os.Stat(prompt + AgentRunSuffix)
+	if errors.Is(noted, fs.ErrNotExist) && reported != nil && !r.sent(command, environ) {
 		line = command
 	} else if !own {
 		if r.unsent(command, environ) {
