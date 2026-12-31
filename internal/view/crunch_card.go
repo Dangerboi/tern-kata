@@ -1,0 +1,177 @@
+package view
+
+import (
+	"strconv"
+
+	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
+)
+
+// CrunchListID is the list of the Crunch card: a run's Issues, or what a previewed run would do.
+var CrunchListID = LayerID(model.CardCrunch) + ".list"
+
+var crunchFieldWords = map[model.Field]struct{ label, hint string }{
+	model.CrunchCardLabel:    {"Label", "Only Issues with this label, and what blocks them. Empty takes any."},
+	model.CrunchCardPriority: {"Lowest priority", ""},
+	model.CrunchCardAll:      {"Every priority", ""},
+	model.CrunchCardLimit:    {"Limit", "The most Issues to start. Empty is no cap."},
+	model.CrunchCardParallel: {"Parallel", "The most Issues worked at once. Empty is no cap."},
+	model.CrunchCardVerify:   {"Verify", "A second agent confirms each Issue's work before it closes."},
+}
+
+func crunchLayer(m model.Model) tern.Element {
+	if !m.Crunch.Open {
+		return nil
+	}
+	switch m.CrunchCardMode() {
+	case model.ModeCrunchStop:
+		return crunchStopQuestion(m)
+	case model.ModeCrunchRun:
+		run, _ := m.CrunchRunShown()
+		return crunchRunCard(m, run)
+	}
+	return crunchForm(m)
+}
+
+func crunchOverlay(m model.Model) ui.Overlay {
+	return ui.Overlay{Common: ui.Common{Key: layerKey(model.CardCrunch)}, Head: ui.T(model.CrunchCardTitle), Meta: ui.T(m.Crunch.Project), Icon: ui.IconPlay, Modal: true, Size: ui.SizeLG}
+}
+
+func crunchForm(m model.Model) tern.Element {
+	form := m.Crunch
+	var children []tern.Element
+	for _, spec := range model.CrunchCardFields {
+		name := spec.Name
+		words := crunchFieldWords[name]
+		focused := form.Field == name
+		switch {
+		case name == model.CrunchCardPriority && form.Values.All:
+			children = append(children, toneText("priority-off", ui.ToneMuted, "Lowest priority: off, every priority is taken."))
+			continue
+		case !spec.Text:
+			children = append(children, choiceControl(m, model.CardCrunch, name, words.label, focused, words.hint, ""))
+		default:
+			text := form.Values.Label
+			switch name {
+			case model.CrunchCardLimit:
+				text = form.Values.Limit
+			case model.CrunchCardParallel:
+				text = form.Values.Parallel
+			}
+			tone := ui.ToneNeutral
+			if focused {
+				tone = ui.ToneAccent
+			}
+			children = append(children, labelledInput(string(name), words.label, words.hint, focused, ui.Input{
+				Common: ui.Common{Key: string(name), Tone: tone, Aria: words.label},
+				Field:  ui.Field{Text: text, Cursor: caretAt(form.Caret, name, text), Mode: "insert"},
+			})...)
+		}
+		if form.BadField == name && form.Err != nil {
+			children = append(children, toneText(string(name)+"-error", ui.ToneError, form.Err.Error()))
+		}
+	}
+	switch {
+	case form.Previewing:
+		children = append(children, toneText("pending", ui.TonePending, model.Progress("Reading", "what a run would do")))
+	case form.Preview != nil:
+		if len(m.CrunchRows()) == 0 {
+			children = append(children, toneText("nothing", ui.ToneMuted, "Nothing to work on."))
+		} else {
+			children = append(children, crunchList(m))
+		}
+		if below := m.CrunchBelowFloor(); below != "" {
+			children = append(children, toneText("below", ui.ToneMuted, below))
+		}
+	}
+	if form.BadField == "" && form.Err != nil {
+		children = append(children, toneText("error", ui.ToneError, form.Err.Error()))
+	}
+	button := func(key string, action model.Action, words string, primary bool) ui.Button {
+		return unavailable(cardButton(key, model.ModeCrunch, action, words, primary), m.CrunchUnavailable(action))
+	}
+	children = append(children, formFoot(
+		button("split", model.CrunchCardSplit, "Split", true),
+		exitButton("cancel", model.ModeCrunch, model.CrunchCardCancel, "Cancel"),
+		button("tab", model.CrunchCardTab, "Tab", false),
+		button("background", model.CrunchCardBackground, "Background", false),
+		button("preview", model.CrunchCardPreview, "Preview", false),
+	))
+	return ui.Nodes(popup(crunchOverlay(m), children))
+}
+
+func crunchList(m model.Model) tern.Element {
+	rows := m.CrunchRows()
+	items := make([]tern.Element, 0, len(rows))
+	selected, at := "", 0
+	for i, row := range rows {
+		key := "r" + strconv.Itoa(i)
+		if row.Heading {
+			items = append(items, ui.Text{Common: ui.Common{Key: key}, Spans: []ui.Span{{T: row.Title, S: "strong"}}})
+			continue
+		}
+		if at == m.Crunch.Cursor {
+			selected = itemID(CrunchListID, key)
+		}
+		at++
+		spans := []ui.Span{monoSpan(row.Ref, "")}
+		if row.Title != "" {
+			spans = append(spans, ui.Span{T: " " + row.Title})
+		}
+		item := ui.Item{Common: ui.Common{Key: key}, Label: ui.Spans(spans...)}
+		if row.Detail != "" {
+			item.Detail = ui.T(row.Detail)
+		}
+		items = append(items, item)
+	}
+	return ui.List{CommonWithoutMax: ui.CommonWithoutMax{Key: "list"}, Selected: selected, Max: ui.MaxLines(12), Children: items}
+}
+
+func crunchRunCard(m model.Model, run model.CrunchRun) tern.Element {
+	tone := ui.ToneNeutral
+	if run.State != model.CrunchRunning {
+		tone = ui.ToneWarning
+	}
+	children := []tern.Element{toneText("state", tone, model.CrunchStateText(run))}
+	for i, line := range model.CrunchFlagLines(run.Flags) {
+		children = append(children, toneText("flags"+strconv.Itoa(i), ui.ToneMuted, line))
+	}
+	if len(m.CrunchRows()) == 0 {
+		children = append(children, toneText("nothing", ui.ToneMuted, "Nothing taken yet: the lead is preparing."))
+	} else {
+		children = append(children, crunchList(m))
+	}
+	for _, q := range run.Questions {
+		if q.State == model.CrunchWaiting {
+			children = append(children, toneText("ask", ui.ToneNeutral, "The lead asks the open questions in its terminal."))
+			break
+		}
+	}
+	button := func(key string, action model.Action, words string, primary bool) ui.Button {
+		return unavailable(cardButton(key, model.ModeCrunchRun, action, words, primary), m.CrunchUnavailable(action))
+	}
+	var actions []ui.Button
+	switch {
+	case run.State == model.CrunchPaused && m.CrunchLeadGone(run):
+		actions = append(actions,
+			button("continue-split", model.CrunchCardContinueSplit, "Continue in a split", true),
+			button("continue-tab", model.CrunchCardContinueTab, "Continue in a tab", false),
+			button("continue-background", model.CrunchCardContinueBackground, "Continue in the background", false))
+	case run.State == model.CrunchPaused:
+		actions = append(actions, button("pause", model.CrunchCardPause, "Continue", true))
+	default:
+		actions = append(actions, button("pause", model.CrunchCardPause, "Pause", false))
+	}
+	actions = append(actions, button("stop", model.CrunchCardStop, "Stop…", false), button("go", model.CrunchCardGo, "Go to the lead", false))
+	children = append(children, formFoot(actions[0], exitButton("close", model.ModeCrunchRun, model.CrunchCardCancel, "Close"), actions[1:]...))
+	return ui.Nodes(popup(crunchOverlay(m), children))
+}
+
+func crunchStopQuestion(m model.Model) tern.Element {
+	return ui.Nodes(popup(crunchOverlay(m), []tern.Element{
+		confirmQuestion("confirm", "Stop the Crunch run?", "Nothing new starts. The Issues being worked finish, then the run ends."),
+		confirmFoot(unavailable(cardButton("stop-yes", model.ModeCrunchStop, model.CrunchCardStopConfirm, "Stop the run", false), m.CrunchUnavailable(model.CrunchCardStopConfirm)),
+			exitButton("stop-keep", model.ModeCrunchStop, model.CrunchCardStopKeep, "Keep running"), true),
+	}))
+}

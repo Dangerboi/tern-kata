@@ -1,0 +1,697 @@
+package data
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"go.kenn.io/kata/pkg/client"
+	gen "go.kenn.io/kata/pkg/client/generated"
+
+	"github.com/Dangerboi/tern-kata/internal/model"
+)
+
+// driveHost is a headless host with a Crunch run to drive: its Tern lists the blocks the test names.
+type driveHost struct{ *headlessHost }
+
+func newDriveHost(t *testing.T) *driveHost {
+	t.Helper()
+	h := &driveHost{newHeadlessHost(t, 0)}
+	h.setLs("7")
+	return h
+}
+
+func (h *driveHost) runsFile() string { return CrunchFile(h.dirs.State) }
+
+func (h *driveHost) issue(title string, priority int64) string {
+	h.t.Helper()
+	created := as[model.IssueCreated](h.t, run(h.t, h.gateway, model.CreateIssueCmd{Workspace: h.workspace, Actor: "tester", ProjectID: h.project.ID,
+		Title: title, Body: "body", Priority: &priority}))
+	if created.Err != nil {
+		h.t.Fatal(created.Err)
+	}
+	return created.UID
+}
+
+// begin starts a run by its lead, whose block the listing shows from then on.
+func (h *driveHost) begin() model.CrunchStarted {
+	h.t.Helper()
+	got := as[model.CrunchStarted](h.t, run(h.t, h.gateway, h.startCmd()))
+	if got.Err != nil || got.Existing != nil {
+		h.t.Fatalf("start %+v", got)
+	}
+	h.setLs("7", got.Lead.Block)
+	return got
+}
+
+func (h *driveHost) startCmd() model.StartCrunch {
+	return model.StartCrunch{Placement: model.AgentSplit, Workspace: h.workspace, PaneBlock: "7", Actor: "dana",
+		ProjectID: h.project.ID, ProjectName: "demo"}
+}
+
+func (h *driveHost) drive(g *Gateway) model.CrunchDriven {
+	h.t.Helper()
+	got := as[model.CrunchDriven](h.t, run(h.t, g, model.DriveCrunch{Workspace: h.workspace, Headless: true, HostLoadedAt: time.Unix(1, 0)}))
+	if got.Err != nil || len(got.Failures) != 0 {
+		h.t.Fatalf("drive %+v", got)
+	}
+	return got
+}
+
+func (h *driveHost) record() *model.CrunchRun {
+	h.t.Helper()
+	runs, err := ReadCrunchRuns(h.runsFile())
+	if err != nil || len(runs) != 1 {
+		h.t.Fatalf("crunch.json %+v, %v", runs, err)
+	}
+	return &runs[0]
+}
+
+func (h *driveHost) edit(change func(*model.CrunchRun) error) {
+	h.t.Helper()
+	if _, err := UpdateCrunchRun(h.runsFile(), h.record().IssueUID, change); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *driveHost) kataCall(fn func(context.Context, *Client) error) {
+	h.t.Helper()
+	if err := h.gateway.onCrunchDaemon(context.Background(), h.workspace, fn); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *driveHost) state(uid string) (state CrunchIssueState) {
+	h.t.Helper()
+	h.kataCall(func(ctx context.Context, c *Client) (err error) {
+		state, err = c.ReadCrunchIssue(ctx, uid)
+		return err
+	})
+	return state
+}
+
+func (h *driveHost) comments(uid string) (bodies []string) {
+	h.t.Helper()
+	h.kataCall(func(ctx context.Context, c *Client) error {
+		shown, err := c.crunchShow(ctx, uid)
+		if err != nil {
+			return err
+		}
+		for _, comment := range shown.Comments {
+			bodies = append(bodies, comment.Body)
+		}
+		return nil
+	})
+	return bodies
+}
+
+func (h *driveHost) claim(uid string) {
+	h.t.Helper()
+	h.kataCall(func(ctx context.Context, c *Client) error {
+		claimed, owner, err := c.ClaimCrunchIssue(ctx, uid, "dana")
+		if err == nil && !claimed {
+			err = errors.New("owned by " + owner)
+		}
+		return err
+	})
+}
+
+// take records the run as working on the claimed Issue uid, in the worktree start names.
+func (h *driveHost) take(uid string, start model.CrunchBegin) {
+	h.t.Helper()
+	h.claim(uid)
+	h.edit(func(r *model.CrunchRun) error {
+		if err := r.Prepare(uid, "demo#"+uid, "work", nil, nil); err != nil {
+			return err
+		}
+		if err := r.Claim(uid); err != nil {
+			return err
+		}
+		return r.Begin(uid, start, h.clock())
+	})
+}
+
+// message is the text held for the lead on the run's Issue, "" for none.
+func (h *driveHost) message(record *model.CrunchRun) string {
+	h.t.Helper()
+	var held string
+	h.kataCall(func(ctx context.Context, c *Client) error {
+		shown, err := c.crunchShow(ctx, record.IssueUID)
+		if err != nil {
+			return err
+		}
+		if value, ok := shown.Issue.Metadata[model.NotificationKey(record.LeadAddress)]; ok {
+			raw, err := json.Marshal(value)
+			held = string(raw)
+			return err
+		}
+		return nil
+	})
+	return held
+}
+
+// idle makes the lead long absent from crunch-lead.
+func (h *driveHost) idle() { h.later(3 * time.Minute) }
+
+func (h *driveHost) ended() bool {
+	h.t.Helper()
+	runs, err := ReadCrunchRuns(h.runsFile())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return len(runs) == 0
+}
+
+func TestACrunchDriveEndsARunWithNothingLeftOnceWithItsSummary(t *testing.T) {
+	h := newDriveHost(t)
+	record := h.begin().Run
+	got := h.drive(h.gateway)
+	if !h.ended() || len(got.Lines) != 1 || h.state(record.IssueUID).Status != "closed" {
+		t.Fatalf("drive %+v", got)
+	}
+	// A second caller of the same end finds nothing to write.
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID); err != nil || ended {
+		t.Fatalf("second end: ended %v, %v", ended, err)
+	}
+	if got := h.comments(record.IssueUID); len(got) != 1 || !strings.HasPrefix(got[0], "Crunch run ended.") {
+		t.Fatalf("comments %q", got)
+	}
+}
+
+func TestACrunchRunIssueClosedByHandEndsTheRunWithoutClosingItAgain(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Urgent", 1)
+	record := h.begin().Run
+	h.close(record.IssueUID)
+	h.drive(h.gateway)
+	if !h.ended() {
+		t.Fatal("the record stayed")
+	}
+	if got := h.comments(record.IssueUID); slices.ContainsFunc(got, func(b string) bool { return strings.HasPrefix(b, "Crunch run ended.") }) {
+		t.Fatalf("a summary was written on a closed Issue: %q", got)
+	}
+}
+
+func TestACrunchRunLeftToOthersByTheDrive(t *testing.T) {
+	cases := map[string]func(h *driveHost) model.DriveCrunch{
+		"another actor's Pane": func(h *driveHost) model.DriveCrunch {
+			return model.DriveCrunch{Workspace: h.workspace, Actor: "erin"}
+		},
+		"another daemon's run": func(h *driveHost) model.DriveCrunch {
+			h.edit(func(r *model.CrunchRun) error { r.DaemonUID = "another"; return nil })
+			return model.DriveCrunch{Workspace: h.workspace, Headless: true, HostLoadedAt: time.Unix(1, 0)}
+		},
+		"a read-only connection": func(h *driveHost) model.DriveCrunch {
+			hook := func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != "/api/v1/instance" {
+					return false
+				}
+				recorder := httptest.NewRecorder()
+				h.kata.handler.ServeHTTP(recorder, r)
+				var body map[string]any
+				if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+					h.t.Error(err)
+				}
+				body["auth"] = map[string]any{"kind": "insecure_readonly"}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(body)
+				return true
+			}
+			h.kata.intercept.Store(&hook)
+			return model.DriveCrunch{Workspace: h.workspace, Headless: true, HostLoadedAt: time.Unix(1, 0)}
+		},
+	}
+	for name, prepare := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newDriveHost(t)
+			record := h.begin().Run
+			cmd := prepare(h)
+			got := as[model.CrunchDriven](t, run(t, h.gateway, cmd))
+			h.kata.intercept.Store(nil)
+			if got.Err != nil || len(got.Failures) != 0 || h.ended() || h.record().State != model.CrunchRunning || h.state(record.IssueUID).Status != "open" {
+				t.Fatalf("drive %+v", got)
+			}
+		})
+	}
+}
+
+func TestACrunchDriveWithNoRunAsksNobody(t *testing.T) {
+	h := newDriveHost(t)
+	refuse := func(w http.ResponseWriter, _ *http.Request) bool {
+		t.Error("kata was asked")
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	}
+	h.kata.intercept.Store(&refuse)
+	if got := h.drive(h.gateway); len(got.Runs) != 0 {
+		t.Fatalf("drive %+v", got)
+	}
+}
+
+func TestACrunchLeadMissingForAMinutePausesTheRun(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Urgent", 1)
+	h.begin()
+	h.setLs("7")
+	// Right after a host half loaded, and on the first drive that misses it, the lead is not gone.
+	got := as[model.CrunchDriven](t, run(t, h.gateway, model.DriveCrunch{Workspace: h.workspace, Headless: true, HostLoadedAt: h.clock()}))
+	if got.Err != nil || h.record().State != model.CrunchRunning {
+		t.Fatalf("after a load: %+v, %+v", got, h.record())
+	}
+	h.drive(h.gateway)
+	if h.record().State != model.CrunchRunning {
+		t.Fatalf("missing for less than a minute: %+v", h.record())
+	}
+	h.later(2 * time.Minute)
+	h.drive(h.gateway)
+	if r := h.record(); r.State != model.CrunchPaused || r.Pause != model.CrunchPauseLeadGone {
+		t.Fatalf("record %+v", r)
+	}
+}
+
+func TestACrunchStartThatDiedIsAdoptedOrPaused(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Urgent", 1)
+	lead := h.begin().Lead
+	// The start died after the lead was started and before its block was recorded.
+	h.edit(func(r *model.CrunchRun) error { r.LeadBlock, r.LeadAddress, r.LeadTeammate = "", "", ""; return nil })
+	h.drive(h.gateway)
+	if h.record().LeadBlock != "" {
+		t.Fatalf("a start under way was touched: %+v", h.record())
+	}
+	h.later(model.TeamPendingMaxAge + time.Second)
+	h.drive(h.gateway)
+	if r := h.record(); r.LeadBlock != lead.Block || r.LeadAddress != lead.Address || r.State != model.CrunchRunning {
+		t.Fatalf("record %+v", r)
+	}
+	// It died before the lead was started: nothing to adopt.
+	h.edit(func(r *model.CrunchRun) error { r.LeadBlock = ""; return nil })
+	if _, err := UpdateAgents(h.agentsFile(), func([]model.AgentEntry) []model.AgentEntry { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	h.later(model.TeamPendingMaxAge + time.Second)
+	h.drive(h.gateway)
+	if r := h.record(); r.Pause != model.CrunchPauseLeadGone {
+		t.Fatalf("record %+v", r)
+	}
+}
+
+func TestACrunchLeadIsNudgedOnceAndOnlyWithSomethingToDo(t *testing.T) {
+	h := newDriveHost(t)
+	uid := h.issue("Urgent", 1)
+	h.begin()
+	h.drive(h.gateway)
+	if got := h.message(h.record()); got != "" {
+		t.Fatalf("a lead just started was nudged: %s", got)
+	}
+	h.idle()
+	h.drive(h.gateway)
+	first := h.record()
+	if first.NudgedAt == nil || !strings.Contains(h.message(first), "crunch-lead next") {
+		t.Fatalf("no nudge: %+v", first)
+	}
+	h.drive(h.gateway)
+	if second := h.record(); !second.NudgedAt.Equal(*first.NudgedAt) {
+		t.Fatalf("nudged twice for one plan: %+v", second)
+	}
+	// Only waiting: the Issue is being worked and nothing else is left.
+	h.take(uid, model.CrunchBegin{})
+	h.edit(func(r *model.CrunchRun) error { r.Nudged, r.NudgedAt = "", nil; return nil })
+	h.later(11 * time.Minute)
+	h.drive(h.gateway)
+	if r := h.record(); r.NudgedAt != nil {
+		t.Fatalf("nudged while waiting: %+v", r)
+	}
+}
+
+func TestACrunchRunPausesWhenKataCannotBeReached(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Urgent", 1)
+	h.begin()
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	c, err := client.New(dead.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := newGateway(t, newLocator(Target{Client: c}))
+	g.workerDirs = h.gateway.workerDirs
+	h.fakeTern(g)
+	h.serve(g)
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	g.driveCrunch(cancelled, model.DriveCrunch{Workspace: h.workspace, Headless: true})
+	if h.record().State != model.CrunchRunning {
+		t.Fatalf("a cancelled drive is no outage: %+v", h.record())
+	}
+	h.drive(g)
+	if r := h.record(); r.State != model.CrunchPaused || r.Pause != model.CrunchPauseKata {
+		t.Fatalf("record %+v", r)
+	}
+}
+
+func TestStoppingACrunchRunWaitsForTheIssuesBeingWorked(t *testing.T) {
+	h := newDriveHost(t)
+	worked, prepared := h.issue("Worked", 1), h.issue("Prepared", 1)
+	record := h.begin().Run
+	h.take(worked, model.CrunchBegin{})
+	h.edit(func(r *model.CrunchRun) error { return r.Prepare(prepared, "demo#p", "Prepared", nil, nil) })
+	stop := model.SetCrunchState{Workspace: h.workspace, IssueUID: record.IssueUID, IssueRef: record.IssueRef, Stop: true}
+	got := as[model.CrunchStateSet](t, run(t, h.gateway, stop))
+	if got.Err != nil || got.Ended || h.record().State != model.CrunchStopping {
+		t.Fatalf("stop %+v", got)
+	}
+	h.drive(h.gateway)
+	if h.ended() {
+		t.Fatal("ended with an Issue being worked")
+	}
+	h.close(worked)
+	h.edit(func(r *model.CrunchRun) error { return r.Close(worked, "", h.clock()) })
+	h.drive(h.gateway)
+	if !h.ended() || h.state(record.IssueUID).Status != "closed" || h.state(prepared).Status != "open" {
+		t.Fatal("the run did not end, or touched the prepared Issue")
+	}
+}
+
+func TestStoppingACrunchRunWithNothingWorkedEndsItAtOnce(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Urgent", 1)
+	record := h.begin().Run
+	got := as[model.CrunchStateSet](t, run(t, h.gateway, model.SetCrunchState{Workspace: h.workspace, IssueUID: record.IssueUID, IssueRef: record.IssueRef, Stop: true}))
+	if got.Err != nil || !got.Ended || got.Summary == "" || !h.ended() || h.state(record.IssueUID).Status != "closed" {
+		t.Fatalf("stop %+v", got)
+	}
+}
+
+func TestStoppingACrunchRunWhoseLeadIsGoneHandsOverWorkAndReleasesTheRest(t *testing.T) {
+	h := newDriveHost(t)
+	committed, idle := h.issue("Committed", 1), h.issue("Idle", 1)
+	h.begin()
+	repo := t.TempDir()
+	gitRepoAt(t, repo)
+	gitOutput(t, repo, "branch", "work")
+	gitOutput(t, repo, "branch", "quiet")
+	tree := filepath.Join(t.TempDir(), "work")
+	gitOutput(t, repo, "worktree", "add", "-q", tree, "work")
+	if err := os.WriteFile(filepath.Join(tree, "new.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, tree, "add", "new.txt")
+	gitOutput(t, tree, "commit", "-q", "-m", "work")
+	still := filepath.Join(t.TempDir(), "quiet")
+	gitOutput(t, repo, "worktree", "add", "-q", still, "quiet")
+	h.take(committed, model.CrunchBegin{Worktree: tree, Branch: "work", Base: "main"})
+	h.take(idle, model.CrunchBegin{Worktree: still, Branch: "quiet", Base: "main"})
+	h.edit(func(r *model.CrunchRun) error { return r.Stop() })
+	if _, err := UpdateAgents(h.agentsFile(), func([]model.AgentEntry) []model.AgentEntry { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	h.later(model.TeamPendingMaxAge + time.Second)
+	record := h.record()
+	h.drive(h.gateway)
+
+	if !h.ended() {
+		t.Fatal("the run did not end")
+	}
+	handed, released := h.state(committed), h.state(idle)
+	if handed.Owner != "" || !slices.Contains(handed.Labels, needsReviewLabel) || !strings.Contains(handed.AttentionMsg, "work") {
+		t.Fatalf("committed work %+v", handed)
+	}
+	if released.Owner != "" || slices.Contains(released.Labels, needsReviewLabel) {
+		t.Fatalf("untouched work %+v", released)
+	}
+	if got := h.comments(record.IssueUID); len(got) != 1 || !strings.Contains(got[0], "Needs you") {
+		t.Fatalf("summary %q", got)
+	}
+}
+
+func TestACrunchDriveSettlesWhatOthersDidToHeldIssues(t *testing.T) {
+	h := newDriveHost(t)
+	closed, taken, claimed, unclaimed := h.issue("Closed", 1), h.issue("Taken", 1), h.issue("Claimed", 1), h.issue("Unclaimed", 1)
+	h.begin()
+	h.take(closed, model.CrunchBegin{Closer: model.CrunchRunCloses})
+	h.take(taken, model.CrunchBegin{})
+	h.claim(claimed)
+	h.edit(func(r *model.CrunchRun) error {
+		for _, uid := range []string{claimed, unclaimed} {
+			if err := r.Prepare(uid, "demo#x", "x", nil, nil); err != nil {
+				return err
+			}
+			if err := r.Claim(uid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	h.close(closed)
+	h.kataCall(func(ctx context.Context, c *Client) error {
+		if err := c.ReleaseCrunchIssue(ctx, taken, "dana"); err != nil {
+			return err
+		}
+		_, _, err := c.ClaimCrunchIssue(ctx, taken, "erin")
+		return err
+	})
+	// A lead just at work may be between its record of a claim and the claim.
+	h.drive(h.gateway)
+	if r := h.record(); r.Issue(unclaimed).Stage != model.CrunchClaiming {
+		t.Fatalf("a claim under way was settled: %+v", r.Issues)
+	}
+	h.idle()
+	h.drive(h.gateway)
+	r := h.record()
+	want := map[string]model.CrunchStage{closed: model.CrunchClosed, taken: model.CrunchPassed, claimed: model.CrunchWorking, unclaimed: model.CrunchPrepared}
+	for uid, stage := range want {
+		if got := r.Issue(uid).Stage; got != stage {
+			t.Errorf("%s: stage %s, want %s", r.Issue(uid).Ref, got, stage)
+		}
+	}
+}
+
+func TestACrunchIssueItsOwnAgentClosedIsLeftToFinish(t *testing.T) {
+	h := newDriveHost(t)
+	uid := h.issue("Work", 1)
+	h.begin()
+	h.take(uid, model.CrunchBegin{Closer: model.CrunchAgentCloses})
+	h.close(uid)
+	h.drive(h.gateway)
+	if got := h.record().Issue(uid).Stage; got != model.CrunchWorking {
+		t.Fatalf("stage %s", got)
+	}
+}
+
+func TestACrunchEndSkipsTheIssuesOfQuestionsNobodyAnswered(t *testing.T) {
+	h := newDriveHost(t)
+	asked, waiting := h.issue("Asked", 1), h.issue("Waiting", 1)
+	record := h.begin().Run
+	h.edit(func(r *model.CrunchRun) error {
+		id, err := r.AddQuestion(model.CrunchQuestion{IssueUID: asked, IssueRef: "demo#a", Text: "Which way?"})
+		if err != nil {
+			return err
+		}
+		if err := r.Prepare(waiting, "demo#w", "Waiting", nil, []string{id}); err != nil {
+			return err
+		}
+		r.FormShown([]string{id}, false)
+		r.FormShown([]string{id}, true)
+		return nil
+	})
+	h.drive(h.gateway)
+	if !h.ended() {
+		t.Fatalf("the run did not end: %+v", h.record())
+	}
+	got := h.state(asked)
+	if !slices.Contains(got.Labels, needsReviewLabel) || !strings.Contains(got.AttentionMsg, "Which way?") {
+		t.Fatalf("the question's Issue %+v", got)
+	}
+	if other := h.state(waiting); slices.Contains(other.Labels, needsReviewLabel) || other.Status != "open" {
+		t.Fatalf("the held Issue changed in kata: %+v", other)
+	}
+	if summary := h.comments(record.IssueUID); len(summary) != 1 || !strings.Contains(summary[0], "Skipped") {
+		t.Fatalf("summary %q", summary)
+	}
+}
+
+func TestCrunchMergedLooksWhereTheRepositoryCountsWorkAsDone(t *testing.T) {
+	repo := t.TempDir()
+	gitRepoAt(t, repo)
+	gitOutput(t, repo, "checkout", "-q", "-b", "work")
+	gitOutput(t, repo, "commit", "-q", "--allow-empty", "-m", "work")
+	commit := gitOutput(t, repo, "rev-parse", "HEAD")
+	gitOutput(t, repo, "checkout", "-q", "main")
+	ctx := context.Background()
+	if crunchMerged(ctx, repo, commit) || crunchMerged(ctx, repo, "HEAD") {
+		t.Fatal("unmerged work, or a revision that is no object name, counted as merged")
+	}
+	gitOutput(t, repo, "merge", "-q", "--ff-only", "work")
+	if !crunchMerged(ctx, repo, commit) {
+		t.Fatal("merged into the checked-out branch, without a remote")
+	}
+	gitOutput(t, repo, "remote", "add", "origin", t.TempDir())
+	gitOutput(t, repo, "update-ref", "refs/remotes/origin/main", commit+"~1")
+	if crunchMerged(ctx, repo, commit) {
+		t.Fatal("a local merge counted although the remote's branch lacks it")
+	}
+	gitOutput(t, repo, "update-ref", "refs/remotes/origin/main", commit)
+	if !crunchMerged(ctx, repo, commit) {
+		t.Fatal("merged in the remote's default branch as last fetched")
+	}
+}
+
+func TestSettlingClearsAMergedCommitSoThatDependentsMayStart(t *testing.T) {
+	h := newDriveHost(t)
+	uid := h.issue("Done", 1)
+	record := h.begin().Run
+	repo := record.Checkout
+	gitRepoAt(t, repo)
+	commit := gitOutput(t, repo, "rev-parse", "HEAD")
+	h.take(uid, model.CrunchBegin{})
+	h.edit(func(r *model.CrunchRun) error { return r.Close(uid, commit, h.clock()) })
+	got, err := h.gateway.settleCrunch(context.Background(), record.IssueUID)
+	if err != nil || got.Issue(uid).Commit != "" || got.Issue(uid).Stage != model.CrunchClosed {
+		t.Fatalf("settled %+v, %v", got.Issue(uid), err)
+	}
+}
+
+func TestEndingACrunchRunIsClaimedByOneCaller(t *testing.T) {
+	h := newDriveHost(t)
+	record := h.begin().Run
+	now := h.clock()
+	h.edit(func(r *model.CrunchRun) error { r.EndingAt = &now; return nil })
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID); err != nil || ended || h.ended() {
+		t.Fatalf("an end under way was taken: ended %v, %v", ended, err)
+	}
+	// The caller that claimed it wrote the summary and closed the Issue, then died.
+	h.kataCall(func(ctx context.Context, c *Client) error {
+		return c.CloseCrunchIssue(ctx, record.IssueUID, "dana", []model.CloseEvidence{{Kind: model.EvidenceExternal, Value: "Closed by the caller that died."}})
+	})
+	h.later(model.TeamPendingMaxAge + time.Second)
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID); err != nil || !ended || !h.ended() {
+		t.Fatalf("ended %v, %v", ended, err)
+	}
+	if got := h.comments(record.IssueUID); len(got) != 0 {
+		t.Fatalf("a second summary %q", got)
+	}
+}
+
+// handFinished records uid as work the run finished at commit and handed to the person.
+func (h *driveHost) handFinished(uid, commit string) {
+	h.t.Helper()
+	h.take(uid, model.CrunchBegin{})
+	h.kataCall(func(ctx context.Context, c *Client) error {
+		// A minute back, so that any later reply counts as one since the work was finished.
+		if err := c.MarkCrunchFinished(ctx, uid, "dana", CrunchMark{Commit: commit, Branch: "work", At: time.Now().Add(-time.Minute)}); err != nil {
+			return err
+		}
+		return c.HandOverCrunchIssue(ctx, uid, "dana", "Finished, waiting to be merged.")
+	})
+	h.edit(func(r *model.CrunchRun) error { return r.HandOver(uid, "finished", commit, true, h.clock()) })
+}
+
+func TestSettlingClosesHandedWorkThatWasMergedDuringTheRun(t *testing.T) {
+	h := newDriveHost(t)
+	merged, replied := h.issue("Merged", 1), h.issue("Replied", 1)
+	record := h.begin().Run
+	gitRepoAt(t, record.Checkout)
+	commit := gitOutput(t, record.Checkout, "rev-parse", "HEAD")
+	h.handFinished(merged, commit)
+	h.handFinished(replied, commit)
+	h.kataCall(func(ctx context.Context, c *Client) error {
+		actor := "tester"
+		_, err := c.CreateCommentWithResponse(ctx, &gen.CreateCommentRequestOptions{
+			PathParams: &gen.CreateCommentPath{ProjectID: strconv.FormatInt(h.project.ID, 10), Ref: replied},
+			Body:       &gen.CreateCommentBody{Actor: &actor, Body: "Please change it."}})
+		return err
+	})
+
+	// Two drives at once close it once and both succeed.
+	other := h.another()
+	var wg sync.WaitGroup
+	for _, g := range []*Gateway{h.gateway, other} {
+		wg.Go(func() {
+			if _, err := g.settleCrunch(context.Background(), record.IssueUID); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+
+	got := h.record()
+	if entry := got.Issue(merged); entry.Stage != model.CrunchClosed || entry.Commit != "" || entry.Finished {
+		t.Fatalf("entry %+v", entry)
+	}
+	state := h.state(merged)
+	if state.Status != "closed" || state.ClosedReason != "done" || state.Mark != nil || state.Attention != "" || slices.Contains(state.Labels, needsReviewLabel) ||
+		!slices.ContainsFunc(state.Evidence, func(e model.CloseEvidence) bool { return e.Value == commit }) {
+		t.Fatalf("closed as %+v", state)
+	}
+	if entry := got.Issue(replied); entry.Stage != model.CrunchHanded || h.state(replied).Status != "open" {
+		t.Fatalf("work the person asked to change was closed: %+v", entry)
+	}
+}
+
+func TestACrunchDependentOfWorkAnEarlierRunClosedWaitsForTheMerge(t *testing.T) {
+	h := newDriveHost(t)
+	blocker, dependent := h.issue("Blocker", 1), h.issue("Dependent", 1)
+	checkout := h.workspace
+	gitRepoAt(t, checkout)
+	gitOutput(t, checkout, "checkout", "-q", "-b", "work")
+	gitOutput(t, checkout, "commit", "-q", "--allow-empty", "-m", "work")
+	commit := gitOutput(t, checkout, "rev-parse", "HEAD")
+	gitOutput(t, checkout, "checkout", "-q", "main")
+	h.kataCall(func(ctx context.Context, c *Client) error {
+		actor := "tester"
+		if _, err := c.CreateLinkWithResponse(ctx, &gen.CreateLinkRequestOptions{
+			PathParams: &gen.CreateLinkPath{ProjectID: h.project.ID, Ref: blocker},
+			Body:       &gen.CreateLinkBody{Actor: &actor, Type: gen.CreateLinkRequestBodyTypeBlocks, ToRef: dependent}}); err != nil {
+			return err
+		}
+		if err := c.MarkCrunchFinished(ctx, blocker, "dana", CrunchMark{Commit: commit, Branch: "work", At: time.Now(), Closed: true}); err != nil {
+			return err
+		}
+		return c.CloseCrunchIssue(ctx, blocker, "dana", []model.CloseEvidence{{Kind: model.EvidenceCommit, Value: commit}})
+	})
+	later := model.CrunchRun{ProjectID: h.project.ID, State: model.CrunchRunning, Checkout: checkout,
+		Issues: []model.CrunchIssue{{UID: dependent, Stage: model.CrunchPrepared}}}
+	plan := func() (model.CrunchPlan, []model.CrunchCandidate) {
+		issues, err := h.gateway.crunchIssues(context.Background(), later)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return model.PlanCrunch(later, issues), issues
+	}
+	before, issues := plan()
+	if slices.ContainsFunc(issues, func(c model.CrunchCandidate) bool { return c.UID == blocker }) || len(before.Start) != 0 ||
+		!slices.ContainsFunc(before.Waiting, func(w model.CrunchLeft) bool { return w.UID == dependent && strings.HasSuffix(w.Why, "to be merged") }) {
+		t.Fatalf("before the merge: %+v", before)
+	}
+	gitOutput(t, checkout, "merge", "-q", "--ff-only", "work")
+	if after, _ := plan(); len(after.Start) != 1 || after.Start[0].UID != dependent {
+		t.Fatalf("after the merge: %+v", after)
+	}
+}
+
+func TestACrunchMarkFromBeforeAReopenHoldsNothingBack(t *testing.T) {
+	h := newDriveHost(t)
+	uid := h.issue("Reopened", 1)
+	h.kataCall(func(ctx context.Context, c *Client) error {
+		return c.MarkCrunchFinished(ctx, uid, "dana", CrunchMark{Commit: "0123456789abcdef", At: time.Now(), Closed: true})
+	})
+	issues, err := h.gateway.crunchIssues(context.Background(), model.CrunchRun{ProjectID: h.project.ID, Checkout: h.workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(issues, func(c model.CrunchCandidate) bool { return c.UID == uid }); i < 0 || issues[i].Finished {
+		t.Fatalf("candidates %+v", issues)
+	}
+}

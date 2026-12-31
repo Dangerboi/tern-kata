@@ -976,52 +976,9 @@ func (g *Gateway) headlessDrive(ctx context.Context, cmd model.DriveTeams) model
 	if len(teams) == 0 && len(entries) == 0 {
 		return model.TeamsDriven{}
 	}
-	listed, _, err := g.blockListing(ctx, true)
+	exited, err := g.headlessExited(ctx, agentsFile, cmd.HostLoadedAt, entries)
 	if err != nil {
-		return model.TeamsDriven{Err: fmt.Errorf("cannot ask Tern which blocks are open: %w", err)}
-	}
-	if len(listed.live) == 0 {
-		return model.TeamsDriven{Err: errNoBlocksListed}
-	}
-	// A block missing from the listing is marked missing_since on the first drive that finds it so, and its entry is retired only by
-	// a drive at least HeadlessRetireAfter later (and that long after the host half loaded) that finds it missing again on the
-	// confirming listing: a listing that lacks windows is not proof that an agent is gone. Absent blocks count as exited only once
-	// retired; a block Tern lists as exited counts at once.
-	kept := entries
-	if len(entries) > 0 {
-		if err := g.markMissing(agentsFile, entries, listed); err != nil {
-			return model.TeamsDriven{Err: err}
-		}
-		marked, err := ReadAgents(agentsFile)
-		if err != nil {
-			return model.TeamsDriven{Err: err}
-		}
-		now := g.now()
-		retirable := !cmd.HostLoadedAt.IsZero() && now.Sub(cmd.HostLoadedAt) >= model.HeadlessRetireAfter
-		overdue := make(map[string]bool, len(marked))
-		for _, e := range marked {
-			overdue[e.Block] = retirable && e.MissingSince != nil && now.Sub(*e.MissingSince) >= model.HeadlessRetireAfter
-		}
-		// Whatever the cached listing says is confirmed with a fresh one before an entry goes (reconcileAgents), and what is judged
-		// exited rests on that confirming listing: a block the first one omitted may be alive in it.
-		current, confirmed, askErr, err := g.reconcileAgentsListed(ctx, agentsFile, "", false, true, func(block string) bool { return overdue[block] })
-		if err != nil || askErr != nil {
-			return model.TeamsDriven{Err: cmp.Or(err, askErr)}
-		}
-		kept = current
-		if confirmed.live != nil {
-			listed = confirmed
-			if err := g.markMissing(agentsFile, entries, listed); err != nil {
-				return model.TeamsDriven{Err: err}
-			}
-		}
-	}
-	exited := slices.Sorted(maps.Keys(listed.exited))
-	for _, e := range entries {
-		retired := !slices.ContainsFunc(kept, func(k model.AgentEntry) bool { return k.Block == e.Block })
-		if retired && !listed.live[e.Block] && !slices.Contains(exited, e.Block) {
-			exited = append(exited, e.Block)
-		}
+		return model.TeamsDriven{Err: err}
 	}
 	// No Pane starts the children: they have no starting Pane, and start in the checkout agent.toml or worker.toml names.
 	cmd.Exited, cmd.PaneBlock, cmd.BoundProjectID = exited, "", 0
@@ -1046,6 +1003,60 @@ func (g *Gateway) headlessDrive(ctx context.Context, cmd model.DriveTeams) model
 		out.Err = cmp.Or(out.Err, driven.Err)
 	}
 	return out
+}
+
+// headlessExited is what a drive with no Pane takes as the exited blocks, for the Teams' drive and the Crunch runs' alike: those
+// Tern lists as exited, and those of the entries retired now as a Pane retires them. entries are the ones the drive read first. A
+// listing that fails, or lists no block, changes nothing and is an error.
+func (g *Gateway) headlessExited(ctx context.Context, agentsFile string, hostLoadedAt time.Time, entries []model.AgentEntry) ([]string, error) {
+	listed, _, err := g.blockListing(ctx, true)
+	if err != nil {
+		return nil, fmt.Errorf("cannot ask Tern which blocks are open: %w", err)
+	}
+	if len(listed.live) == 0 {
+		return nil, errNoBlocksListed
+	}
+	// A block missing from the listing is marked missing_since on the first drive that finds it so, and its entry is retired only by
+	// a drive at least HeadlessRetireAfter later (and that long after the host half loaded) that finds it missing again on the
+	// confirming listing: a listing that lacks windows is not proof that an agent is gone. Absent blocks count as exited only once
+	// retired; a block Tern lists as exited counts at once.
+	kept := entries
+	if len(entries) > 0 {
+		if err := g.markMissing(agentsFile, entries, listed); err != nil {
+			return nil, err
+		}
+		marked, err := ReadAgents(agentsFile)
+		if err != nil {
+			return nil, err
+		}
+		now := g.now()
+		retirable := !hostLoadedAt.IsZero() && now.Sub(hostLoadedAt) >= model.HeadlessRetireAfter
+		overdue := make(map[string]bool, len(marked))
+		for _, e := range marked {
+			overdue[e.Block] = retirable && e.MissingSince != nil && now.Sub(*e.MissingSince) >= model.HeadlessRetireAfter
+		}
+		// Whatever the cached listing says is confirmed with a fresh one before an entry goes (reconcileAgents), and what is judged
+		// exited rests on that confirming listing: a block the first one omitted may be alive in it.
+		current, confirmed, askErr, err := g.reconcileAgentsListed(ctx, agentsFile, "", false, true, func(block string) bool { return overdue[block] })
+		if err != nil || askErr != nil {
+			return nil, cmp.Or(err, askErr)
+		}
+		kept = current
+		if confirmed.live != nil {
+			listed = confirmed
+			if err := g.markMissing(agentsFile, entries, listed); err != nil {
+				return nil, err
+			}
+		}
+	}
+	exited := slices.Sorted(maps.Keys(listed.exited))
+	for _, e := range entries {
+		retired := !slices.ContainsFunc(kept, func(k model.AgentEntry) bool { return k.Block == e.Block })
+		if retired && !listed.live[e.Block] && !slices.Contains(exited, e.Block) {
+			exited = append(exited, e.Block)
+		}
+	}
+	return exited, nil
 }
 
 // markMissing sets missing_since, from the gateway's clock, on the entries of agents.json whose block listed does not show and have

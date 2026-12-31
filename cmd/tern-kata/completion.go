@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -42,6 +43,25 @@ _tern_kata() {
 				if [[ ${COMP_WORDS[2]} == start ]]; then words="%[12]s"; else words="--json --daemon"; fi
 			elif [[ $COMP_CWORD -eq 2 ]]; then
 				words="drive start pause resume"
+			fi
+			;;
+		crunch)
+			if [[ $cur == -* ]]; then
+				case ${COMP_WORDS[2]} in
+				status) words="--json" ;;
+				pause | stop) ;;
+				*) words="%[13]s" ;;
+				esac
+			elif [[ $COMP_CWORD -eq 2 ]]; then
+				words="%[14]s"
+			fi
+			;;
+		crunch-lead)
+			if [[ $COMP_CWORD -eq 2 ]]; then
+				words="%[15]s"
+			elif [[ $cur == -* ]]; then
+				case ${COMP_WORDS[2]} in
+%[16]s				esac
 			fi
 			;;
 		run) ;;
@@ -100,7 +120,28 @@ _tern_kata() {
 	fi
 }
 complete -o default -F _tern_kata tern-kata
-`, strings.Join(subcommands, " "), dashed(model.RecurFlagNames), strings.Join(completionShells, " "), strings.Join(workerForms, " "), dashed(initFlagNames), strings.Join(viewsForms, " "), dashed(viewFlagNames), dashed(flagNames(agentFlags)), dashed(flagNames(startFlags)), dashed(flagNames(stopFlags)), dashed(flagNames(worktreeFlags)), dashed(flagNames(teamFlags)))
+`, strings.Join(subcommands, " "), dashed(model.RecurFlagNames), strings.Join(completionShells, " "), strings.Join(workerForms, " "), dashed(initFlagNames), strings.Join(viewsForms, " "), dashed(viewFlagNames), dashed(flagNames(agentFlags)), dashed(flagNames(startFlags)), dashed(flagNames(stopFlags)), dashed(flagNames(worktreeFlags)), dashed(flagNames(teamFlags)),
+		dashed(flagNames(crunchFlags)), strings.Join(crunchWords, " "), strings.Join(crunchLeadVerbs(), " "), bashCrunchLeadCases())
+}
+
+func crunchLeadVerbs() []string {
+	verbs := make([]string, len(crunchLeadForms))
+	for i, f := range crunchLeadForms {
+		verbs[i] = string(f.verb)
+	}
+	return verbs
+}
+
+// bashCrunchLeadCases is one case line per verb of `crunch-lead` that takes flags; a flag that names a file completes files
+// through `complete -o default`.
+func bashCrunchLeadCases() string {
+	var b strings.Builder
+	for _, f := range crunchLeadForms {
+		if flags := f.flags(); len(flags) > 0 {
+			fmt.Fprintf(&b, "\t\t\t\t%s) words=\"%s\" ;;\n", f.verb, dashed(flags))
+		}
+	}
+	return b.String()
 }
 
 // zshCompletion is the bash script run through zsh's bash completion layer, so the two shells offer the same words.
@@ -124,15 +165,16 @@ func fishCompletion() string {
 	line("-n '__fish_seen_subcommand_from worker; and not __fish_seen_subcommand_from add edit upgrade status stop supervised' -l as -r -d 'author for edits'")
 	line("-l version -d 'print the version and exit'")
 	line("-s h -l help -d 'print the help and exit'")
-	line("-n '__fish_seen_subcommand_from migrate-attachments recur run views completion worker update agent agents team message start stop worktree' -f")
+	line("-n '__fish_seen_subcommand_from migrate-attachments recur run views completion worker update agent agents team crunch crunch-lead message start stop worktree' -f")
 	line("-n '__fish_seen_subcommand_from snapshot' -l json -d 'print JSON'")
 	line("-n '__fish_seen_subcommand_from agents' -l issue -r -d 'only this Issue'")
 	line("-n '__fish_seen_subcommand_from message' -l re -r -d 'comment the message asks the agent to answer'")
 	line("-n '__fish_seen_subcommand_from message team' -l daemon -r -d 'the daemon the agent or team runs on'")
 	line("-n '__fish_seen_subcommand_from team; and test (count (commandline -opc)) -eq 2' -a 'drive start pause resume' -d 'a team verb'")
 	fishTeamFlags(line)
-	fishTableFlags(line, startFlags, "start")
-	fishTableFlags(line, stopFlags, "stop; and not __fish_seen_subcommand_from worker") // `worker stop` is the worker's own
+	fishCrunch(line)
+	fishTableFlags(line, startFlags, "start; and not __fish_seen_subcommand_from crunch-lead") // `crunch-lead start` is its own
+	fishTableFlags(line, stopFlags, "stop; and not __fish_seen_subcommand_from worker crunch") // `worker stop` and `crunch stop` are their own
 	line("-n '__fish_seen_subcommand_from worktree; and not __fish_seen_subcommand_from remove' -a remove")
 	fishTableFlags(line, worktreeFlags, "worktree")
 	fishTableFlags(line, agentFlags, "agent; and not contains -- -- (commandline -opc)") // after the lone -- the words are the command's, which bash completion leaves alone too
@@ -166,6 +208,31 @@ func fishTableFlags(line func(string, ...any), table []tableFlag, condition stri
 			value = " -r"
 		}
 		line("-n '__fish_seen_subcommand_from %s' -l %s%s -d '%s'", condition, f.name, value, strings.ReplaceAll(f.what, "'", `\'`))
+	}
+}
+
+// fishCrunch offers the words and flags of `crunch` and the verbs and flags of `crunch-lead`. --json of `crunch status` is offered
+// with `views show`'s.
+func fishCrunch(line func(string, ...any)) {
+	words := strings.Join(crunchWords, " ")
+	line("-n '__fish_seen_subcommand_from crunch; and not __fish_seen_subcommand_from %s' -a '%s'", words, words)
+	fishTableFlags(line, crunchFlags, "crunch; and not __fish_seen_subcommand_from "+words)
+	verbs := strings.Join(crunchLeadVerbs(), " ")
+	line("-n '__fish_seen_subcommand_from crunch-lead; and not __fish_seen_subcommand_from %s' -a '%s'", verbs, verbs)
+	for _, form := range crunchLeadForms {
+		condition := "crunch-lead; and __fish_seen_subcommand_from " + string(form.verb)
+		for _, name := range form.flags() {
+			if name == "json" {
+				line("-n '__fish_seen_subcommand_from %s' -l json -d 'print JSON'", condition)
+				continue
+			}
+			i := slices.IndexFunc(crunchLeadFlags, func(f tableFlag) bool { return f.name == name })
+			if name == "file" || name == "design-file" {
+				line("-n '__fish_seen_subcommand_from %s' -l %s -r -F -d '%s'", condition, name, strings.ReplaceAll(crunchLeadFlags[i].what, "'", `\'`))
+				continue
+			}
+			fishTableFlags(line, crunchLeadFlags[i:i+1], condition)
+		}
 	}
 }
 

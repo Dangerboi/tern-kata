@@ -405,6 +405,10 @@ func contextLine(m model.Model) []tern.Element {
 		}
 		cells = append(cells, ui.Text{Common: ui.Common{Key: "note"}, Spans: spans, Wrap: ui.WrapNone})
 	}
+	// The button gives way in a narrow Pane, where it would take a line of its own from the list; the key and the Menu stay.
+	if m.CrunchOffered() && !m.NarrowerThan(model.FoldedLegendCols) {
+		cells = append(cells, emptyButton(m, "crunch", model.OpenCrunchCard, model.CrunchCardTitle, false)...)
+	}
 	return ui.Nodes(ui.Row{Common: ui.Common{Key: "filters", Hidden: m.HelpOpen}, Gap: ui.GapMD, Wrap: true, Children: cells})
 }
 

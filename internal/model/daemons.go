@@ -199,6 +199,8 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	m.agentWrites, m.agentSender = nil, ""
 	// A drive out on the old daemon is answered as an older connection's and dropped: it no longer holds the next drive back.
 	m.teamDrive = teamDriveState{}
+	// The same for runs: what was asked of the old daemon changes nothing on the new one.
+	m.Crunch, m.crunchDrive, m.crunchOut = CrunchCardState{}, teamDriveState{}, nil
 	m.uidAsked = false
 	// A failed exit raise is for an Issue of the old daemon; its statuses are gone, so no retry may go to the new one.
 	m.AgentAttention = slices.Clone(m.AgentAttention)

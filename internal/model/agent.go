@@ -201,6 +201,13 @@ type StartAgent struct {
 	// RemoteBranches are the branches the Agent records of other hosts on the Issue name: evidence that work on the Issue's branch
 	// happened elsewhere.
 	RemoteBranches []string
+	// Lead marks the agent as the lead of a Crunch run, started on the run's Issue; nil for every other agent.
+	Lead *CrunchLead
+}
+
+// CrunchLead names the run an agent leads by the uid of the run's Issue.
+type CrunchLead struct {
+	RunUID string
 }
 
 func (StartAgent) cmd() {}

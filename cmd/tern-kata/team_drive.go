@@ -44,18 +44,41 @@ func driveReport(driven model.TeamsDriven) []string {
 	return lines
 }
 
-// runTeamDrive is `team drive`: one drive of no Pane (driveTeamsNow), the --daemon switch first. It prints one line per agent it
-// started, a "Note: " line for what went wrong beside it, and nothing when there was nothing to do; a failure is one error line and
-// exit status 1, which the host half logs once.
+// driveCrunchNow is one drive of the Crunch runs with no Pane, its answer and what went wrong in it.
+func driveCrunchNow(workspace string, hostLoadedAt time.Time, send func(model.Cmd) model.Msg) (model.CrunchDriven, []string) {
+	driven, ok := send(model.DriveCrunch{Workspace: workspace, Headless: true, HostLoadedAt: hostLoadedAt}).(model.CrunchDriven)
+	if !ok {
+		return model.CrunchDriven{}, []string{"The drive of the Crunch runs was not answered."}
+	}
+	var failures []string
+	failures = append(failures, driven.Failures...)
+	if driven.Err != nil {
+		failures = append(failures, model.Cannot("drive", "the Crunch runs", driven.Err))
+	}
+	return driven, failures
+}
+
+// runTeamDrive is `team drive`: one drive of no Pane of the teams (driveTeamsNow) and then of the Crunch runs, whatever became of
+// the first, the --daemon switch before both. It prints one line per agent it started and per run that paused or ended, a "Note: "
+// line for what went wrong beside it, and nothing when there was nothing to do; a failure is one error line and exit status 1,
+// which the host half logs once.
 func runTeamDrive(plan LaunchPlan, workspace string, send func(model.Cmd) model.Msg, out io.Writer) error {
 	if err := switchDaemon(plan, workspace, send); err != nil {
 		return err
 	}
-	driven, err := driveTeamsNow(workspace, plan.HostLoadedAt, send)
-	for _, line := range driveReport(driven) {
-		if _, werr := fmt.Fprintln(out, line); werr != nil {
-			return werr
+	driven, teamErr := driveTeamsNow(workspace, plan.HostLoadedAt, send)
+	lines := driveReport(driven)
+	runs, failures := driveCrunchNow(workspace, plan.HostLoadedAt, send)
+	for _, line := range append(lines, runs.Lines...) {
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
 		}
 	}
-	return err
+	if len(failures) == 0 {
+		return teamErr
+	}
+	if teamErr != nil {
+		failures = append([]string{teamErr.Error()}, failures...)
+	}
+	return subcommandError{errors.New(strings.Join(failures, " "))}
 }

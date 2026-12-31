@@ -1,6 +1,7 @@
 package data
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -31,7 +33,7 @@ const (
 const AgentWrapperProgram = "tern-kata"
 
 // AgentCommandLine is the command an agent block runs: command with @promptFile appended (omp reads it as the first message),
-// run through `tern-kata agent [--as actor] [--address-prefix prefix [--forward-comments] [--message-from actor]... [--coordinator address | --coordinating]] [route flags] --ref ref --`. ref is the Issue's qualified
+// run through `tern-kata agent [--as actor] [--address-prefix prefix [--forward-comments] [--message-from actor]... [--coordinator address | --coordinating]] [--crunch run] [route flags] --ref ref --`. ref is the Issue's qualified
 // ref, which the wrapper sets as the agent's KATA_REF; --as is left out when no actor is set, so KATA_AUTHOR stays as inherited.
 // Messaging adds --address-prefix and the flag that loads the extension (ompext.Argv) before the prompt, so omp loads it even under
 // --no-extensions.
@@ -55,6 +57,10 @@ func AgentCommandLine(actor, ref string, messaging AgentMessaging, route AgentRo
 		if messaging.Coordinating {
 			line = append(line, "--coordinating")
 		}
+	}
+	// The run is the lead's whether or not a message can reach it.
+	if messaging.CrunchRun != "" {
+		line = append(line, "--crunch="+messaging.CrunchRun)
 	}
 	line = append(line, route.Args()...)
 	line = append(line, "--ref="+ref, "--")
@@ -577,6 +583,9 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		return failed(err)
 	}
 	dir, settings, dirs := site.dir, site.settings, site.dirs
+	if cmd.Lead != nil && !ompext.IsOmp(settings.Command[0]) {
+		return failed(fmt.Errorf("a Crunch lead must be omp: the agent command %q cannot be given the --config overlay the lead needs", settings.Command[0]))
+	}
 	// The agent belongs to the daemon the start was asked on: its uid and name are read there, and a start asked on a connection the
 	// Pane has left is refused before it makes anything.
 	daemonUID, daemonName, err := g.daemonOf(ctx, cmd.Workspace)
@@ -606,37 +615,19 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	var wt *worktree.Result
 	var lock *worktreeLock
 	defer func() { lock.release() }()
-	key := worktreeKey(cmd.WorkBranch, settings.Name, cmd.IssueRef, cmd.IssueTitle)
-	req := worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Project: cmd.ProjectName, Teammate: settings.Name,
-		WorkBranch: cmd.WorkBranch, IssueUID: cmd.IssueUID, Placement: settings.placement(), GitOnly: settings.GitOnly}
-	lockIssue := func() error {
-		var err error
-		if lock, err = lockWorktree(ctx, dirs.State, key, worktreeLockWait); err != nil {
-			return fmt.Errorf("another start or removal is using the Issue's worktree: %w", err)
-		}
-		return nil
-	}
+	issue := issueWorktree{workspace: cmd.Workspace, actor: cmd.Actor, issueUID: cmd.IssueUID, ref: cmd.IssueRef, title: cmd.IssueTitle,
+		projectID: cmd.ProjectID, projectName: cmd.ProjectName, workBranch: cmd.WorkBranch, teammate: settings.Name, placement: settings.placement()}
+	key := issue.key()
+	req := issue.request(site)
 	switch {
+	case cmd.Lead != nil:
+		// The lead of a Crunch run stays in the checkout: it works no Issue's code itself, and its subagents have worktrees of their own.
 	case cmd.Worktree:
-		if err := lockIssue(); err != nil {
-			return failed(err)
-		}
-		made, err := g.worktrees.Ensure(ctx, req)
+		made, madeLock, err := g.makeWorktree(ctx, dirs.State, key, req)
 		if err != nil {
-			// A refused start leaves no lock file of its own: a file nothing deletes would make later plain starts wait on it.
-			if lock.created {
-				lock.forget()
-			}
-			if _, ofCheckout := errors.AsType[worktree.CheckoutError](err); ofCheckout {
-				return failed(checkoutRefusal{err})
-			}
 			return failed(err)
 		}
-		wt, dir = &made, made.StartDir
-		if made.Made {
-			// A hold names the worktree that was at the path before: a new one is not the one an agent may still run in.
-			forgetHold(dirs.State, made.Path)
-		}
+		wt, lock, dir = &made, madeLock, made.StartDir
 	case cmd.Coordinating:
 		// The Coordinator stays in the checkout: it never joins an Issue worktree, and its prompt has no worktree section.
 	default:
@@ -652,7 +643,8 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		}
 		found, ok := g.worktrees.Find(ctx, req)
 		if ok && lock == nil {
-			if err := lockIssue(); err != nil {
+			var err error
+			if lock, err = lockIssueWorktree(ctx, dirs.State, key); err != nil {
 				return failed(err)
 			}
 			found, ok = g.worktrees.Find(ctx, req)
@@ -672,15 +664,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	// A start that fails after it made the worktree removes it, as it removes its prompt file; one that already existed stays.
 	abortWorktree := func(err error) model.AgentStarted {
-		if wt != nil && wt.Made {
-			if undoErr := g.worktrees.Undo(ctx, *wt); undoErr != nil {
-				err = fmt.Errorf("%w (and the new worktree %s could not be removed: %w)", err, wt.Path, undoErr)
-			} else if lock != nil && lock.created {
-				// This start made the lock file and the worktree it guarded is gone again: the file would make later plain starts wait.
-				lock.forget()
-			}
-		}
-		return failed(err)
+		return failed(g.undoWorktree(ctx, wt, lock, err))
 	}
 	// A background agent names its starter too: the window half finds the kata Pane to open it beside from the prompt file's name.
 	var starter string
@@ -699,7 +683,22 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			MessageFrom: settings.MessageFrom, Coordinator: cmd.Coordinator, Coordinating: cmd.Coordinating}
 		sender = cmd.Actor
 	}
-	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd), wt))
+	command := settings.Command
+	if cmd.Lead != nil {
+		config, err := writeCrunchLeadConfig(filepath.Join(dirs.State, OmpExtensionFolder))
+		if err != nil {
+			return failed(fmt.Errorf("write the Crunch lead's omp config: %w", err))
+		}
+		command = append(slices.Clone(command), "--config", config)
+		messaging.CrunchRun = cmd.Lead.RunUID
+	}
+	var prompt string
+	if cmd.Lead != nil {
+		prompt = CrunchLeadPrompt(cmd, sender, messaging.MessageFrom)
+	} else {
+		prompt = AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd), wt)
+	}
+	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, prompt)
 	if err != nil {
 		return abortWorktree(err)
 	}
@@ -710,7 +709,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	if route, err = route.withSecretFiles(promptFile); err != nil {
 		return abort(err)
 	}
-	block, err := g.launchAgent(ctx, cmd, dir, AgentCommandLine(settings.Actor, cmd.IssueRef, messaging, route, settings.Command, promptFile))
+	block, err := g.launchAgent(ctx, cmd, dir, AgentCommandLine(settings.Actor, cmd.IssueRef, messaging, route, command, promptFile))
 	if err != nil {
 		if agentMayRun(ctx, err) {
 			// The agent may run, with no entry to say so: its prompt and secret files and its worktree stay, and the worktree is held so
@@ -779,7 +778,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	// The branch is recorded after the record is published: a start refused for a switch has then written nothing to roll back, and one
 	// refused here is the agent's own daemon's, which stays correct: the branch is kept for that daemon.
 	if wt != nil && wt.Branch != cmd.WorkBranch {
-		if err := g.recordBranch(ctx, cmd, wt.Branch); err != nil {
+		if err := g.recordBranch(ctx, issue, wt.Branch); err != nil {
 			// A branch the agent's daemon did not take is kept for it and written when the Pane is next on it; an agent that has no
 			// daemon to keep it for says so.
 			held := daemonUID != "" && branchRetryable(err) && g.holdBranch(model.PendingBranch{DaemonUID: daemonUID, DaemonName: daemonName, ProjectID: cmd.ProjectID,
@@ -873,6 +872,27 @@ func (g *Gateway) launchAgent(ctx context.Context, cmd model.StartAgent, dir str
 	return block, nil
 }
 
+const crunchLeadConfigFile = "crunch-lead.yml"
+
+// crunchLeadConfig is the omp config overlay of a Crunch lead: a question it puts to the person closes by itself after ten minutes, so
+// that an unattended run goes on.
+var crunchLeadConfig = []byte("ask:\n  timeout: 600\n")
+
+// writeCrunchLeadConfig puts the overlay in folder and returns its absolute path, as ompext.Install does with the extension.
+func writeCrunchLeadConfig(folder string) (string, error) {
+	path, err := filepath.Abs(filepath.Join(folder, crunchLeadConfigFile))
+	if err != nil {
+		return "", err
+	}
+	if held, err := os.ReadFile(path); err == nil && bytes.Equal(held, crunchLeadConfig) {
+		return path, nil
+	}
+	if err := atomicfile.Write(path, crunchLeadConfig, atomicfile.Options{Mode: 0o600, DirMode: 0o700}); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
 // shortIDOf is the short id of a qualified ref, `project#short`; a ref with no '#' is its own.
 func shortIDOf(ref string) string {
 	_, short, found := strings.Cut(ref, "#")
@@ -891,9 +911,9 @@ func branchRetryable(err error) bool {
 
 // recordBranch writes the Issue's work.branch through the metadata patch the Agent records use. A failure is the caller's note, not a refusal:
 // the next start finds the worktree by the branch's derived name.
-func (g *Gateway) recordBranch(ctx context.Context, cmd model.StartAgent, branch string) error {
-	return g.withDaemon(ctx, cmd.Workspace, func(c *Client) error {
-		return c.patchRecords(ctx, cmd.ProjectID, cmd.IssueUID, cmd.Actor, map[string]any{model.WorkBranchKey: branch})
+func (g *Gateway) recordBranch(ctx context.Context, w issueWorktree, branch string) error {
+	return g.withDaemon(ctx, w.workspace, func(c *Client) error {
+		return c.patchRecords(ctx, w.projectID, w.issueUID, w.actor, map[string]any{model.WorkBranchKey: branch})
 	})
 }
 

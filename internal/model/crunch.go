@@ -1,0 +1,333 @@
+package model
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"sync"
+	"time"
+)
+
+// A Crunch run works through a Project's ready Issues until none is left that can be worked on. Its lead is an interactive agent on
+// the run's own Issue; crunch.json, beside teams.json, holds one record per run that has not ended, at most one per Project. The
+// drive (a Pane's or the host half's) moves the records; the lead changes them through `tern-kata crunch-lead`.
+
+type CrunchState string
+
+const (
+	// CrunchRunning starts Issues as the lead clears them.
+	CrunchRunning CrunchState = "running"
+	// CrunchPaused starts nothing and never ends by itself; CrunchRun.Pause says why.
+	CrunchPaused CrunchState = "paused"
+	// CrunchStopping starts nothing and ends once no Issue of the run is being worked.
+	CrunchStopping CrunchState = "stopping"
+)
+
+// CrunchPause is why a run is paused. The two agent_ words are the worker's hold reasons for the same errors (ADR-0005).
+type CrunchPause string
+
+const (
+	CrunchPauseAsked       CrunchPause = "asked"
+	CrunchPauseLeadGone    CrunchPause = "lead_gone"
+	CrunchPauseQuota       CrunchPause = "agent_quota"
+	CrunchPauseLogin       CrunchPause = "agent_login"
+	CrunchPauseModel       CrunchPause = "agent_model"
+	CrunchPauseKata        CrunchPause = "kata_outage"
+	CrunchPauseSameFailure CrunchPause = "same_failure"
+)
+
+// CrunchDefaultFloor is the lowest priority a run takes without `--priority` or `--all`.
+const CrunchDefaultFloor = 3
+
+// CrunchSameFailures is how many Issues in a row that fail for one reason pause the run.
+const CrunchSameFailures = 3
+
+// CrunchFlags are the choices a run was started with. Priority is nil without `--priority`; Limit and Parallel are 0 for no cap.
+type CrunchFlags struct {
+	Label    string `json:"label,omitempty"`
+	Priority *int   `json:"priority,omitempty"`
+	All      bool   `json:"all,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
+	Parallel int    `json:"parallel,omitempty"`
+	Verify   bool   `json:"verify,omitempty"`
+}
+
+// Takes reports whether an Issue of this priority (nil: none) is at or above the floor.
+func (f CrunchFlags) Takes(priority *int) bool {
+	if f.All {
+		return true
+	}
+	floor := CrunchDefaultFloor
+	if f.Priority != nil {
+		floor = *f.Priority
+	}
+	return priority != nil && *priority <= floor
+}
+
+// CrunchStage is where an Issue stands in the run.
+type CrunchStage string
+
+const (
+	// CrunchPrepared: its design passed the list. Without an entry in CrunchRun.Issues an Issue is not prepared yet.
+	CrunchPrepared CrunchStage = "prepared"
+	// CrunchClaiming is saved before the Issue is claimed in Kata, so a crash between the two leaves a trace to settle.
+	CrunchClaiming CrunchStage = "claiming"
+	// CrunchWorking: claimed, its worktree made and its agent at work (or stopped with the lead, on a paused run).
+	CrunchWorking CrunchStage = "working"
+	// CrunchAside: a question came up in the work; its commits wait on its branch for the answer.
+	CrunchAside CrunchStage = "aside"
+
+	// The stages below end the Issue for this run.
+
+	CrunchClosed CrunchStage = "closed"
+	// CrunchHanded: handed to the person with a reason; Finished tells finished work that waits for a merge from the rest.
+	CrunchHanded CrunchStage = "handed"
+	// CrunchSkipped: released after a failed try, or left without an answer.
+	CrunchSkipped CrunchStage = "skipped"
+	// CrunchPassed: another session claimed it first.
+	CrunchPassed CrunchStage = "passed"
+)
+
+// Ended reports whether the run is through with the Issue.
+func (s CrunchStage) Ended() bool {
+	return s == CrunchClosed || s == CrunchHanded || s == CrunchSkipped || s == CrunchPassed
+}
+
+// Held reports whether the run holds the Issue's claim in Kata.
+func (s CrunchStage) Held() bool {
+	return s == CrunchClaiming || s == CrunchWorking || s == CrunchAside
+}
+
+// CrunchCloser says who closes an Issue as done: its own agent, or the run once a confirmation, a PR or a merge is there.
+type CrunchCloser string
+
+const (
+	CrunchAgentCloses CrunchCloser = "agent"
+	CrunchRunCloses   CrunchCloser = "run"
+)
+
+// CrunchIssue is an Issue the run prepared or took. Files are the ones its design names; HeldFor are the ids of open questions whose
+// answer could affect it. Tried says that its one try was used up. VerifyBefore is `verify.required` as it was before the run set
+// it, nil when the run did not set it.
+type CrunchIssue struct {
+	UID      string       `json:"uid"`
+	Ref      string       `json:"ref"`
+	Title    string       `json:"title,omitempty"`
+	Stage    CrunchStage  `json:"stage"`
+	Files    []string     `json:"files,omitempty"`
+	HeldFor  []string     `json:"held_for,omitempty"`
+	Closer   CrunchCloser `json:"closer,omitempty"`
+	Worktree string       `json:"worktree,omitempty"`
+	Branch   string       `json:"branch,omitempty"`
+	// Checkout and Base are the checkout the worktree was made from and the branch it started at.
+	Checkout string `json:"checkout,omitempty"`
+	Base     string `json:"base,omitempty"`
+	// Agent is the name the lead gives the Issue's subagent; a second try has another one.
+	Agent string `json:"agent,omitempty"`
+	// StartCommit is where the Issue's branch stood when the work on it began: a finished commit lies past it.
+	StartCommit string `json:"start_commit,omitempty"`
+	// LeadBlock is the block of the lead that started the Issue's subagent; a lead in another block inherited the work.
+	LeadBlock string `json:"lead_block,omitempty"`
+	// LeadTold says that the lead knows how the Issue ended.
+	LeadTold     bool       `json:"lead_told,omitempty"`
+	Commit       string     `json:"commit,omitempty"`
+	Finished     bool       `json:"finished,omitempty"`
+	Tried        bool       `json:"tried,omitempty"`
+	Reason       string     `json:"reason,omitempty"`
+	Confirmer    string     `json:"confirmer,omitempty"`
+	VerifyBefore *bool      `json:"verify_before,omitempty"`
+	StartedAt    *time.Time `json:"started_at,omitempty"`
+	EndedAt      *time.Time `json:"ended_at,omitempty"`
+
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// CrunchForm is one form of questions for the person: their ids, and whether nothing else could start when it was shown.
+type CrunchForm struct {
+	IDs  []string `json:"ids"`
+	Last bool     `json:"last,omitempty"`
+}
+
+type CrunchQuestionState string
+
+const (
+	// CrunchWaiting: not asked yet, or asked without an answer. Asked counts the forms it was in.
+	CrunchWaiting  CrunchQuestionState = "waiting"
+	CrunchAnswered CrunchQuestionState = "answered"
+	// CrunchUnanswered: asked again when nothing else could start, without an answer. It is over for this run.
+	CrunchUnanswered CrunchQuestionState = "unanswered"
+	// CrunchReplaced: another question took its place.
+	CrunchReplaced CrunchQuestionState = "replaced"
+)
+
+// CrunchQuestion is a question for the person. It and its answer are also comments on its Issue.
+type CrunchQuestion struct {
+	ID             string              `json:"id"`
+	IssueUID       string              `json:"issue_uid"`
+	IssueRef       string              `json:"issue_ref"`
+	Text           string              `json:"text"`
+	Findings       string              `json:"findings,omitempty"`
+	Options        []string            `json:"options,omitempty"`
+	Recommendation string              `json:"recommendation,omitempty"`
+	State          CrunchQuestionState `json:"state"`
+	Asked          int                 `json:"asked,omitempty"`
+	Answer         string              `json:"answer,omitempty"`
+	Replaces       string              `json:"replaces,omitempty"`
+	// Comment is the Kata comment that holds the question.
+	Comment string `json:"comment,omitempty"`
+
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// CrunchRun is one record of crunch.json.
+type CrunchRun struct {
+	IssueUID  string      `json:"issue_uid"`
+	IssueRef  string      `json:"issue_ref"`
+	ProjectID int64       `json:"project_id"`
+	Project   string      `json:"project"`
+	Actor     string      `json:"actor"`
+	Flags     CrunchFlags `json:"flags"`
+	State     CrunchState `json:"state"`
+	Pause     CrunchPause `json:"pause,omitempty"`
+	PauseNote string      `json:"pause_note,omitempty"`
+
+	LeadBlock    string `json:"lead_block,omitempty"`
+	LeadAddress  string `json:"lead_address,omitempty"`
+	LeadTeammate string `json:"lead_teammate,omitempty"`
+	// Checkout is the folder the lead works in; CheckoutBefore maps each file that had changes there at the start to its content hash.
+	Checkout       string            `json:"checkout,omitempty"`
+	CheckoutBefore map[string]string `json:"checkout_before,omitempty"`
+
+	Issues    []CrunchIssue    `json:"issues,omitempty"`
+	Questions []CrunchQuestion `json:"questions,omitempty"`
+	// Started counts the Issues whose work on the code was started, which `--limit` caps.
+	Started int `json:"started,omitempty"`
+	// FailReason and FailCount are the current row of Issues that failed for one reason.
+	FailReason string `json:"fail_reason,omitempty"`
+	FailCount  int    `json:"fail_count,omitempty"`
+	// LeadSeen is when the lead last used `crunch-lead`; Nudged is the plan the lead was last told about.
+	LeadSeen *time.Time `json:"lead_seen,omitempty"`
+	Nudged   string     `json:"nudged,omitempty"`
+	// NudgedAt is when it was told, so that a lead that stays idle is told again.
+	NudgedAt *time.Time `json:"nudged_at,omitempty"`
+	// Asking is the form `next` told the lead to show and `asked` has not yet counted.
+	Asking *CrunchForm `json:"asking,omitempty"`
+	// EndingAt is set by the one caller that is ending the run; one that crashed leaves it to another once it is old.
+	EndingAt *time.Time `json:"ending_at,omitempty"`
+
+	StartedAt time.Time `json:"started_at"`
+	// DaemonUID and DaemonName are the daemon the run was started on, as on a Team.
+	DaemonUID  string `json:"daemon_uid,omitempty"`
+	DaemonName string `json:"daemon_name,omitempty"`
+
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// Issue is the run's entry for the Issue uid, nil when it has none.
+func (r *CrunchRun) Issue(uid string) *CrunchIssue {
+	i := slices.IndexFunc(r.Issues, func(t CrunchIssue) bool { return t.UID == uid })
+	if i < 0 {
+		return nil
+	}
+	return &r.Issues[i]
+}
+
+// Question is the run's question id, nil when it has none.
+func (r *CrunchRun) Question(id string) *CrunchQuestion {
+	i := slices.IndexFunc(r.Questions, func(q CrunchQuestion) bool { return q.ID == id })
+	if i < 0 {
+		return nil
+	}
+	return &r.Questions[i]
+}
+
+type (
+	crunchIssueRecord    CrunchIssue
+	crunchQuestionRecord CrunchQuestion
+	crunchRunRecord      CrunchRun
+)
+
+var (
+	crunchIssueFields    = sync.OnceValue(func() map[string]bool { return JSONFieldNames(reflect.TypeFor[crunchIssueRecord]()) })
+	crunchQuestionFields = sync.OnceValue(func() map[string]bool { return JSONFieldNames(reflect.TypeFor[crunchQuestionRecord]()) })
+	crunchRunFields      = sync.OnceValue(func() map[string]bool { return JSONFieldNames(reflect.TypeFor[crunchRunRecord]()) })
+)
+
+func (t *CrunchIssue) UnmarshalJSON(raw []byte) (err error) {
+	t.Extra, err = UnmarshalKeepingExtra(raw, (*crunchIssueRecord)(t), crunchIssueFields())
+	return err
+}
+
+func (t CrunchIssue) MarshalJSON() ([]byte, error) {
+	return MarshalWithExtra(crunchIssueRecord(t), t.Extra)
+}
+
+func (q *CrunchQuestion) UnmarshalJSON(raw []byte) (err error) {
+	q.Extra, err = UnmarshalKeepingExtra(raw, (*crunchQuestionRecord)(q), crunchQuestionFields())
+	return err
+}
+
+func (q CrunchQuestion) MarshalJSON() ([]byte, error) {
+	return MarshalWithExtra(crunchQuestionRecord(q), q.Extra)
+}
+
+func (r *CrunchRun) UnmarshalJSON(raw []byte) (err error) {
+	r.Extra, err = UnmarshalKeepingExtra(raw, (*crunchRunRecord)(r), crunchRunFields())
+	return err
+}
+
+func (r CrunchRun) MarshalJSON() ([]byte, error) {
+	return MarshalWithExtra(crunchRunRecord(r), r.Extra)
+}
+
+// CrunchCandidate is an open Issue of the Project as Kata shows it, with what the order and the scope need.
+type CrunchCandidate struct {
+	UID       string
+	Ref       string
+	Title     string
+	ParentUID string
+	Priority  *int
+	Labels    []string
+	Owner     string
+	// Ready is Kata's own answer: not blocked, not scheduled ahead, not someday.
+	Ready     bool
+	BlockedBy []string // uids of all its blockers, closed ones and other Projects' included
+	// Finished, Merged and ChangesAsked describe the work an earlier run finished on it: that it did, that its commit is where the
+	// repo's rules count it as done, and that the person replied on it since.
+	Finished     bool
+	Merged       bool
+	ChangesAsked bool
+	PRURL        string
+	// Unmerged are the refs of its closed blockers whose finished work is not merged, so work on it would start without their code.
+	Unmerged []string
+	// RunIssue marks a Crunch run's own Issue, Plan one the todo mirror made, InTeam a child of a parent with a Team here.
+	RunIssue bool
+	Plan     bool
+	InTeam   bool
+}
+
+// CrunchLeft is an Issue the run leaves out, or cannot start now, and why.
+type CrunchLeft struct {
+	UID string `json:"uid"`
+	Ref string `json:"ref"`
+	Why string `json:"why"`
+}
+
+// CrunchPlan is what the run can do now, from its record and the Issues in Kata (PlanCrunch).
+type CrunchPlan struct {
+	// Prepare are Issues in run order that have no design yet; Start those that may start now, side by side.
+	Prepare []CrunchCandidate `json:"prepare,omitempty"`
+	Start   []CrunchCandidate `json:"start,omitempty"`
+	// Ask are the ids of the questions to ask now, the one that holds up most first; Holds maps each to the refs it holds up.
+	Ask   []string            `json:"ask,omitempty"`
+	Holds map[string][]string `json:"holds,omitempty"`
+	// Close are Issues of earlier runs whose finished work has been merged since.
+	Close   []CrunchCandidate `json:"close,omitempty"`
+	Working []string          `json:"working,omitempty"`
+	Waiting []CrunchLeft      `json:"waiting,omitempty"`
+	LeftOut []CrunchLeft      `json:"left_out,omitempty"`
+	// BelowFloor counts the Issues only the priority floor leaves out.
+	BelowFloor int `json:"below_floor,omitempty"`
+	// Done says that nothing is being worked and nothing is left to prepare, ask, start or close.
+	Done bool `json:"done,omitempty"`
+}

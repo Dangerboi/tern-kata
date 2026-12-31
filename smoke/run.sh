@@ -75,7 +75,7 @@ fi
 
 # The scripts that run beside the steps, each given the binary. The first five are the parts of the plugin smoke, one headless
 # window each (smoke/plugin-window.sh).
-extra_scripts=(pane-links.sh sidebar-create.sh worker-card.sh install-update.sh parked-agent.sh plugin-scenarios.sh supervision.sh team-drive.sh release-check.sh)
+extra_scripts=(pane-links.sh sidebar-create.sh worker-card.sh install-update.sh parked-agent.sh plugin-scenarios.sh supervision.sh team-drive.sh crunch-run.sh release-check.sh)
 
 # With no argument the suite fans out. Step 62 waits a minute for an every-minute job's first occurrence and steps 81 and 82 on
 # the release build, so those steps and the other scripts run beside the rest on their own headless Tern and kata daemon;
@@ -143,7 +143,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   # The jobs start a moment apart, longest first (groupN is groups[N]), so that a loaded machine does not start a dozen Tern
   # servers at once. A shard or script the list misses still runs, last.
   start_order=(supervision.sh pane-links.sh group3 62-job-card.sh group1 release-check.sh worker-card.sh sidebar-create.sh group2
-    81-install-from-release.sh 82-update-from-release.sh group0 install-update.sh parked-agent.sh team-drive.sh plugin-scenarios.sh)
+    81-install-from-release.sh 82-update-from-release.sh group0 install-update.sh parked-agent.sh team-drive.sh crunch-run.sh plugin-scenarios.sh)
   for name in group0 group1 group2 group3 "${slow[@]}" "${extra_scripts[@]}"; do
     [[ " ${start_order[*]} " == *" $name "* ]] || start_order+=("$name")
   done

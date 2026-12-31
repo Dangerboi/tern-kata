@@ -39,6 +39,15 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 	if plan.Subcommand == "team" && plan.Drive {
 		return runTeamDrive(plan, workspace, send, out)
 	}
+	if plan.Subcommand == "crunch" {
+		status := func(projectID int64) (model.CrunchRun, bool, model.CrunchPlan, error) {
+			return gateway.CrunchStatus(ctx, workspace, projectID)
+		}
+		return runCrunch(plan, workspace, status, send, out)
+	}
+	if plan.Subcommand == "crunch-lead" {
+		return runCrunchLead(plan, workspace, os.Stdin, send, out)
+	}
 	if plan.Subcommand == "stop" || plan.Subcommand == "worktree" {
 		agents, err := gateway.ReadAllAgents()
 		if err != nil {

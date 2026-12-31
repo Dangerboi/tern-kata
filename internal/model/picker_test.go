@@ -155,7 +155,7 @@ func TestPickerEntries(t *testing.T) {
 		filter string
 		want   []string
 	}{
-		{"bound Project is pinned first", true, "", []string{"smoke", "Views", "Projects", "Credentials", "Federation", "Daemons", "Config", "Restore a deleted Issue", "New Project"}},
+		{"bound Project is pinned first", true, "", []string{"smoke", "Views", "Projects", "Credentials", "Federation", "Daemons", "Config", "Crunch", "Restore a deleted Issue", "New Project"}},
 		{"unbound lists no Project inline", false, "", []string{"Views", "Projects", "Credentials", "Federation", "Daemons", "Config", "Restore a deleted Issue", "New Project"}},
 		{"filter finds a fixed Collection from the top", true, "tod", []string{"Today"}},
 		{"filter finds the Views entry and New view by title", true, "view", []string{"Views", "New view"}},
@@ -188,9 +188,9 @@ func TestPickerCursorMoves(t *testing.T) {
 		{"up from the top stays", []string{"up"}, 0},
 		{"k from the top stays", []string{"k"}, 0},
 		{"down then up", []string{"down", "down", "up"}, 1},
-		{"end", []string{"end"}, 8},
+		{"end", []string{"end"}, 9},
 		{"home", []string{"end", "home"}, 0},
-		{"down stops at the last entry", []string{"end", "down", "j"}, 8},
+		{"down stops at the last entry", []string{"end", "down", "j"}, 9},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m, cmds := menuKeys(pickerStart(120, true), tt.keys...)
@@ -253,7 +253,7 @@ func TestPickerEscapeChangesNothing(t *testing.T) {
 }
 
 func TestPickerTypingFiltersEntries(t *testing.T) {
-	all := []string{"smoke", "Views", "Projects", "Credentials", "Federation", "Daemons", "Config", "Restore a deleted Issue", "New Project"}
+	all := []string{"smoke", "Views", "Projects", "Credentials", "Federation", "Daemons", "Config", "Crunch", "Restore a deleted Issue", "New Project"}
 	for _, tt := range []struct {
 		name   string
 		keys   []string

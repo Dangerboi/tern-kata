@@ -129,6 +129,13 @@ test("PowerShell: a fork's mark goes after the agent word of a called path", fun
     })), "& 'C:\\Users\\me\\bin\\tern-kata.exe' agent --forked-from=4 --address-prefix=me/omp '--ref=p#1' --token-file C:\\s\\prompt-1.md.token -- omp")
 end)
 
+test("a fork of a Crunch lead is not a lead, and a resumed lead still is", function()
+    local line = "tern-kata agent --address-prefix=me/omp --crunch=R1 --ref=p#1 -- omp --config /s/omp/crunch-lead.yml"
+    same(reopen.command(event({ how = "fork", command = line })), "tern-kata agent --address-prefix=me/omp --ref=p#1 -- omp --config /s/omp/crunch-lead.yml")
+    same(reopen.command(event({ how = "fork", command = "tern-kata agent --crunch R1 --ref=p#1 -- omp" })), "tern-kata agent --ref=p#1 -- omp")
+    same(reopen.command(event({ how = "resume", command = line })), nil)
+end)
+
 test("a resume keeps every flag", function()
     for _, how in { "resume", "restore" } do
         same(reopen.command(event({

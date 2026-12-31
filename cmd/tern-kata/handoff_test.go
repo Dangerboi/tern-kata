@@ -449,3 +449,17 @@ func TestThePaneConnectsToATernThatAnswersTheHelloLate(t *testing.T) {
 		t.Fatalf("a hello answered after %s: %v, want a session", tern.DefaultTimeout+200*time.Millisecond, err)
 	}
 }
+
+func TestAgentEnvNamesTheCrunchRunForTheLeadAlone(t *testing.T) {
+	inherited := []string{"PATH=/bin", "TERN_KATA_CRUNCH=other", "TERN_KATA_BIN=/old"}
+	if got, want := agentEnv(inherited, LaunchPlan{}, false), []string{"PATH=/bin"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("another agent: %q", got)
+	}
+	plan, err := planAgent([]string{"agent", "--crunch=R1", "--", "omp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := agentEnv(inherited, plan, false), []string{"PATH=/bin", "TERN_KATA_CRUNCH=R1", "TERN_KATA_BIN=" + resumeProgram()}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the lead: %q, want %q", got, want)
+	}
+}

@@ -1,0 +1,785 @@
+package model
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// The Crunch card is the Pane's way into a Crunch run over the Project shown. With no run it holds the run's options, where the
+// lead goes and a preview of what would be worked; with one it shows how far the run is and offers to pause, continue or stop it
+// and to go to its lead. The record it shows is the one the Pane last read with DriveCrunch or got back from a start or a change.
+
+const (
+	ModeCrunch     Mode = "crunch"
+	ModeCrunchRun  Mode = "crunch-run"
+	ModeCrunchStop Mode = "crunch-stop"
+)
+
+const (
+	OpenCrunchCard Action = "open-crunch"
+
+	CrunchCardSplit      Action = "crunch-split"
+	CrunchCardTab        Action = "crunch-tab"
+	CrunchCardBackground Action = "crunch-background"
+	CrunchCardPreview    Action = "crunch-preview"
+	CrunchCardCancel     Action = "crunch-cancel"
+
+	// CrunchCardPause pauses a running run, and continues a paused one whose lead is still there.
+	CrunchCardPause              Action = "crunch-pause"
+	CrunchCardContinueSplit      Action = "crunch-continue-split"
+	CrunchCardContinueTab        Action = "crunch-continue-tab"
+	CrunchCardContinueBackground Action = "crunch-continue-background"
+	CrunchCardStop               Action = "crunch-stop"
+	CrunchCardGo                 Action = "crunch-go"
+	CrunchCardStopConfirm        Action = "crunch-stop-confirm"
+	CrunchCardStopKeep           Action = "crunch-stop-keep"
+)
+
+const (
+	CrunchCardLabel    Field = "label"
+	CrunchCardPriority Field = "priority"
+	CrunchCardAll      Field = "all"
+	CrunchCardLimit    Field = "limit"
+	CrunchCardParallel Field = "parallel"
+	CrunchCardVerify   Field = "verify"
+)
+
+// CrunchCardTitle names the card, its button and its Menu row.
+const CrunchCardTitle = "Crunch"
+
+// Why a button of the card is off.
+const (
+	CrunchNoSplitReason  = "A split needs a Pane inside Tern."
+	CrunchSendingReason  = "The last change is still being sent."
+	CrunchLeadGoneReason = "The lead is gone."
+	CrunchStoppingReason = "The run is stopping already."
+	CrunchNoRunReason    = "This Project has no Crunch run."
+)
+
+var crunchPriorityLabels = []string{"P0", "P1", "P2", "P3", "P4"}
+
+// CrunchValues are the options as the form holds them: Limit and Parallel are the typed text, empty for no cap.
+type CrunchValues struct {
+	Label           string
+	Priority        int
+	All             bool
+	Limit, Parallel string
+	Verify          bool
+}
+
+var crunchDefaults = CrunchValues{Priority: CrunchDefaultFloor}
+
+// flags are the values as a run takes them, or the field that does not read and why.
+func (v CrunchValues) flags() (CrunchFlags, Field, error) {
+	f := CrunchFlags{Label: strings.TrimSpace(v.Label), All: v.All, Verify: v.Verify}
+	if !v.All && v.Priority != CrunchDefaultFloor {
+		f.Priority = &v.Priority
+	}
+	for _, n := range []struct {
+		field Field
+		text  string
+		into  *int
+	}{{CrunchCardLimit, v.Limit, &f.Limit}, {CrunchCardParallel, v.Parallel, &f.Parallel}} {
+		text := strings.TrimSpace(n.text)
+		if text == "" {
+			continue
+		}
+		count, err := strconv.Atoi(text)
+		if err != nil || count < 1 {
+			return f, n.field, errors.New("A whole number of 1 or more, or nothing for no cap.")
+		}
+		*n.into = count
+	}
+	return f, "", nil
+}
+
+type CrunchCardState struct {
+	formCard
+	ProjectID int64
+	Project   string
+	Values    CrunchValues
+	// BadField is the field Err is about, "" when Err is about the whole card.
+	BadField Field
+	// Previewing says a PreviewCrunch is out, Preview is its answer; PreviewOf are the values both belong to.
+	Previewing bool
+	Preview    *CrunchPlan
+	PreviewOf  CrunchValues
+	// Cursor is the row of CrunchRows the list is scrolled to, counting the rows that are not headings.
+	Cursor int
+	// AskStop is set while the card asks whether to stop a run that has Issues being worked.
+	AskStop bool
+}
+
+// crunchSent is the one start, pause, continue or stop that has not answered: what the Notice of its failure names.
+type crunchSent struct{ verb, thing string }
+
+var crunchTable = fieldTable[CrunchCardState]{
+	form: func(m *Model) *CrunchCardState { return &m.Crunch },
+	// A run's card has no fields, and every priority leaves none to choose.
+	hidden: func(m Model, name Field) bool {
+		if _, on := m.CrunchRunShown(); on {
+			return true
+		}
+		return name == CrunchCardPriority && m.Crunch.Values.All
+	},
+	fields: []formField[CrunchCardState]{
+		textField(CrunchCardLabel, func(f *CrunchCardState) *string { return &f.Values.Label }),
+		choiceField(CrunchCardPriority,
+			func(f *CrunchCardState, back bool) {
+				f.Values.Priority = cycleIndex(f.Values.Priority, len(crunchPriorityLabels), back)
+			},
+			func(f *CrunchCardState, i int) bool {
+				ok := i >= 0 && i < len(crunchPriorityLabels)
+				if ok {
+					f.Values.Priority = i
+				}
+				return ok
+			}).holding(func(f *CrunchCardState) any { return f.Values.Priority }),
+		yesNoField(CrunchCardAll, func(f *CrunchCardState) *bool { return &f.Values.All }),
+		textField(CrunchCardLimit, func(f *CrunchCardState) *string { return &f.Values.Limit }),
+		textField(CrunchCardParallel, func(f *CrunchCardState) *string { return &f.Values.Parallel }),
+		yesNoField(CrunchCardVerify, func(f *CrunchCardState) *bool { return &f.Values.Verify }),
+	},
+}
+
+var CrunchCardFields = crunchTable.specs()
+
+func crunchChoiceSet(m Model, name Field) (ChoiceSet, bool) {
+	switch name {
+	case CrunchCardPriority:
+		return newChoices(ControlTabs, crunchPriorityLabels, m.Crunch.Values.Priority), true
+	case CrunchCardAll:
+		return yesNoSwitch(m.Crunch.Values.All), true
+	case CrunchCardVerify:
+		return yesNoSwitch(m.Crunch.Values.Verify), true
+	}
+	return ChoiceSet{}, false
+}
+
+// crunchProject is the Project the list shows, the one a run would work through.
+func (m Model) crunchProject() (Project, bool) {
+	if !m.Collection.IsProject() || m.IssueScoped {
+		return Project{}, false
+	}
+	if m.Bound && m.Project.UID == m.Collection.ProjectUID {
+		return m.Project, true
+	}
+	entry, ok := CatalogEntry(m.Snapshot, m.Collection.ProjectUID)
+	return entry.Project, ok
+}
+
+// CrunchOffered says the list shows a Project's Issues, where the card's button is drawn.
+func (m Model) CrunchOffered() bool { return crunchOnList(m) }
+
+// crunchOnList says the key and the button of the card are on offer: a Project's Issues are listed.
+func crunchOnList(m Model) bool {
+	_, ok := m.crunchProject()
+	return ok && m.Page == PageIssues
+}
+
+func openCrunchCard(m Model) (Model, []Cmd) {
+	project, ok := m.crunchProject()
+	if !ok {
+		return m, nil
+	}
+	m.Crunch = CrunchCardState{formCard: formCard{Open: true, Field: CrunchCardLabel}, ProjectID: project.ID, Project: project.Name, Values: crunchDefaults}
+	m, cmds := driveCrunch(m, true)
+	// The lead is looked up among the agents, which another Pane may have changed since the last relay.
+	if m.Agents.inFlight {
+		m.Agents.again = true
+		return m, cmds
+	}
+	m.Agents.inFlight = true
+	m, ask := m.askRefresh(nil)
+	return m, append([]Cmd{ask}, cmds...)
+}
+
+// CrunchRunShown is the run of the card's Project, on the daemon the Pane is connected to.
+func (m Model) CrunchRunShown() (CrunchRun, bool) {
+	i := slices.IndexFunc(m.CrunchRuns, func(r CrunchRun) bool {
+		return r.ProjectID == m.Crunch.ProjectID && !OtherDaemon(r.DaemonUID, m.Daemon.UID)
+	})
+	if i < 0 {
+		return CrunchRun{}, false
+	}
+	return m.CrunchRuns[i], true
+}
+
+func (m Model) CrunchCardMode() Mode {
+	if _, on := m.CrunchRunShown(); !on {
+		return ModeCrunch
+	}
+	if m.Crunch.AskStop {
+		return ModeCrunchStop
+	}
+	return ModeCrunchRun
+}
+
+// CrunchLeadGone reports whether the run needs a new lead: its pause says so, or no live agent is in its block. Until the Pane
+// knows the agents it takes the lead to be there.
+func (m Model) CrunchLeadGone(run CrunchRun) bool {
+	if run.Pause == CrunchPauseLeadGone || run.LeadBlock == "" {
+		return true
+	}
+	if !m.agentsKnown() {
+		return false
+	}
+	return !m.agentMapped(run.LeadBlock) ||
+		slices.ContainsFunc(m.Agents.States, func(s AgentState) bool { return s.Block == run.LeadBlock && s.State == AgentExited })
+}
+
+func crunchWorked(run CrunchRun) int {
+	n := 0
+	for _, t := range run.Issues {
+		if t.Stage == CrunchWorking || t.Stage == CrunchClaiming {
+			n++
+		}
+	}
+	return n
+}
+
+// CrunchUnavailable is why action cannot run on the card now, "" when it can. The card's buttons are drawn disabled with it.
+func (m Model) CrunchUnavailable(action Action) string {
+	if action == CrunchCardCancel || action == CrunchCardPreview || action == CrunchCardStopKeep {
+		return ""
+	}
+	if m.ReadOnly {
+		return ReadOnlyRefusal
+	}
+	run, on := m.CrunchRunShown()
+	switch action {
+	case CrunchCardSplit, CrunchCardContinueSplit:
+		if m.PaneBlock == "" {
+			return CrunchNoSplitReason
+		}
+	}
+	if action != CrunchCardGo && m.crunchOut != nil {
+		return CrunchSendingReason
+	}
+	switch action {
+	case CrunchCardSplit, CrunchCardTab, CrunchCardBackground:
+		return ""
+	}
+	switch {
+	case !on:
+		return CrunchNoRunReason
+	case action == CrunchCardGo:
+		if m.CrunchLeadGone(run) {
+			return CrunchLeadGoneReason
+		}
+	case run.State == CrunchStopping:
+		return CrunchStoppingReason
+	case action == CrunchCardPause && run.State == CrunchPaused && m.CrunchLeadGone(run):
+		return "The lead is gone: continue in a split, a tab or the background."
+	case (action == CrunchCardContinueSplit || action == CrunchCardContinueTab || action == CrunchCardContinueBackground) && !m.CrunchLeadGone(run):
+		return "The lead is still there: continue the run without choosing a place."
+	}
+	return ""
+}
+
+func crunchCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
+	mode := m.CrunchCardMode()
+	binding, bound := LookupBindingForMode(msg.Chord, mode)
+	if bound {
+		switch binding.Action {
+		case CrunchCardCancel:
+			m.Crunch = CrunchCardState{}
+			return m, nil
+		case MoveDown, MoveUp, MoveFirst, MoveLast:
+			moveCursor(&m.Crunch.Cursor, m.crunchSelectable(), binding.Action)
+			return m, nil
+		case CrunchCardSplit:
+			return startCrunch(m, binding.Action, AgentSplit)
+		case CrunchCardTab:
+			return startCrunch(m, binding.Action, AgentTab)
+		case CrunchCardBackground:
+			return startCrunch(m, binding.Action, AgentBackground)
+		case CrunchCardPreview:
+			return previewCrunch(m)
+		case CrunchCardContinueSplit:
+			return continueCrunch(m, binding.Action, AgentSplit)
+		case CrunchCardContinueTab:
+			return continueCrunch(m, binding.Action, AgentTab)
+		case CrunchCardContinueBackground:
+			return continueCrunch(m, binding.Action, AgentBackground)
+		case CrunchCardPause, CrunchCardStop, CrunchCardGo, CrunchCardStopConfirm:
+			return changeCrunch(m, binding.Action)
+		case CrunchCardStopKeep:
+			m.Crunch.AskStop = false
+			return m, nil
+		}
+	}
+	if mode != ModeCrunch {
+		return m, nil
+	}
+	form := &m.Crunch
+	if bound && binding.Action == InputSpace && crunchTable.textAt(form, form.Field) == nil {
+		crunchTable.stepFocused(&m, false)
+		return m, nil
+	}
+	crunchTable.typeKey(&m, binding, bound, msg)
+	return m, nil
+}
+
+// refuseCrunch puts the reason action cannot run in the Notice; the card stays open.
+func (m Model) refuseCrunch(action Action, reason string) Model {
+	if reason == ReadOnlyRefusal {
+		return m.fail(reason)
+	}
+	verb := "start"
+	switch action {
+	case CrunchCardPause:
+		verb = "pause or continue"
+	case CrunchCardContinueSplit, CrunchCardContinueTab, CrunchCardContinueBackground:
+		verb = "continue"
+	case CrunchCardStop, CrunchCardStopConfirm:
+		verb = "stop"
+	case CrunchCardGo:
+		return m.fail(Refused("go to", "the lead", Clause(reason)))
+	}
+	return m.fail(Refused(verb, "the Crunch run", Clause(reason)))
+}
+
+// crunchFlags reads the form; a field that does not read gets the focus and its error beside it.
+func crunchFlags(m Model) (Model, CrunchFlags, bool) {
+	flags, bad, err := m.Crunch.Values.flags()
+	m.Crunch.BadField, m.Crunch.Err = bad, err
+	if err != nil {
+		m.Crunch.Field, m.Crunch.Caret = bad, Caret{}
+		return m, flags, false
+	}
+	return m, flags, true
+}
+
+// crunchWorkspace is the folder the daemon is found from and the lead starts in: the Pane's, for its own Project.
+func (m Model) crunchWorkspace(projectID int64) string {
+	if m.Bound && projectID == m.Project.ID {
+		return m.Workspace
+	}
+	return ""
+}
+
+func startCrunch(m Model, action Action, placement AgentPlacement) (Model, []Cmd) {
+	if reason := m.CrunchUnavailable(action); reason != "" {
+		return m.refuseCrunch(action, reason), nil
+	}
+	m, flags, ok := crunchFlags(m)
+	if !ok {
+		return m, nil
+	}
+	card := m.Crunch
+	cmd := StartCrunch{Connection: m.Connection, Workspace: m.crunchWorkspace(card.ProjectID), PaneBlock: m.PaneBlock, Actor: m.MessageActor(),
+		ProjectID: card.ProjectID, ProjectName: card.Project, Flags: flags, Placement: placement}
+	m.crunchOut = &crunchSent{verb: "start", thing: "a Crunch run on " + card.Project}
+	m.Crunch = CrunchCardState{}
+	return m.say(Progress("Starting", "Crunch on "+card.Project)), []Cmd{cmd}
+}
+
+// continueCrunch resumes the paused run with the flags it was started with. placement counts only when the lead is gone.
+func continueCrunch(m Model, action Action, placement AgentPlacement) (Model, []Cmd) {
+	run, on := m.CrunchRunShown()
+	if reason := m.CrunchUnavailable(action); reason != "" || !on || run.State != CrunchPaused {
+		if reason == "" {
+			reason = "The run is not paused."
+		}
+		return m.refuseCrunch(action, reason), nil
+	}
+	cmd := StartCrunch{Connection: m.Connection, Workspace: m.crunchWorkspace(run.ProjectID), PaneBlock: m.PaneBlock, Actor: m.MessageActor(),
+		ProjectID: run.ProjectID, ProjectName: run.Project, Flags: run.Flags, Placement: placement, Resume: true}
+	m.crunchOut = &crunchSent{verb: "continue", thing: "the Crunch run on " + run.Project}
+	m.Crunch = CrunchCardState{}
+	return m.say(Progress("Continuing", "Crunch on "+run.Project)), []Cmd{cmd}
+}
+
+// changeCrunch is pause or continue, stop and go to the lead on the run's card.
+func changeCrunch(m Model, action Action) (Model, []Cmd) {
+	run, on := m.CrunchRunShown()
+	m.Crunch.AskStop = false
+	if reason := m.CrunchUnavailable(action); reason != "" || !on {
+		return m.refuseCrunch(action, reason), nil
+	}
+	switch action {
+	case CrunchCardGo:
+		m.Crunch = CrunchCardState{}
+		return jumpToAgent(m, run.LeadBlock)
+	case CrunchCardPause:
+		if run.State == CrunchPaused {
+			placement := AgentTab
+			if m.PaneBlock != "" {
+				placement = AgentSplit
+			}
+			return continueCrunch(m, action, placement)
+		}
+	case CrunchCardStop:
+		if crunchWorked(run) > 0 {
+			m.Crunch.AskStop = true
+			return m, nil
+		}
+	}
+	stop := action != CrunchCardPause
+	verb, progress := "pause", "Pausing"
+	if stop {
+		verb, progress = "stop", "Stopping"
+	}
+	m.crunchOut = &crunchSent{verb: verb, thing: "the Crunch run " + m.RefOf(run.IssueRef)}
+	m.Crunch.Saving = true
+	return m.say(Progress(progress, "the Crunch run")), []Cmd{SetCrunchState{Workspace: m.crunchWorkspace(run.ProjectID), IssueUID: run.IssueUID, IssueRef: run.IssueRef, Stop: stop}}
+}
+
+func previewCrunch(m Model) (Model, []Cmd) {
+	if _, on := m.CrunchRunShown(); on || m.Crunch.Previewing {
+		return m, nil
+	}
+	m, flags, ok := crunchFlags(m)
+	if !ok {
+		return m, nil
+	}
+	m.Crunch.Previewing, m.Crunch.Preview, m.Crunch.PreviewOf, m.Crunch.Cursor = true, nil, m.Crunch.Values, 0
+	return m, []Cmd{PreviewCrunch{Connection: m.Connection, Workspace: m.crunchWorkspace(m.Crunch.ProjectID), ProjectID: m.Crunch.ProjectID, Flags: flags}}
+}
+
+// settleCrunchPreview drops a preview, shown or asked for, once a field no longer holds what it was asked with.
+func (m Model) settleCrunchPreview() Model {
+	if (m.Crunch.Previewing || m.Crunch.Preview != nil) && m.Crunch.Values != m.Crunch.PreviewOf {
+		m.Crunch.Previewing, m.Crunch.Preview, m.Crunch.Cursor = false, nil, 0
+	}
+	return m
+}
+
+func crunchPreviewed(m Model, msg CrunchPreviewed) Model {
+	card := m.Crunch
+	if !card.Open || !card.Previewing || card.ProjectID != msg.ProjectID {
+		return m
+	}
+	if asked, _, _ := card.PreviewOf.flags(); !reflect.DeepEqual(asked, msg.Flags) {
+		return m
+	}
+	m.Crunch.Previewing = false
+	if msg.Err != nil {
+		m.Crunch.BadField, m.Crunch.Err = "", cardFailure("preview", "the Crunch run", msg.Err)
+		return m
+	}
+	m.Crunch.Preview = &msg.Plan
+	return m
+}
+
+func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
+	sent := m.crunchOut
+	// A daemon switch forgets what was out, so an answer of the daemon left behind finds nothing.
+	if sent == nil || OtherDaemon(msg.Run.DaemonUID, m.Daemon.UID) {
+		return m, nil
+	}
+	m.crunchOut = nil
+	m = m.learnReadOnly(msg.Err)
+	if msg.Runs != nil {
+		m.CrunchRuns = msg.Runs
+	}
+	switch {
+	case msg.Existing != nil:
+		return m.fail(Refused(sent.verb, sent.thing, fmt.Sprintf("one is going already, %s", m.RefOf(msg.Existing.IssueRef)))), nil
+	case msg.Err != nil:
+		text := Cannot(sent.verb, sent.thing, msg.Err)
+		if msg.Note != "" {
+			text += " " + msg.Note
+		}
+		return m.fail(text), nil
+	}
+	if msg.Lead.Block != "" {
+		m = m.mapStarted(msg.Lead)
+	}
+	text := "Started Crunch on " + msg.Run.Project + "."
+	if msg.Resumed {
+		text = "Continued the Crunch run on " + msg.Run.Project + "."
+	}
+	if msg.Note != "" {
+		text += " " + msg.Note
+	}
+	m = m.say(text)
+	m, cmds := driveCrunch(m, true)
+	return restartAgentSessions(m, cmds)
+}
+
+func crunchStateSet(m Model, msg CrunchStateSet) (Model, []Cmd) {
+	sent := m.crunchOut
+	if sent == nil {
+		return m, nil
+	}
+	m.crunchOut = nil
+	m = m.learnReadOnly(msg.Err)
+	if run, on := m.CrunchRunShown(); on && run.IssueRef == msg.IssueRef {
+		m.Crunch.Saving = false
+	}
+	if msg.Err != nil {
+		return m.fail(Cannot(sent.verb, sent.thing, msg.Err)), nil
+	}
+	m.CrunchRuns = msg.Runs
+	// A stopped run that ended at once leaves no record: the card goes back to the options.
+	if _, on := m.CrunchRunShown(); !on {
+		m.Crunch.Saving = false
+	}
+	ref := m.RefOf(msg.IssueRef)
+	switch {
+	case !msg.Stop:
+		return m.say("Paused the Crunch run " + ref + "."), nil
+	case msg.Ended:
+		return m.say("Stopped the Crunch run " + ref + ": it has ended."), nil
+	}
+	return m.say("Stopping the Crunch run " + ref + ": the Issues being worked finish first."), nil
+}
+
+// driveCrunch asks for a DriveCrunch at the moments driveTeams does, one at a time. A relay (probe false) drives only a Pane that
+// knows of a run; a probe also looks for runs another process started.
+func driveCrunch(m Model, probe bool) (Model, []Cmd) {
+	if !m.agentsKnown() || m.Actor == "" || m.ReadOnly || !probe && len(m.CrunchRuns) == 0 {
+		return m, nil
+	}
+	if m.crunchDrive.inFlight {
+		m.crunchDrive.again = true
+		return m, nil
+	}
+	m.crunchDrive.inFlight = true
+	cmd := DriveCrunch{Connection: m.Connection, Workspace: m.Workspace, Actor: m.MessageActor()}
+	for _, s := range m.Agents.States {
+		if s.State == AgentExited {
+			cmd.Exited = append(cmd.Exited, s.Block)
+		}
+	}
+	return m, []Cmd{cmd}
+}
+
+func crunchDriven(m Model, msg CrunchDriven) (Model, []Cmd) {
+	if !m.crunchDrive.inFlight {
+		return m, nil
+	}
+	m.crunchDrive.inFlight = false
+	var lines []string
+	if msg.Err == nil {
+		lines = msg.Lines
+		// The host half drives too, so a run can have paused or ended with no line here.
+		if len(lines) == 0 {
+			lines = m.crunchChanges(msg.Runs)
+		}
+		m.CrunchRuns = msg.Runs
+	}
+	switch {
+	case len(msg.Failures) > 0:
+		m = m.fail(msg.Failures[0])
+	case msg.Err != nil:
+		m = m.fail(Cannot("drive", "the Crunch runs", msg.Err))
+	case len(lines) > 0:
+		m = m.say(crunchPlain(strings.Join(lines, " ")))
+	}
+	if !m.crunchDrive.again {
+		return m, nil
+	}
+	m.crunchDrive.again = false
+	return driveCrunch(m, true)
+}
+
+// crunchChanges is a line for each run the Pane knew that paused while the card did not show it, or is gone.
+func (m Model) crunchChanges(now []CrunchRun) []string {
+	shown, onCard := m.CrunchRunShown()
+	var lines []string
+	for _, old := range m.CrunchRuns {
+		i := slices.IndexFunc(now, func(r CrunchRun) bool { return r.IssueUID == old.IssueUID })
+		switch {
+		case i < 0:
+			lines = append(lines, "The Crunch run on "+old.Project+" ended.")
+		case old.State != CrunchPaused && now[i].State == CrunchPaused && now[i].Pause != CrunchPauseAsked && !(m.Crunch.Open && onCard && shown.IssueUID == old.IssueUID):
+			lines = append(lines, "The Crunch run on "+old.Project+" paused: "+crunchPauseWords(now[i].Pause)+".")
+		}
+	}
+	return lines
+}
+
+// crunchPlain makes text that came from an Issue or an agent one line with no control characters.
+func crunchPlain(s string) string {
+	return oneLine(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s))
+}
+
+func crunchPauseWords(p CrunchPause) string {
+	switch p {
+	case CrunchPauseAsked:
+		return "you paused it"
+	case CrunchPauseLeadGone:
+		return "its lead is gone"
+	case CrunchPauseQuota:
+		return "the model provider's quota is used up"
+	case CrunchPauseLogin:
+		return "the model provider refused the login"
+	case CrunchPauseModel:
+		return "the model is not available"
+	case CrunchPauseKata:
+		return "kata could not be reached"
+	case CrunchPauseSameFailure:
+		return "Issues kept failing for one reason"
+	}
+	return crunchPlain(string(p))
+}
+
+// CrunchStateText is the run's state in words, with the reason when it is paused.
+func CrunchStateText(run CrunchRun) string {
+	switch run.State {
+	case CrunchPaused:
+		text := "Paused: " + crunchPauseWords(run.Pause) + "."
+		if note := crunchPlain(run.PauseNote); note != "" {
+			text += " " + note
+		}
+		return text
+	case CrunchStopping:
+		return "Stopping: the Issues being worked finish first."
+	}
+	return "Running."
+}
+
+// CrunchFlagLines are the run's flags in words.
+func CrunchFlagLines(flags CrunchFlags) []string {
+	_, words, _ := strings.Cut(CrunchFlagsText(flags), "\n\n")
+	return strings.Split(words, "\n")
+}
+
+// CrunchRow is one row of the card's list: a section's heading, or an Issue (or question) with what is said about it.
+type CrunchRow struct {
+	Heading            bool
+	Ref, Title, Detail string
+}
+
+type crunchSection struct {
+	title string
+	rows  []CrunchRow
+}
+
+func crunchSectionRows(sections ...crunchSection) []CrunchRow {
+	var out []CrunchRow
+	for _, s := range sections {
+		if len(s.rows) == 0 {
+			continue
+		}
+		out = append(out, CrunchRow{Heading: true, Title: fmt.Sprintf("%s (%d)", s.title, len(s.rows))})
+		out = append(out, s.rows...)
+	}
+	return out
+}
+
+// CrunchRows are the card's list: how far the run is, or what a previewed run would do. Both are in run order.
+func (m Model) CrunchRows() []CrunchRow {
+	if run, on := m.CrunchRunShown(); on {
+		return m.crunchRunRows(run)
+	}
+	if m.Crunch.Preview == nil {
+		return nil
+	}
+	return m.crunchPreviewRows(*m.Crunch.Preview)
+}
+
+func (m Model) crunchSelectable() int {
+	n := 0
+	for _, r := range m.CrunchRows() {
+		if !r.Heading {
+			n++
+		}
+	}
+	return n
+}
+
+func (m Model) crunchRunRows(run CrunchRun) []CrunchRow {
+	worked, waits, closed, handed, skipped := crunchSection{title: "Being worked"}, crunchSection{title: "Waiting"}, crunchSection{title: "Closed"},
+		crunchSection{title: "Handed over"}, crunchSection{title: "Skipped"}
+	for _, t := range run.Issues {
+		row := CrunchRow{Ref: m.RefOf(t.Ref), Title: crunchPlain(t.Title), Detail: crunchPlain(t.Reason)}
+		into := &skipped
+		switch t.Stage {
+		case CrunchWorking, CrunchClaiming:
+			into, row.Detail = &worked, crunchPlain(t.Agent)
+		case CrunchAside:
+			into, row.Detail = &waits, "set aside until its question is answered"
+		case CrunchPrepared:
+			into, row.Detail = &waits, "prepared, not started"
+			if len(t.HeldFor) > 0 {
+				row.Detail = "waits for the answer to a question"
+			}
+		case CrunchClosed:
+			into = &closed
+		case CrunchHanded:
+			into = &handed
+			if t.Finished {
+				row.Detail = "finished, waits for a merge"
+				if t.Branch != "" {
+					row.Detail += " of " + crunchPlain(t.Branch)
+				}
+			}
+		case CrunchPassed:
+			if row.Detail == "" {
+				row.Detail = "another session claimed it"
+			}
+		}
+		into.rows = append(into.rows, row)
+	}
+	questions := crunchSection{title: "Open questions"}
+	for _, q := range run.Questions {
+		if q.State == CrunchWaiting {
+			questions.rows = append(questions.rows, CrunchRow{Ref: m.RefOf(q.IssueRef), Title: crunchPlain(q.Text)})
+		}
+	}
+	return crunchSectionRows(questions, worked, waits, closed, handed, skipped)
+}
+
+func (m Model) crunchPreviewRows(plan CrunchPlan) []CrunchRow {
+	issues := slices.Concat(plan.Start, plan.Prepare)
+	refs := make(map[string]string, len(issues))
+	for _, c := range issues {
+		refs[c.UID] = c.Ref
+	}
+	work, closing, waiting, left := crunchSection{title: "Would be worked"}, crunchSection{title: "Merged since, would be closed"},
+		crunchSection{title: "Waiting"}, crunchSection{title: "Left out"}
+	for _, c := range issues {
+		var after []string
+		for _, uid := range c.BlockedBy {
+			if ref, ok := refs[uid]; ok {
+				after = append(after, m.RefOf(ref))
+			}
+		}
+		row := CrunchRow{Ref: m.RefOf(c.Ref), Title: crunchPlain(c.Title)}
+		if len(after) > 0 {
+			row.Detail = "after " + strings.Join(after, ", ")
+		}
+		work.rows = append(work.rows, row)
+	}
+	for _, c := range plan.Close {
+		closing.rows = append(closing.rows, CrunchRow{Ref: m.RefOf(c.Ref), Title: crunchPlain(c.Title)})
+	}
+	// The plan's waiting and left-out rows carry no title; the list the Pane holds has most of them.
+	leftRow := func(l CrunchLeft) CrunchRow {
+		row := CrunchRow{Ref: m.RefOf(l.Ref), Detail: crunchPlain(l.Why)}
+		if issue := m.issueByUID(l.UID); issue != nil {
+			row.Title = crunchPlain(issue.Title)
+		}
+		return row
+	}
+	for _, l := range plan.Waiting {
+		waiting.rows = append(waiting.rows, leftRow(l))
+	}
+	for _, l := range plan.LeftOut {
+		left.rows = append(left.rows, leftRow(l))
+	}
+	return crunchSectionRows(work, closing, waiting, left)
+}
+
+// CrunchBelowFloor says how many Issues the floor of a previewed run leaves out, "" for none.
+func (m Model) CrunchBelowFloor() string {
+	p := m.Crunch.Preview
+	if p == nil || p.BelowFloor == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s below P%d left out.", Count(p.BelowFloor, "Issue", ""), m.Crunch.PreviewOf.Priority)
+}

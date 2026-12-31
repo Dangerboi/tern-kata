@@ -149,6 +149,8 @@ A Project's Issues nested under their parents, with priority, status, child coun
 
 `W` on an Issue opens the Agent card, which starts an interactive `omp` agent on that Issue in a split, a tab or the background, in the Issue's checkout or in a worktree of its own. The Agent badge on the Issue shows whether its agent is working, waiting for you, idle or exited, and `Shift+F9` jumps to the agent that is waiting. See [Agents](docs/guide/agents.md).
 
+To put several agents to work, start a [Team](docs/guide/agents.md#teams) on the children of one Issue, or press `Shift+Z` for [Crunch](docs/guide/crunch.md), where a lead agent works through a Project's ready Issues with a subagent and a branch for each.
+
 ![The Agent card on an Issue](docs/images/agent-card.png)
 
 ### Everything else

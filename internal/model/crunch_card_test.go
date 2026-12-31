@@ -1,0 +1,383 @@
+package model_test
+
+import (
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Dangerboi/tern-kata/internal/model"
+)
+
+// crunchPane lists the Project work, in a Pane that knows its agents.
+func crunchPane(t *testing.T, leads ...model.AgentEntry) model.Model {
+	t.Helper()
+	m := cardModel()
+	m.Actor, m.Cols = "dana", 160
+	m.Bound, m.Project = true, model.Project{ID: 7, UID: "p", Name: "work"}
+	m.Collection = model.Collection{View: "project", ProjectUID: "p", Title: "work"}
+	m, _ = model.Update(m, model.AgentsPruned{Agents: leads})
+	m, _ = model.Update(m, model.AgentStatesMsg{})
+	return m
+}
+
+func crunchRun(state model.CrunchState, issues ...model.CrunchIssue) model.CrunchRun {
+	return model.CrunchRun{IssueUID: "r", IssueRef: "work#r", ProjectID: 7, Project: "work", State: state, LeadBlock: "30", Issues: issues}
+}
+
+// openRun is the card open on run, whose lead is in block 30 and alive.
+func openRun(t *testing.T, run model.CrunchRun) model.Model {
+	t.Helper()
+	m := crunchPane(t, entry("r", "30", 0))
+	m.CrunchRuns = []model.CrunchRun{run}
+	m, _ = press(m, "shift+z")
+	return m
+}
+
+func typeInto(m model.Model, field model.Field, text string) model.Model {
+	m, _ = model.Update(m, model.FocusFieldMsg{Field: field})
+	for _, r := range text {
+		m, _ = model.Update(m, model.KeyMsg{Chord: string(r), Text: string(r)})
+	}
+	return m
+}
+
+func TestShiftZOpensTheCrunchCardForTheProjectShownAtItsDefaults(t *testing.T) {
+	m, _ := press(crunchPane(t), "shift+z")
+	want := model.CrunchValues{Priority: model.CrunchDefaultFloor}
+	if m.TopCard() != model.CardCrunch || m.CurrentMode() != model.ModeCrunch || m.Crunch.ProjectID != 7 || m.Crunch.Values != want {
+		t.Fatalf("card %v, mode %s, state %+v", m.TopCard(), m.CurrentMode(), m.Crunch)
+	}
+	other := crunchPane(t)
+	other.Collection = model.InboxCollection()
+	if after, _ := press(other, "shift+z"); after.TopCard() == model.CardCrunch {
+		t.Error("the card opened with no Project shown")
+	}
+}
+
+func TestTheMenuOffersCrunchOnlyWithAProjectShown(t *testing.T) {
+	m := crunchPane(t)
+	m.Collections = []model.Collection{model.InboxCollection(), m.Collection}
+	has := func(m model.Model) bool {
+		return slices.ContainsFunc(m.PickerEntries(), func(e model.PickerEntry) bool { return e.Kind == model.EntryCrunch })
+	}
+	if !has(m) {
+		t.Fatal("no Crunch row in the Menu of a Project")
+	}
+	m, _ = model.Update(m, model.ActionMsg{Action: model.OpenPicker})
+	if opened, _ := model.Update(m, model.PickerSelected{Key: "crunch"}); opened.TopCard() != model.CardCrunch {
+		t.Errorf("picking the row opened %v", opened.TopCard())
+	}
+	m.Collection = model.InboxCollection()
+	if has(m) {
+		t.Error("the Menu offers Crunch with no Project shown")
+	}
+}
+
+func TestEachPlacementStartsARunWithTheFormsFlags(t *testing.T) {
+	for chord, placement := range map[string]model.AgentPlacement{"ctrl+s": model.AgentSplit, "ctrl+t": model.AgentTab, "ctrl+g": model.AgentBackground} {
+		m, _ := press(crunchPane(t), "shift+z")
+		after, cmds := press(m, chord)
+		start, ok := agentCmd[model.StartCrunch](cmds)
+		if !ok || start.Placement != placement || start.ProjectID != 7 || start.ProjectName != "work" || start.Resume || start.Flags != (model.CrunchFlags{}) {
+			t.Fatalf("%s: start %+v (%v)", chord, start, ok)
+		}
+		if after.TopCard() == model.CardCrunch {
+			t.Errorf("%s: the card stayed open", chord)
+		}
+	}
+	m, _ := press(crunchPane(t), "shift+z")
+	m = typeInto(m, model.CrunchCardLabel, "ui")
+	m, _ = model.Update(m, model.ChooseMsg{Field: model.CrunchCardPriority, Index: 1})
+	m = typeInto(typeInto(m, model.CrunchCardLimit, "5"), model.CrunchCardParallel, "2")
+	m, _ = model.Update(m, model.SwitchMsg{Field: model.CrunchCardVerify, On: true})
+	_, cmds := press(m, "ctrl+t")
+	start, _ := agentCmd[model.StartCrunch](cmds)
+	one := 1
+	if want := (model.CrunchFlags{Label: "ui", Priority: &one, Limit: 5, Parallel: 2, Verify: true}); !reflect.DeepEqual(start.Flags, want) {
+		t.Errorf("flags %+v, want %+v", start.Flags, want)
+	}
+}
+
+func TestEveryPriorityTurnsThePriorityFieldOff(t *testing.T) {
+	m, _ := press(crunchPane(t), "shift+z")
+	m, _ = model.Update(m, model.ChooseMsg{Field: model.CrunchCardPriority, Index: 0})
+	m, _ = model.Update(m, model.SwitchMsg{Field: model.CrunchCardAll, On: true})
+	m, _ = model.Update(m, model.FocusFieldMsg{Field: model.CrunchCardLabel})
+	m, _ = press(m, "tab")
+	if m.Crunch.Field != model.CrunchCardAll {
+		t.Errorf("tab from the label reached %s", m.Crunch.Field)
+	}
+	_, cmds := press(m, "ctrl+t")
+	if start, _ := agentCmd[model.StartCrunch](cmds); !start.Flags.All || start.Flags.Priority != nil {
+		t.Errorf("flags %+v", start.Flags)
+	}
+}
+
+func TestAFieldThatDoesNotReadIsNamedAndNothingIsSent(t *testing.T) {
+	for _, field := range []model.Field{model.CrunchCardLimit, model.CrunchCardParallel} {
+		for _, bad := range []string{"0", "x", "-1"} {
+			m, _ := press(crunchPane(t), "shift+z")
+			m = typeInto(m, field, bad)
+			for _, chord := range []string{"ctrl+s", "ctrl+r"} {
+				after, cmds := press(m, chord)
+				if len(cmds) != 0 || after.Crunch.BadField != field || after.Crunch.Err == nil || after.Crunch.Field != field {
+					t.Errorf("%s %q %s: cmds %#v, bad field %q, err %v", field, bad, chord, cmds, after.Crunch.BadField, after.Crunch.Err)
+				}
+			}
+		}
+	}
+}
+
+func TestSplitIsRefusedWithoutAPaneBlock(t *testing.T) {
+	m := crunchPane(t)
+	m.PaneBlock = ""
+	m, _ = press(m, "shift+z")
+	if got := m.CrunchUnavailable(model.CrunchCardSplit); got != model.CrunchNoSplitReason {
+		t.Errorf("split says %q", got)
+	}
+	after, cmds := press(m, "ctrl+s")
+	if len(cmds) != 0 || after.TopCard() != model.CardCrunch || after.Notice == "" {
+		t.Errorf("cmds %#v, card %v, notice %q", cmds, after.TopCard(), after.Notice)
+	}
+}
+
+func TestAPreviewIsAskedShownAndDroppedWhenAFieldChanges(t *testing.T) {
+	m, _ := press(crunchPane(t), "shift+z")
+	m, cmds := press(m, "ctrl+r")
+	ask, ok := agentCmd[model.PreviewCrunch](cmds)
+	if !ok || ask.ProjectID != 7 || !m.Crunch.Previewing {
+		t.Fatalf("ask %+v (%v), previewing %v", ask, ok, m.Crunch.Previewing)
+	}
+	plan := model.CrunchPlan{
+		Prepare:    []model.CrunchCandidate{{UID: "x", Ref: "work#x", Title: "first\x1b[31m\nline"}, {UID: "y", Ref: "work#y", Title: "second", BlockedBy: []string{"x"}}},
+		Waiting:    []model.CrunchLeft{{UID: "w", Ref: "work#w", Why: "waits for work#z"}},
+		LeftOut:    []model.CrunchLeft{{UID: "o", Ref: "work#o", Why: "owned by sam"}},
+		BelowFloor: 2,
+	}
+	answer := model.CrunchPreviewed{ProjectID: 7, Flags: ask.Flags, Plan: plan}
+	stale := answer
+	stale.ProjectID = 8
+	if after, _ := model.Update(m, stale); after.Crunch.Preview != nil {
+		t.Error("an answer for another Project was taken")
+	}
+	m, _ = model.Update(m, answer)
+	var rows []string
+	for _, r := range m.CrunchRows() {
+		rows = append(rows, strings.Join(strings.Fields(r.Ref+" "+r.Title+" "+r.Detail), " "))
+	}
+	want := []string{"Would be worked (2)", "#x first [31m line", "#y second after #x", "Waiting (1)", "#w waits for work#z", "Left out (1)", "#o owned by sam"}
+	if !slices.Equal(rows, want) {
+		t.Errorf("rows %q, want %q", rows, want)
+	}
+	if got := m.CrunchBelowFloor(); got != "2 Issues below P3 left out." {
+		t.Errorf("below the floor %q", got)
+	}
+	changed, _ := model.Update(m, model.SwitchMsg{Field: model.CrunchCardVerify, On: true})
+	if changed.Crunch.Preview != nil || len(changed.CrunchRows()) != 0 {
+		t.Error("the preview outlived a changed field")
+	}
+	if typed := typeInto(m, model.CrunchCardLabel, "a"); typed.Crunch.Preview != nil {
+		t.Error("the preview outlived typing")
+	}
+}
+
+func TestAPreviewThatFailsSaysSoOnTheCard(t *testing.T) {
+	m, _ := press(crunchPane(t), "shift+z")
+	m, cmds := press(m, "ctrl+r")
+	ask, _ := agentCmd[model.PreviewCrunch](cmds)
+	m, _ = model.Update(m, model.CrunchPreviewed{ProjectID: 7, Flags: ask.Flags, Err: errors.New("no daemon")})
+	if m.Crunch.Previewing || m.Crunch.Err == nil || !strings.Contains(m.Crunch.Err.Error(), "no daemon") {
+		t.Errorf("previewing %v, err %v", m.Crunch.Previewing, m.Crunch.Err)
+	}
+}
+
+func TestAStartThatFindsAnotherRunNamesItAndShowsIt(t *testing.T) {
+	m, _ := press(crunchPane(t), "shift+z")
+	m, _ = press(m, "ctrl+t")
+	other := crunchRun(model.CrunchRunning)
+	m, _ = model.Update(m, model.CrunchStarted{Run: other, Existing: &other, Runs: []model.CrunchRun{other}})
+	if !strings.Contains(m.Notice, "#r") || len(m.CrunchRuns) != 1 {
+		t.Errorf("notice %q, runs %v", m.Notice, m.CrunchRuns)
+	}
+	m, _ = press(m, "shift+z")
+	if m.CurrentMode() != model.ModeCrunchRun {
+		t.Errorf("mode %s, want the run's", m.CurrentMode())
+	}
+}
+
+func TestPauseAndContinueWithALiveLead(t *testing.T) {
+	m := openRun(t, crunchRun(model.CrunchRunning))
+	m, cmds := press(m, "p")
+	if set, ok := agentCmd[model.SetCrunchState](cmds); !ok || set.Stop || set.IssueUID != "r" || !m.Crunch.Saving {
+		t.Fatalf("set %+v (%v), saving %v", set, ok, m.Crunch.Saving)
+	}
+	paused := crunchRun(model.CrunchPaused)
+	paused.Pause = model.CrunchPauseAsked
+	m, _ = model.Update(m, model.CrunchStateSet{IssueRef: "work#r", Runs: []model.CrunchRun{paused}})
+	if m.TopCard() != model.CardCrunch || m.Crunch.Saving || model.CrunchStateText(m.CrunchRuns[0]) != "Paused: you paused it." {
+		t.Fatalf("card %v, state %+v", m.TopCard(), m.Crunch)
+	}
+	if _, cmds := press(m, "s"); len(cmds) != 0 {
+		t.Errorf("a place was offered with the lead there: %#v", cmds)
+	}
+	_, cmds = press(m, "p")
+	if start, ok := agentCmd[model.StartCrunch](cmds); !ok || !start.Resume {
+		t.Errorf("continue sent %+v (%v)", start, ok)
+	}
+}
+
+func TestContinueOffersThreePlacesWhenTheLeadIsGone(t *testing.T) {
+	paused := crunchRun(model.CrunchPaused)
+	paused.Pause, paused.LeadBlock = model.CrunchPauseLeadGone, ""
+	paused.Flags.Limit = 3
+	for chord, placement := range map[string]model.AgentPlacement{"s": model.AgentSplit, "t": model.AgentTab, "g": model.AgentBackground} {
+		m := openRun(t, paused)
+		if reason := m.CrunchUnavailable(model.CrunchCardPause); reason == "" {
+			t.Fatal("plain Continue is on offer with no lead")
+		}
+		if reason := m.CrunchUnavailable(model.CrunchCardGo); reason != model.CrunchLeadGoneReason {
+			t.Fatalf("go to the lead says %q", reason)
+		}
+		_, cmds := press(m, chord)
+		start, ok := agentCmd[model.StartCrunch](cmds)
+		if !ok || !start.Resume || start.Placement != placement || start.Flags.Limit != 3 {
+			t.Errorf("%s: %+v (%v)", chord, start, ok)
+		}
+	}
+}
+
+func TestStopAsksOnlyWhileIssuesAreBeingWorked(t *testing.T) {
+	idle := openRun(t, crunchRun(model.CrunchRunning, model.CrunchIssue{UID: "x", Ref: "work#x", Stage: model.CrunchClosed}))
+	_, cmds := press(idle, "x")
+	if set, ok := agentCmd[model.SetCrunchState](cmds); !ok || !set.Stop {
+		t.Fatalf("stop with nothing worked sent %#v", cmds)
+	}
+	busy := openRun(t, crunchRun(model.CrunchRunning, model.CrunchIssue{UID: "x", Ref: "work#x", Stage: model.CrunchWorking}))
+	asked, cmds := press(busy, "x")
+	if len(cmds) != 0 || asked.CurrentMode() != model.ModeCrunchStop {
+		t.Fatalf("mode %s, cmds %#v", asked.CurrentMode(), cmds)
+	}
+	if kept, cmds := press(asked, "n"); len(cmds) != 0 || kept.CurrentMode() != model.ModeCrunchRun {
+		t.Errorf("n: mode %s, cmds %#v", kept.CurrentMode(), cmds)
+	}
+	_, cmds = press(asked, "y")
+	if set, ok := agentCmd[model.SetCrunchState](cmds); !ok || !set.Stop {
+		t.Errorf("y sent %#v", cmds)
+	}
+}
+
+func TestEnterGoesToTheLead(t *testing.T) {
+	m := openRun(t, crunchRun(model.CrunchRunning))
+	after, cmds := press(m, "enter")
+	if focus, ok := agentCmd[model.FocusAgent](cmds); !ok || focus.Block != "30" || after.TopCard() == model.CardCrunch {
+		t.Errorf("cmds %#v", cmds)
+	}
+}
+
+func TestTheRunsIssuesAreListedByWhereTheyStand(t *testing.T) {
+	run := crunchRun(model.CrunchRunning,
+		model.CrunchIssue{UID: "a", Ref: "work#a", Title: "A", Stage: model.CrunchWorking, Agent: "Crunch-a"},
+		model.CrunchIssue{UID: "b", Ref: "work#b", Title: "B", Stage: model.CrunchPrepared, HeldFor: []string{"q1"}},
+		model.CrunchIssue{UID: "c", Ref: "work#c", Title: "C", Stage: model.CrunchClosed},
+		model.CrunchIssue{UID: "d", Ref: "work#d", Title: "D", Stage: model.CrunchHanded, Finished: true, Branch: "dana/d"},
+		model.CrunchIssue{UID: "e", Ref: "work#e", Title: "E", Stage: model.CrunchSkipped, Reason: "tests failed"},
+	)
+	run.Questions = []model.CrunchQuestion{{ID: "q1", IssueRef: "work#b", Text: "Which\ttable?", State: model.CrunchWaiting}, {ID: "q0", IssueRef: "work#c", Text: "old", State: model.CrunchAnswered}}
+	var rows []string
+	for _, r := range openRun(t, run).CrunchRows() {
+		rows = append(rows, strings.Join(strings.Fields(r.Ref+" "+r.Title+" "+r.Detail), " "))
+	}
+	want := []string{"Open questions (1)", "#b Which table?", "Being worked (1)", "#a A Crunch-a", "Waiting (1)", "#b B waits for the answer to a question",
+		"Closed (1)", "#c C", "Handed over (1)", "#d D finished, waits for a merge of dana/d", "Skipped (1)", "#e E tests failed"}
+	if !slices.Equal(rows, want) {
+		t.Errorf("rows %q, want %q", rows, want)
+	}
+}
+
+func TestAReadOnlyPaneOffersOnlyThePreview(t *testing.T) {
+	m, _ := press(readOnly(crunchPane(t)), "shift+z")
+	for _, chord := range []string{"ctrl+s", "ctrl+t", "ctrl+g"} {
+		after, cmds := press(m, chord)
+		if len(cmds) != 0 || after.Notice != model.ReadOnlyRefusal {
+			t.Errorf("%s: cmds %#v, notice %q", chord, cmds, after.Notice)
+		}
+	}
+	_, cmds := press(m, "ctrl+r")
+	if _, ok := agentCmd[model.PreviewCrunch](cmds); !ok {
+		t.Errorf("preview refused: %#v", cmds)
+	}
+	run := readOnly(openRun(t, crunchRun(model.CrunchRunning)))
+	for _, chord := range []string{"p", "x", "enter"} {
+		if _, cmds := press(run, chord); len(cmds) != 0 {
+			t.Errorf("%s sent %#v", chord, cmds)
+		}
+	}
+}
+
+func TestThePaneDrivesRunsOneAtATimeAndOnARelayOnlyWithARun(t *testing.T) {
+	m := crunchPane(t)
+	m, cmds := model.Update(m, model.AgentStatesMsg{})
+	if _, driven := agentCmd[model.DriveCrunch](cmds); driven {
+		t.Fatal("a relay drove with no run recorded")
+	}
+	m.CrunchRuns = []model.CrunchRun{crunchRun(model.CrunchRunning)}
+	m, cmds = model.Update(m, model.AgentStatesMsg{})
+	if drive, driven := agentCmd[model.DriveCrunch](cmds); !driven || drive.Actor != "dana" {
+		t.Fatalf("relay cmds %#v", cmds)
+	}
+	m, cmds = model.Update(m, model.AgentStatesMsg{})
+	if _, driven := agentCmd[model.DriveCrunch](cmds); driven {
+		t.Fatal("a second drive went out while one was in flight")
+	}
+	_, cmds = model.Update(m, model.CrunchDriven{Runs: m.CrunchRuns})
+	if _, driven := agentCmd[model.DriveCrunch](cmds); !driven {
+		t.Errorf("the owed drive was not sent: %#v", cmds)
+	}
+}
+
+func TestARunThatPausedOrEndedWhileTheCardIsClosedIsNoticed(t *testing.T) {
+	driving := func() model.Model {
+		m := crunchPane(t)
+		m.CrunchRuns = []model.CrunchRun{crunchRun(model.CrunchRunning)}
+		m, _ = model.Update(m, model.AgentStatesMsg{})
+		return m
+	}
+	paused := crunchRun(model.CrunchPaused)
+	paused.Pause = model.CrunchPauseQuota
+	for name, tt := range map[string]struct {
+		answer model.CrunchDriven
+		want   string
+	}{
+		"the drive's line": {model.CrunchDriven{Runs: []model.CrunchRun{paused}, Lines: []string{"Crunch on work paused."}}, "Crunch on work paused."},
+		"paused elsewhere": {model.CrunchDriven{Runs: []model.CrunchRun{paused}}, "quota"},
+		"ended elsewhere":  {model.CrunchDriven{}, "ended"},
+		"a failure":        {model.CrunchDriven{Failures: []string{"Cannot end the run."}}, "Cannot end the run."},
+	} {
+		if m, _ := model.Update(driving(), tt.answer); !strings.Contains(m.Notice, tt.want) {
+			t.Errorf("%s: notice %q, want %q", name, m.Notice, tt.want)
+		}
+	}
+}
+
+func TestAnswersAfterADaemonSwitchChangeNothing(t *testing.T) {
+	m, _ := press(crunchPane(t), "shift+z")
+	m, _ = press(m, "ctrl+t")
+	m.CrunchRuns = []model.CrunchRun{crunchRun(model.CrunchRunning)}
+	m, _ = model.Update(m, model.AgentStatesMsg{})
+	m, ask := switchDaemon(t, m)
+	m, _ = model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other", Daemon: model.Daemon{Name: "other", UID: "uidB"}})
+	notice, runs := m.Notice, len(m.CrunchRuns)
+	for _, answer := range []model.Msg{
+		model.CrunchStarted{Err: errors.New("late")},
+		model.CrunchStateSet{IssueRef: "work#r", Err: errors.New("late")},
+		model.CrunchDriven{Lines: []string{"late"}},
+		model.CrunchPreviewed{ProjectID: 7},
+	} {
+		after, cmds := model.Update(m, answer)
+		if after.Notice != notice || len(after.CrunchRuns) != runs || after.Crunch.Open || len(cmds) != 0 {
+			t.Errorf("%T: notice %q, runs %d, cmds %#v", answer, after.Notice, len(after.CrunchRuns), cmds)
+		}
+	}
+}

@@ -15,12 +15,14 @@ local M = {}
 type Word = { s: number, e: number, text: string }
 
 -- The flags a fork's line loses. A fork runs in a block of its own, so the Agent address the wrapper builds from TERN_PANE is
--- the fork's own and the address flags stay; `--coordinating` goes, so a team keeps one coordinator. `--forked-from` names the
+-- the fork's own and the address flags stay; `--coordinating` goes, so a team keeps one coordinator, and `--crunch` goes, so a
+-- Crunch run keeps one lead. `--forked-from` names the
 -- chat a fork was made from, and a fork of a fork gets its own in place of its parent's (it keeps the old one when Tern names no
 -- usable pane). `--prompt-file` names the original's prompt file, beside which the omp extension writes the session path: a fork
 -- must not write the original's. A flag that takes a value may give it as the next word.
 local FORK_DROPS: { [string]: boolean } = {
     ["coordinating"] = false,
+    ["crunch"] = true,
     ["forked-from"] = true,
     ["prompt-file"] = true,
 }

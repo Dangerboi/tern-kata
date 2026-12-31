@@ -139,6 +139,12 @@ type Model struct {
 	// Teams is teams.json as the last DriveTeams answered; teamDrive keeps one of them in flight.
 	Teams     []Team
 	teamDrive teamDriveState
+	// Crunch is the Crunch card. CrunchRuns is crunch.json as the last drive, start or change answered; crunchDrive keeps one drive in
+	// flight and crunchOut is the start or change that has not answered.
+	Crunch      CrunchCardState
+	CrunchRuns  []CrunchRun
+	crunchDrive teamDriveState
+	crunchOut   *crunchSent
 	// AgentAttention are the Attention requests this Pane raised for waiting agents and has not cleared.
 	AgentAttention []RaisedAttention
 	// agentWrites are the Issues this Pane has raises or clears of an agent's request out for (see agentWrite).
@@ -332,7 +338,7 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 	next = next.cancelPending(m, msg).settleDropdown()
 	next, cmds = next.showSelect(prev, pointer, cmds)
 	next = retireCardMenu(prev, next, msg)
-	return foldLegend(msg, next.settleCalendar().withCollectionRows().noteTyped()), cmds
+	return foldLegend(msg, next.settleCalendar().settleCrunchPreview().withCollectionRows().noteTyped()), cmds
 }
 
 // staleConnection reports an answer asked of a daemon the Pane has since switched away from: it changes nothing.
@@ -681,6 +687,14 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 		return teamStarted(m, msg)
 	case TeamsDriven:
 		return teamsDriven(m, msg)
+	case CrunchStarted:
+		return crunchStarted(m, msg)
+	case CrunchStateSet:
+		return crunchStateSet(m, msg)
+	case CrunchDriven:
+		return crunchDriven(m, msg)
+	case CrunchPreviewed:
+		return crunchPreviewed(m, msg), nil
 	case TeamPausedSet:
 		return teamPausedSet(m, msg)
 	case AgentClosed:

@@ -24,6 +24,7 @@ var layerDraws = map[model.Card]func(model.Model, time.Time) tern.Element{
 	model.CardDaemonRemove:    func(m model.Model, _ time.Time) tern.Element { return daemonRemoveLayer(m) },
 	model.CardMove:            func(m model.Model, _ time.Time) tern.Element { return moveLayer(m) },
 	model.CardAgent:           func(m model.Model, _ time.Time) tern.Element { return agentLayer(m) },
+	model.CardCrunch:          func(m model.Model, _ time.Time) tern.Element { return crunchLayer(m) },
 	model.CardAgentMessage:    func(m model.Model, _ time.Time) tern.Element { return agentMessageLayer(m) },
 	model.CardDelete:          func(m model.Model, _ time.Time) tern.Element { return deleteLayer(m) },
 	model.CardFederationAdopt: func(m model.Model, _ time.Time) tern.Element { return federationAdoptLayer(m) },

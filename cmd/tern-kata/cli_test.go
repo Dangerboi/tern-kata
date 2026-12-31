@@ -188,6 +188,7 @@ func TestTableFlagsAreInUsageHelpAndBothCompletions(t *testing.T) {
 		{"stop", stopFlags, stopUsage, "\n  stop <ref|block>", "\n  worktree remove <ref>", []string{"stop"}, false},
 		{"worktree", worktreeFlags, worktreeUsage, "\n  worktree remove <ref>", "\n  agent [", []string{"worktree", "remove", "x"}, false},
 		{"team start", teamFlags, teamUsage, "\n  team start <ref>", "\n  team drive", []string{"team", "start", "x"}, false},
+		{"crunch", crunchFlags, crunchUsage, "\n  crunch [", "\n  crunch pause ", []string{"crunch"}, false},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			helpEntry := usage[strings.Index(usage, tc.helpFrom):strings.Index(usage, tc.helpTo)]
@@ -260,6 +261,7 @@ func TestBashAndFishCompletionOfferTheSameFlagsForEverySubcommand(t *testing.T) 
 		"views":               {{"views"}, {"views", "show", "x"}, {"views", "add", "x"}, {"views", "rm", "x"}},
 		"update":              {{"update"}},
 		"run":                 {{"run", "x"}},
+		"crunch":              {{"crunch"}, {"crunch", "status"}, {"crunch", "pause"}, {"crunch", "stop"}},
 		"migrate-attachments": {{"migrate-attachments"}},
 		"completion":          {{"completion", "bash"}},
 	} {

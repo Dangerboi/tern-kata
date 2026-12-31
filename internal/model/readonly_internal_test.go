@@ -13,6 +13,8 @@ import (
 
 // handlerDecides are the Actions that write for some of what they act on: the handler refuses that part on a read-only connection.
 var handlerDecides = []Action{
+	// Going to the lead writes nothing, but the Crunch card offers a read-only connection only the preview.
+	CrunchCardGo,
 	AbandonRunAction, RunJobNowAction, ConfigSetUp,
 }
 
@@ -57,7 +59,7 @@ var readingActions = []Action{
 	RestartDaemonDecline, TokenCancel, RevokeCancel, DeclineNoticeRestartAction, SaveViewForm, CancelViewForm, EditViewAction, AskDeleteView,
 	ConfirmDeleteViewAction, KeepViewAction, OpenWorkerCard, WorkerSave, WorkerCancel, WorkerRestartIdle, WorkerRestartNow, WorkerLeave,
 	WorkerEdit, WorkerSupervision, WorkerOffIdle, WorkerOffNow, WorkerOffCancel, WorkflowStepAdd, WorkflowStepRemove, WorkflowStepMoveUp,
-	WorkflowStepMoveDown,
+	WorkflowStepMoveDown, OpenCrunchCard, CrunchCardCancel, CrunchCardPreview, CrunchCardStopKeep,
 }
 
 // declaredActions reads every Action constant from the package's source, by name.

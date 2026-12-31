@@ -4,6 +4,14 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Agents
+
+- Crunch works through a Project's ready Issues: a lead agent prepares them, asks you what it cannot decide, and has each worked by a subagent on its own branch. Start it with `Shift+Z` or `tern-kata crunch`. Needs omp.
+  - Preview a run first, and choose its label, lowest priority and limits. You can pause, resume and stop it.
+  - Finished work stays on its branch. Issues that depend on it wait until you merge it.
+
 ## [0.28.1] - 2026-12-28
 
 ### Fixed

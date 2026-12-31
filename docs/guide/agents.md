@@ -2,7 +2,7 @@
 type: Guide
 title: Agents
 description: Start and manage agents on issues and use the agent integrations.
-generated: { by: omp/claude-opus-5-6, at: 2026-12-26T13:07:27Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-31T10:20:00Z }
 ---
 
 # Agents
@@ -328,6 +328,8 @@ The **Wrap up all agents** palette command ends the working day: it sends the qu
 
 ### Teams
 
+Use a team for the children of one parent Issue, each with an agent of its own that you can open and message; use [Crunch](crunch.md) to work through all the ready Issues of a Project.
+
 `C` on the Agent card of a parent Issue (the **Start a team…** button) opens the **Start a team** card: "A coordinator on this Issue runs background agents on its ready children." with the **Coordinator** choice (Split, Tab or Background; keys `S`, `T`, `G`) and **Children at once** as a stepper (`− 3 +`; `↑` or `→` adds one and `↓` or `←` takes one off, and the buttons disable at the bounds) with **Worktrees: on** beside it (`W` switches it; it starts on), then **Start team** and **Cancel**. The team is a coordinator agent on the parent and a queue of Background agents on its ready children, at most 1 to 8 running at once. The record lives in `teams.json` in tern-kata's state folder, and any Pane on the host whose actor started the team drives it; a Pane under another actor leaves it alone.
 
 The parent's card shows a property row **Team** with the state and the limit (`running · 3 at once`; the states are `running`, `paused`, `coordinator exited` and `ending`), then a row per child. A child the team started reads with its agent's state (`agent working`, `agent idle`, `agent waiting for you`) or how it ended (`ran: closed`, `ran: exited with the Issue open`, `starting` while its start is recorded and less than 2 minutes old, or longer while the Pane making its worktree renews the start every 30 seconds (the renewal is also kept in `teams-sidecar.json`, so an older tern-kata Pane rewriting `teams.json` does not lose it, though an older Pane that drives the team still frees a start older than 2 minutes by its own rule); an older record with no agent reads `queued`). The children still to run read `queued`; the others read `skipped: other Project`, their agent's state when one already runs on them, `has an agent on <host>` when an agent on another host (an Agent record) holds the child, so the team starts no second one and does not end while that record stands (Forget on a dead agent's row clears it), or `not ready` (blocked by an open Issue). `tern-kata team` uses the same words. A child's own card says "Part of the team on #12."; the coordinator's address is in a tooltip.
@@ -470,7 +472,7 @@ The links only work when your chat is shown in Tern with the window plugin insta
 The repo ships two skills for coding agents:
 
 - `kata`: the kata CLI, for finding, creating, claiming, commenting on, linking and closing Issues, working a Project's ready queue, reading and adding [Attachments](attachments.md) with `kata docbank attachments`, and coordinating subagents through them. A session running [kata-plugin](https://github.com/Dangerboi/kata-plugin) delegates through its todo plan instead of child Issues the subagents claim.
-- `tern-kata`: making Issues recur with [`tern-kata recur`](recur.md), listing, showing and saving views with `tern-kata views`, listing and messaging agents and teams (`tern-kata agents`, `message`, `team`), running an agent job now with `tern-kata run`, checking the [worker](worker.md) (`worker status`, `worker doctor`), and resuming or abandoning its held runs. Setting the worker up (`worker init`, `add`, `edit`, `upgrade`) and `tern-kata update` are left to when you ask; agents never stop or reconfigure the worker unasked.
+- `tern-kata`: making Issues recur with [`tern-kata recur`](recur.md), listing, showing and saving views with `tern-kata views`, listing and messaging agents and teams (`tern-kata agents`, `message`, `team`), running [Crunch](crunch.md) over a Project (`tern-kata crunch`), running an agent job now with `tern-kata run`, checking the [worker](worker.md) (`worker status`, `worker doctor`), and resuming or abandoning its held runs. Setting the worker up (`worker init`, `add`, `edit`, `upgrade`) and `tern-kata update` are left to when you ask; agents never stop or reconfigure the worker unasked.
 
 Install them for the agents on this machine with the [skills](https://github.com/vercel-labs/skills) CLI, which asks which skills and which agents. It needs Node.js; with only Bun installed, use `bunx` in place of `npx`:
 

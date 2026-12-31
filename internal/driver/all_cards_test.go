@@ -17,6 +17,7 @@ func cardOpeners() map[model.Card]func(*testing.T) driver.State {
 	return map[model.Card]func(*testing.T) driver.State{
 		model.CardCreate: popupOpener("Create"),
 		model.CardDraft:  popupOpener("Draft editor"),
+		model.CardCrunch: crunchCardOpen,
 		model.CardField:  popupOpener("single-field form"),
 		model.CardClose:  popupOpener("Close"),
 		model.CardDates:  popupOpener("Dates"),

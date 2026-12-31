@@ -282,10 +282,16 @@ type teamDriveState struct {
 	inFlight, again bool
 }
 
-// driveTeams asks for a DriveTeams once the Pane knows the agents (the mapping and the first relay), or marks that one more is
+// driveTeams asks, at the same moments, for the Crunch runs to be driven (driveCrunch) and for a DriveTeams once the Pane knows the agents (the mapping and the first relay), or marks that one more is
 // owed when one is out. A relay (probe false) drives only a Pane that knows of a team; a stream event, the Agent card opening and
 // a team starting (probe true) also look for teams another Pane wrote, so a Pane with no team adds no command to a relay.
 func driveTeams(m Model, probe bool) (Model, []Cmd) {
+	m, runs := driveCrunch(m, probe)
+	m, teams := driveTeamRecords(m, probe)
+	return m, append(teams, runs...)
+}
+
+func driveTeamRecords(m Model, probe bool) (Model, []Cmd) {
 	if !m.agentsKnown() || m.Actor == "" || m.ReadOnly || !probe && len(m.Teams) == 0 {
 		return m, nil
 	}
@@ -333,7 +339,7 @@ func teamsDriven(m Model, msg TeamsDriven) (Model, []Cmd) {
 	var cmds []Cmd
 	if m.teamDrive.again {
 		m.teamDrive.again = false
-		m, cmds = driveTeams(m, true)
+		m, cmds = driveTeamRecords(m, true)
 	}
 	return restartAgentSessions(m, cmds)
 }

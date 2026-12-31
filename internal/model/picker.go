@@ -74,6 +74,7 @@ const (
 	EntryNotice    // a version notice: Title is its headline and Index its VersionNoticeKind
 	EntryRetry     // the daemon error screen's Menu: read from the daemon again
 	EntryQuit      // the daemon error screen's Menu: quit the Pane
+	EntryCrunch    // the Crunch card for the Project shown
 )
 
 // The Sections of the Menu's top level: each one after the first is drawn under a labelled divider. The unlabelled section holds
@@ -101,6 +102,8 @@ func (e PickerEntry) Key() string {
 		return "page." + pageDefs[e.Page].id
 	case EntryRestore:
 		return RestoreKey
+	case EntryCrunch:
+		return "crunch"
 	case EntryNewView:
 		return NewViewKey
 	case EntrySavedView:
@@ -179,6 +182,9 @@ func (m Model) menuEntries(level MenuLevel, filter string, popup bool) []PickerE
 		if def.lettered && match(def.label) {
 			entries = append(entries, PickerEntry{Collection: Collection{Title: def.label}, Kind: EntryLettered, Page: def.page, Section: SectionPages, Hint: def.chord})
 		}
+	}
+	if _, ok := m.crunchProject(); ok && popup && match(CrunchCardTitle) {
+		entries = append(entries, PickerEntry{Collection: Collection{Title: CrunchCardTitle}, Kind: EntryCrunch, Section: SectionActions})
 	}
 	if match(RestoreTitle) && !m.IssueScoped {
 		entries = append(entries, PickerEntry{Collection: Collection{Title: RestoreTitle}, Kind: EntryRestore, Section: SectionActions})
@@ -355,6 +361,9 @@ func openEntry(m Model, entry PickerEntry, popup bool) (Model, []Cmd) {
 		return openRestore(m), nil
 	case EntryNewProject:
 		return openProjectForm(m), nil
+	case EntryCrunch:
+		m.Picker, m.Focus = PickerState{}, ColumnList
+		return openCrunchCard(leaveSidebarLevel(m))
 	case EntryNewView:
 		return openViewForm(m, "", SavedView{Name: "", Base: m.Collection, Filters: m.Filters}), nil
 	case EntrySavedView:

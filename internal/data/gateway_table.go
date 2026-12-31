@@ -241,6 +241,17 @@ func init() {
 	write(func(g *Gateway, ctx context.Context, cmd model.StartAgent) model.Msg { return g.startAgent(ctx, cmd) })
 	write(func(g *Gateway, ctx context.Context, cmd model.StartTeam) model.Msg { return g.startTeam(ctx, cmd) })
 	write(func(g *Gateway, ctx context.Context, cmd model.DriveTeams) model.Msg { return g.driveTeams(ctx, cmd) })
+	// The answers of a Crunch command carry no connection, so these pin theirs without stamping it: a start or a drive asked on a
+	// connection the Pane has left writes nothing.
+	local(func(g *Gateway, ctx context.Context, cmd model.StartCrunch) model.Msg {
+		return g.startCrunch(withConnection(ctx, cmd.Connection), cmd)
+	})
+	local(func(g *Gateway, ctx context.Context, cmd model.DriveCrunch) model.Msg {
+		return g.driveCrunch(withConnection(ctx, cmd.Connection), cmd)
+	})
+	local((*Gateway).setCrunchState)
+	local((*Gateway).previewCrunch)
+	local((*Gateway).crunchLead)
 	write((*Gateway).reconcileAgentsOnSwitch)
 	write(func(g *Gateway, ctx context.Context, cmd model.ReadDaemonUID) model.Msg {
 		uid, _, err := g.daemonOf(ctx, cmd.Workspace)

@@ -73,6 +73,8 @@ func launchEnvWith(plan LaunchPlan, environ []string, kataVersion func() string)
 // and plan.AgentVerifiedSenders (asked of the daemon only when there is a --message-from) TERN_KATA_VERIFIED_SENDERS=1, which the extension reads for whose messages it acts on; inherited values
 // of both are dropped, so a person's shell cannot widen what the agent trusts. plan.AgentCoordinator sets TERN_KATA_COORDINATOR and
 // plan.AgentCoordinating TERN_KATA_COORDINATING=1, with an address prefix only, which also drops inherited values of both.
+// plan.AgentCrunch sets TERN_KATA_CRUNCH to the run it leads and TERN_KATA_BIN to this tern-kata binary; inherited values of both
+// are always dropped, so an agent started from a lead's shell is not taken for a lead.
 // plan.AgentPromptFile sets ompext.PromptFileEnv; an inherited value is always dropped, so only the wrapper's own block names one.
 // OSC7577_TOKEN is always dropped (run already takes it out of this process, through resume.New): without it omp reports no OSC 7577
 // resume of its own, and Tern's restore of the Pane's command line, which runs the wrapper again, brings the agent back through the
@@ -80,7 +82,7 @@ func launchEnvWith(plan LaunchPlan, environ []string, kataVersion func() string)
 // compiled omp found on PATH). An omp run as a script reports `bun .../cli.ts --restore`, which Tern runs itself, hook or not:
 // without the wrapper, and continuing an interrupted turn.
 func agentEnv(environ []string, plan LaunchPlan, caseInsensitive bool) []string {
-	dropped := []string{"KATA_REF", "KATA_INBOX_USER", "KATA_TEAMMATE", "TERN_KATA_MESSAGE_FROM", "TERN_KATA_VERIFIED_SENDERS", ompext.PromptFileEnv, "OSC7577_TOKEN"}
+	dropped := []string{"KATA_REF", "KATA_INBOX_USER", "KATA_TEAMMATE", "TERN_KATA_MESSAGE_FROM", "TERN_KATA_VERIFIED_SENDERS", ompext.PromptFileEnv, "OSC7577_TOKEN", "TERN_KATA_CRUNCH", "TERN_KATA_BIN"}
 	if plan.Actor != "" {
 		dropped = append(dropped, "KATA_AUTHOR")
 	}
@@ -95,6 +97,9 @@ func agentEnv(environ []string, plan LaunchPlan, caseInsensitive bool) []string 
 	}
 	if plan.AgentRef != "" {
 		env = append(env, "KATA_REF="+plan.AgentRef)
+	}
+	if plan.AgentCrunch != "" {
+		env = append(env, "TERN_KATA_CRUNCH="+plan.AgentCrunch, "TERN_KATA_BIN="+resumeProgram())
 	}
 	if plan.AgentPromptFile != "" {
 		env = append(env, ompext.PromptFileEnv+"="+plan.AgentPromptFile)

@@ -22,6 +22,8 @@ type AgentMessaging struct {
 	// itself. The wrapper turns them into TERN_KATA_COORDINATOR and TERN_KATA_COORDINATING=1, which the extension reads.
 	Coordinator  string
 	Coordinating bool
+	// CrunchRun is the Issue uid of the Crunch run the agent leads, "" for every other agent. It needs no address.
+	CrunchRun string
 }
 
 // AgentAddress is the Agent address of the agent in block whose address prefix is prefix: the one spelling the Pane records and
