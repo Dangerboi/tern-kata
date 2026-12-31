@@ -168,10 +168,11 @@ func reason(err error) string {
 // errUndeliverable is a message no command line can carry, so no retry will hand it over.
 var errUndeliverable = errors.New("codex cannot be handed this message")
 
-// queue hands Codex one message. It is one argument of its own, never a shell's to read. The command outlives ctx: Codex may
-// have stored the message already, and a cancelled command would queue it again on the next run.
+// queue hands Codex one message. It is one argument of its own, never a shell's to read. The command outlives ctx, and a
+// terminal's Ctrl+C does not reach it: Codex may have stored the message already, and a command cut short would leave it to be
+// queued again on the next run.
 func (a Agent) queue(ctx context.Context, thread, text string) error {
-	_, err := a.run(context.WithoutCancel(ctx), a.Program, "queue", "--thread="+thread, "--message="+text)
+	_, err := a.output(context.WithoutCancel(ctx), ownGroup(), a.Program, "queue", "--thread="+thread, "--message="+text)
 	if errors.Is(err, syscall.E2BIG) || errors.Is(err, syscall.EINVAL) {
 		return errUndeliverable
 	}
@@ -180,10 +181,15 @@ func (a Agent) queue(ctx context.Context, thread, text string) error {
 
 // run runs one command of at most commandLimit with the agent's environment and returns its output.
 func (a Agent) run(ctx context.Context, name string, args ...string) (string, error) {
+	return a.output(ctx, nil, name, args...)
+}
+
+func (a Agent) output(ctx context.Context, attr *syscall.SysProcAttr, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = a.Env
+	cmd.SysProcAttr = attr
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	return string(out), err
