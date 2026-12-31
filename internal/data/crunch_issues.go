@@ -87,13 +87,13 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 				candidates[i].Unmerged = append(candidates[i].Unmerged, blocker.Ref)
 			}
 			if err != nil {
-				candidates[i].Unchecked = "`gh` cannot tell whether " + blocker.Ref + " is merged: " + model.Reason(err)
+				candidates[i].CannotCheck(blocker.Ref, "`gh` cannot tell whether it is: "+model.Reason(err))
 			}
 		}
 		for _, child := range children[candidates[i].UID] {
 			has, err := g.crunchHasCode(ctx, run, child)
 			if err != nil {
-				candidates[i].Unchecked = "`gh` cannot tell whether " + child.Ref + " is merged: " + model.Reason(err)
+				candidates[i].CannotCheck(child.Ref, "`gh` cannot tell whether it is: "+model.Reason(err))
 			}
 			if !has {
 				candidates[i].UnmergedChildren = append(candidates[i].UnmergedChildren, child.Ref)

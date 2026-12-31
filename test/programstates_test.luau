@@ -89,56 +89,124 @@ test("an exit no subscription saw is read from the pane, and a window opened aft
     same(relayed(watch, {}, {{pane = 8, line = line("pi"), exited = false}}), "8:")
 end)
 
-test("an agent typed into a shell is gone once its line ended, not while suspended", function()
-    local claude = line("claude")
-    local function ended(status: number, program: string?, last: string?): boolean
-        local _, gone = programstates.line({program = program or "/bin/zsh", last = {line = last or claude, status = status}})
-        return gone
-    end
-    -- Quit, killed, terminated, crashed.
-    for _, status in {0, 1, 137, 143} do same(ended(status), true) end
-    for status = 145, 150 do same(ended(status), false) end
-    same(ended(0, "/usr/bin/fish"), false)
-    same(ended(137, "/usr/bin/fish"), true)
-    -- A tmux or a wrapper script at the prompt says nothing of the agent inside.
-    same(ended(0, nil, "tmux attach"), false)
-    local typed, gone = programstates.line({running = {line = claude}, last = {line = claude, status = 137}})
-    same(typed, claude)
-    same(gone, false)
+local claude = line("claude")
 
+-- A watch and a zsh pane 4 of it: `run` and `done` are the shell's events, `look` what a relay then reads of the pane.
+local function shell(program: string?)
     local watch = programstates.watch()
-    status(watch, 4, "working")
-    local said, exited = programstates.line({last = {line = claude, status = 137}})
-    same(relayed(watch, {}, {{pane = 4, line = said, exited = exited}}), "4:exited")
-end)
-
-test("an agent gone from its shell stays exited until an agent's line runs there again", function()
-    local claude, codex = line("claude"), line("codex")
-    local watch = programstates.watch()
-    local function pane(info: any): string
-        info.pane, info.program = 4, "/bin/zsh"
+    local zsh = program or "/bin/zsh"
+    local running: string? = nil
+    local last: any = nil
+    local function look(): string
+        local info = {pane = 4, program = zsh, running = if running then {line = running} else nil, last = last}
         return relayed(watch, {}, {programstates.pane(watch, info)})
     end
-    status(watch, 4, "working")
-    same(programstates.finished(watch, 4, "/bin/zsh", claude, 137), true)
-    same(pane({last = {line = claude, status = 137}}), "4:exited")
-    same(pane({running = {line = "ls"}, last = {line = claude, status = 137}}), "4:exited")
-    same(programstates.finished(watch, 4, "/bin/zsh", "ls", 0), false)
-    same(pane({last = {line = "ls", status = 0}}), "4:exited")
-    -- The next agent's line is unknown until its program reports, and its suspend is no exit.
-    programstates.started(watch, 4, codex)
-    same(pane({running = {line = codex}}), "4:")
-    status(watch, 4, "idle")
-    same(pane({running = {line = codex}}), "4:")
-    same(programstates.finished(watch, 4, "/bin/zsh", codex, 148), false)
-    same(pane({last = {line = "ls", status = 0}}), "")
+    local function run(typed: string)
+        running = typed
+        programstates.started(watch, 4, typed)
+    end
+    local function done(status_: number): boolean
+        local typed = running :: string
+        running, last = nil, {line = typed, status = status_}
+        return programstates.finished(watch, 4, zsh, typed, status_)
+    end
+    return watch, run, done, look
+end
+
+test("a typed agent that was suspended keeps its state, and fg brings it back to be ended", function()
+    for _, fg in {"fg", "%", "%1", "fg 1", "fg %1"} do
+        local watch, run, done, look = shell()
+        run(claude)
+        status(watch, 4, "working")
+        same(done(148), false)
+        same(look(), "4:working")
+        run("ls")
+        same(look(), "4:working")
+        same(done(0), false)
+        same(look(), "4:working")
+        run(fg)
+        same(look(), "4:working")
+        same(done(148), false)
+        run(fg)
+        same(done(0), true)
+        same(look(), "4:ended")
+    end
 end)
 
-test("a line that starts the agent in the background has not ended it", function()
-    for _, typed in {line("claude") .. " &", line("claude") .. "&!"} do
-        local _, gone = programstates.line({program = "/bin/zsh", last = {line = typed, status = 0}})
-        same(gone, false)
+test("fish and `&` set a line aside, any other end of it ends the agent", function()
+    local cases: { { any } } = {{"/bin/zsh", 0, "4:ended"}, {"/bin/zsh", 137, "4:ended"}, {"/bin/zsh", 145, "4:"},
+        {"/bin/zsh", 150, "4:"}, {"/usr/bin/fish", 0, "4:"}, {"/usr/bin/fish", 137, "4:ended"}}
+    for _, c in cases do
+        local _, run, done, look = shell(c[1])
+        run(claude)
+        done(c[2])
+        same(look(), c[3])
     end
+    for _, typed in {claude .. " &", claude .. "&!"} do
+        local _, run, done = shell()
+        run(typed)
+        same(done(0), false)
+    end
+    -- A tmux or a wrapper script at the prompt says nothing of the agent inside.
+    local _, run, done, look = shell()
+    run("tmux attach")
+    same(done(0), false)
+    same(look(), "")
+end)
+
+test("an ended agent stays ended until a line runs it again, whatever that line is", function()
+    local codex = line("codex")
+    local watch, run, done, look = shell()
+    run(claude)
+    status(watch, 4, "working")
+    same(done(137), true)
+    run("ls")
+    same(look(), "4:ended")
+    same(done(0), false)
+    -- A late word about the dead one, with no line running.
+    status(watch, 4, "idle")
+    same(look(), "4:ended")
+    -- A script, an alias or `!!` that started it again: the daemon speaks while the line runs.
+    run("./again.sh")
+    same(look(), "4:ended")
+    status(watch, 4, "working")
+    same(look(), "4:working")
+    same(done(0), true)
+    -- The next agent's line is unknown until its program reports.
+    run(codex)
+    same(look(), "4:")
+    status(watch, 4, "idle")
+    same(look(), "4:")
+    done(137)
+    status(watch, 4, "working")
+    same(look(), "4:ended")
+end)
+
+test("a word with no line running is about the dead one, one while a line runs brings the agent back though unchanged", function()
+    local watch, run, done, look = shell("/usr/bin/fish")
+    run(claude)
+    status(watch, 4, "working")
+    done(137)
+    run("ls")
+    done(0)
+    status(watch, 4, "idle")
+    same(look(), "4:ended")
+    run("again")
+    same((status(watch, 4, "idle")), 4)
+    same(look(), "4:idle")
+end)
+
+test("a window opened later reads the end from the pane, and a stale last line does not undo a start", function()
+    local watch = programstates.watch()
+    local ended = {line = claude, status = 137}
+    same(programstates.pane(watch, {pane = 4, program = "/bin/zsh", last = ended}).ended, true)
+    programstates.started(watch, 4, "fg")
+    programstates.started(watch, 4, line("pi"))
+    same(programstates.pane(watch, {pane = 4, program = "/bin/zsh", last = ended}).ended, false)
+    -- A block's own program that exited is no guess.
+    local exited = programstates.pane(watch, {pane = 5, exited = 1, last = ended})
+    same(exited.exited, true)
+    same(exited.ended, nil)
 end)
 
 test("an agent that never reported stays unknown after a new subscription", function()

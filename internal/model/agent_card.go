@@ -449,7 +449,7 @@ func (m Model) agentCardNotice(action Action, reason string) string {
 // AgentCardStateWords is the state word of an agent's row on the card: what the relay last said of it, in the words a person
 // uses. An agent the relay has not listed reads "running", the one thing known of it.
 func AgentCardStateWords(state AgentStateWord) string {
-	switch state {
+	switch state.Shown() {
 	case AgentWorking:
 		return "working"
 	case AgentWaitingInput:

@@ -42,6 +42,9 @@ func (a Agent) waitsInQueue(ctx context.Context, thread, text string) bool {
 	}
 	// An app-server that goes on past its closed stdin is killed, not waited for.
 	defer func() { _ = in.Close(); cancel(); _ = cmd.Wait() }()
+	// The kill reaches only the program started: a launcher's child (npm's codex is one) holds the output open, so the read ends
+	// with the pipes, which also ends that child's input.
+	defer context.AfterFunc(ctx, func() { _ = in.Close(); _ = out.Close() })()
 	id, _ := json.Marshal(thread)
 	if _, err := io.WriteString(in, `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tern-kata","version":"1"},"capabilities":{"experimentalApi":true}}}
 {"method":"initialized"}

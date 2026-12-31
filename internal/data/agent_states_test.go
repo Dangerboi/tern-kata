@@ -184,9 +184,9 @@ func TestAgentStatesAskTheDaemonNothingForOmpAlone(t *testing.T) {
 }
 
 // An agent typed into a shell that was killed has no exit in `tern ls`, and the daemon goes on saying its last word.
-func TestAShellTypedAgentAWindowSawExitStaysExitedUntilItsLineRunsAgain(t *testing.T) {
+func TestAShellTypedAgentAWindowSawEndStaysEndedUntilItsLineRunsAgain(t *testing.T) {
 	g, dirs := agentGateway(t)
-	ternScript(g, map[string]func() ([]byte, error){"ls --json": ternOut(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":1,"command":null}]}]}]}`)})
+	ternScript(g, map[string]func() ([]byte, error){"ls --json": ternOut(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":1}]}]}]}`)})
 	prompt := filepath.Join(t.TempDir(), "prompt-a.md")
 	putAgents(t, filepath.Join(dirs.State, AgentsFile), model.AgentEntry{Block: "1", Program: program.Claude, PromptFile: prompt})
 	if err := os.WriteFile(prompt+AgentRunSuffix, nil, 0o600); err != nil {
@@ -195,11 +195,11 @@ func TestAShellTypedAgentAWindowSawExitStaysExitedUntilItsLineRunsAgain(t *testi
 	if err := os.Chtimes(prompt+AgentRunSuffix, time.Time{}, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if r := as[model.AgentStatesSaved](t, run(t, g, model.SaveAgentStates{States: []model.AgentState{{Block: "1", State: model.AgentExited}}})); r.Err != nil {
+	if r := as[model.AgentStatesSaved](t, run(t, g, model.SaveAgentStates{States: []model.AgentState{{Block: "1", State: model.AgentEnded}}})); r.Err != nil {
 		t.Fatal(r.Err)
 	}
 	answerStates(t, `{"event":"status_changed","pane":1,"state":"working"}`+"\n", nil)
-	if got := stateOf(t, g); got != "1=exited" {
+	if got := stateOf(t, g); got != "1=ended" {
 		t.Fatalf("states %q", got)
 	}
 	if err := os.Chtimes(prompt+AgentRunSuffix, time.Time{}, time.Now().Add(time.Hour)); err != nil {

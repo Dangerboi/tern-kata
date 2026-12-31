@@ -542,8 +542,8 @@ type CrunchCandidate struct {
 	Unmerged []string
 	// UnmergedChildren are the refs of its children closed as done whose finished work is not merged.
 	UnmergedChildren []string
-	// Unchecked says why one of the two could not be checked, "" when all were.
-	Unchecked string
+	// Unchecked says, by ref, why one of the two could not be checked.
+	Unchecked map[string]string
 	// RunIssue marks a Crunch run's own Issue, Plan one the todo mirror made, InTeam a child of a parent with a Team here.
 	RunIssue bool
 	Plan     bool

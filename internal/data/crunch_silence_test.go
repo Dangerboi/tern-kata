@@ -294,7 +294,41 @@ func TestACrunchDependentSaysWhyABlockerOfAnotherProjectCannotBeChecked(t *testi
 			why = w.Why
 		}
 	}
-	if !strings.Contains(why, "to be merged (`gh` cannot tell whether other#") || !strings.Contains(why, "gh auth login") {
+	if !strings.Contains(why, "to be merged (`gh` cannot tell whether it is: ") || !strings.Contains(why, "gh auth login") {
 		t.Errorf("why %q, plan %+v", why, plan)
+	}
+}
+
+// The note of a silent lead outlives a sleep; a wait the lead begins while the end is under way takes it back.
+func TestACrunchWaitBegunWhileAStoppedRunEndsKeepsIt(t *testing.T) {
+	h := newDriveHost(t)
+	uid := h.issue("Read", 1)
+	h.begin()
+	h.take(uid, model.CrunchBegin{})
+	h.agentDrops(uid, "crunch-read")
+	h.drive(h.gateway)
+	h.edit(func(r *model.CrunchRun) error {
+		if err := r.Stop(); err != nil {
+			return err
+		}
+		r.Unheard = "It ran no command for 30 minutes after a message reached it."
+		return nil
+	})
+	// The wait arrives once the drive has read the record, while it asks about the run's own Issue.
+	own := "/issues/" + h.record().IssueUID
+	var once sync.Once
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, own) {
+			once.Do(func() {
+				h.edit(func(r *model.CrunchRun) error { r.Waits(h.clock(), true); return nil })
+			})
+		}
+		return false
+	}
+	h.kata.intercept.Store(&hook)
+	h.drive(h.gateway)
+	h.kata.intercept.Store(nil)
+	if h.ended() {
+		t.Fatal("ended while its lead waits on a form")
 	}
 }

@@ -131,7 +131,7 @@ func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, se
 			} else if a.DaemonUID != "" {
 				daemon = model.DaemonLabel(a.DaemonName)
 			}
-			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.IssueRef, dash(a.Teammate), dash(host), dash(daemon), dash(string(a.State)), dash(a.Address), dash(a.Branch))
+			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.IssueRef, dash(a.Teammate), dash(host), dash(daemon), dash(string(a.State.Shown())), dash(a.Address), dash(a.Branch))
 		}
 		if err := table.Flush(); err != nil {
 			return err
@@ -342,7 +342,11 @@ func writeSlot(plan LaunchPlan, workspace string, a model.IssueAgent, text strin
 		}
 		return fmt.Sprintf("%s on %s holds a message%s it has not cleared (%s); nothing was written there. To clear it: kata notify %s --to %s --clear", a.Address, place, by, sent.Unread, a.IssueRef, a.Address), false
 	}
-	return fmt.Sprintf("Sent the message to %s on %s.", a.Address, place), true
+	said := fmt.Sprintf("Sent the message to %s on %s.", a.Address, place)
+	if a.State == model.AgentEnded {
+		said += model.LooksExitedNote
+	}
+	return said, true
 }
 
 func hostName(a model.IssueAgent) string {

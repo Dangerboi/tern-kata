@@ -311,6 +311,8 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 		how.withoutLead, how.heard = true, &seen
 		if pause == model.CrunchPauseLeadSilent {
 			how.silent = began
+		} else {
+			how.kept = unheard
 		}
 	default:
 		if unheard != "" && run.Unheard != unheard {
@@ -778,6 +780,8 @@ type crunchEnd struct {
 	// silent is as of when it was judged silent rather than out of reach, zero if it was not: a wait it has begun since keeps
 	// the run too.
 	silent time.Time
+	// kept is the silence or failed message a stopping run had recorded, which a wait begun since may take back.
+	kept string
 	// holdUntold keeps the run while its lead has not been told to stop a subagent. The lead's own `next` tells it as it ends.
 	holdUntold bool
 }
@@ -820,7 +824,8 @@ func (g *Gateway) endCrunch(ctx context.Context, uid string, how crunchEnd) (sum
 	run, err = UpdateCrunchRun(path, uid, func(r *model.CrunchRun) error {
 		if r.EndingAt != nil && !crunchAged(now, *r.EndingAt, model.TeamPendingMaxAge) || !crunchSame(*r, planned) || crunchBusy(*r) ||
 			crunchMergeUnderWay(*r, now) || how.heard != nil && !crunchLeadSeen(*r).Equal(*how.heard) ||
-			!how.silent.IsZero() && !r.LeadSilent(how.silent, crunchLeadPatience) {
+			!how.silent.IsZero() && !r.LeadSilent(how.silent, crunchLeadPatience) ||
+			how.kept != "" && r.Unheard != how.kept {
 			return errCrunchUnchanged
 		}
 		// No start begins while the claim is fresh.

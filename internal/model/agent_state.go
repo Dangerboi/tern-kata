@@ -9,6 +9,10 @@ const (
 	AgentWorking      AgentStateWord = "working"
 	AgentWaitingInput AgentStateWord = "waiting_input"
 	AgentExited       AgentStateWord = "exited"
+	// AgentEnded is an agent typed into a shell that the window takes to be gone, by what the shell ran. A guess: it is shown
+	// as exited (Shown) and nothing is cleared, removed or refused for it, which only AgentExited, the word of a block's own
+	// program, does.
+	AgentEnded AgentStateWord = "ended"
 )
 
 // AgentSeen says whether a relayed agent's tab is in the hidden session: a window half that does not say (an older one, or one
@@ -32,6 +36,25 @@ type AgentState struct {
 	LastMessage string
 	Command     string
 	Hidden      AgentSeen
+}
+
+// Shown is the word a state is shown as: a guessed end reads as an exit.
+func (s AgentStateWord) Shown() AgentStateWord {
+	if s == AgentEnded {
+		return AgentExited
+	}
+	return s
+}
+
+// liveness ranks what two panes of one relay say of one agent: a guessed end, then the block's own exit, then a living word.
+func (s AgentStateWord) liveness() int {
+	switch s {
+	case AgentEnded:
+		return 0
+	case AgentExited:
+		return 1
+	}
+	return 2
 }
 
 // AgentStatesMsg carries one window half's latest list of the agent blocks it sees in the session, kata Panes included. Several
@@ -87,7 +110,10 @@ func (r AgentStatesRelay) apply(msg AgentStatesMsg, mapped func(block string) bo
 			next = append(next, s)
 			r.Changes = append(r.Changes, AgentChange{Block: s.Block, To: s.State})
 		default:
-			if s.State == "" && next[i].State != AgentExited {
+			// No word keeps the last state, unless that was an end: the agent run again has not exited. A guess does not replace the
+			// block's own exit.
+			if s.State == "" && next[i].State != AgentExited && next[i].State != AgentEnded ||
+				s.State == AgentEnded && next[i].State == AgentExited {
 				s.State = next[i].State
 			}
 			if next[i].State != s.State {

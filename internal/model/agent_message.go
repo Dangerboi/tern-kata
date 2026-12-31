@@ -378,6 +378,9 @@ func sendAgentMessage(m Model, replacing string) (Model, []Cmd) {
 	return m, []Cmd{SendAgentMessage{Connection: m.Connection, Workspace: m.Workspace, ProjectID: f.ProjectID, UID: f.IssueUID, Actor: m.MessageActor(), Address: f.Address, Message: text, Replacing: replacing, Re: f.Re}}
 }
 
+// LooksExitedNote follows the word that a message was sent to an agent whose end is only guessed (AgentEnded).
+const LooksExitedNote = " It looks exited and gets the message when it runs again."
+
 // agentMessageSent applies kata's answer: a failure stays on the card, an unread message held at the address asks before replacing
 // it, and a written message closes the card with a Notice.
 func agentMessageSent(m Model, msg AgentMessageSent) (Model, []Cmd) {
@@ -396,7 +399,13 @@ func agentMessageSent(m Model, msg AgentMessageSent) (Model, []Cmd) {
 	case msg.Held != "":
 		f.Held, f.Unread, f.UnreadFrom = msg.Held, msg.Unread, msg.UnreadFrom
 	default:
-		m = m.say(fmt.Sprintf("Sent the message to %s on %s.", f.Agent, m.RefOf(f.IssueRef)))
+		said := fmt.Sprintf("Sent the message to %s on %s.", f.Agent, m.RefOf(f.IssueRef))
+		if slices.ContainsFunc(m.AgentMapping, func(e AgentEntry) bool {
+			return e.Address == f.Address && agentWithState(e, m.Agents.States).State == AgentEnded
+		}) {
+			said += LooksExitedNote
+		}
+		m = m.say(said)
 		m.AgentMessage = AgentMessageState{}
 	}
 	return m, nil

@@ -1053,7 +1053,7 @@ end)
 tern.on("command_finished", function(ev: CommandFinishedEvent, cx: WindowCx)
     local info = cx.session:pane(ev.pane)
     local program = if info ~= nil then info.program else nil
-    if programstates.finished(programWatch, ev.pane, program, ev.line, ev.status) then unsent[ev.pane] = {new = "exited"} end
+    if programstates.finished(programWatch, ev.pane, program, ev.line, ev.status) then unsent[ev.pane] = {new = "ended"} end
     if next(unsent) ~= nil or programstates.covers(ev.line) then sendStatesSoon() end
 end)
 

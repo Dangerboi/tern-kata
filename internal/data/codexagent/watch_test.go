@@ -398,13 +398,15 @@ printf '%s\n' "$3" >>queued
 	}
 }
 
-// An app-server that says nothing holds the watch for the queue's own limit, not a command's.
+// An app-server that says nothing holds the watch for the queue's own limit, not a command's, also when the program started
+// is a launcher whose child holds the output.
 func TestASilentAppServerIsGivenUp(t *testing.T) {
 	old := queueReadLimit
 	queueReadLimit = 200 * time.Millisecond
 	t.Cleanup(func() { queueReadLimit = old })
 	s := newStandIn(t, `exit 0
-`, `exec sleep 60
+`, `sleep 8
+true
 `)
 	start := time.Now()
 	if (Agent{Program: s.codex, Env: os.Environ()}).waitsInQueue(t.Context(), "t1", "there") {

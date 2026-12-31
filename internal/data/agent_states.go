@@ -181,11 +181,8 @@ func (g *Gateway) agentStates(ctx context.Context, agentsFile string, entries []
 		return states, nil //nolint:nilerr // the saved states stand while Tern cannot list its windows
 	}
 	said, failed := daemonStates(ctx, listings, entries)
-	held, exited, asleep, typed := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	held, exited, asleep := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, l := range listings {
-		for _, b := range l.typed {
-			typed[b] = true
-		}
 		for _, b := range l.parked {
 			held[b] = true
 		}
@@ -215,14 +212,14 @@ func (g *Gateway) agentStates(ctx context.Context, agentsFile string, entries []
 		switch {
 		case exited[e.Block]:
 			state = model.AgentExited
-		case saved == model.AgentExited && typed[e.Block] && !startedSince(e.PromptFile, filepath.Join(filepath.Dir(agentsFile), AgentStatesFile)):
+		case saved == model.AgentEnded && !startedSince(e.PromptFile, filepath.Join(filepath.Dir(agentsFile), AgentStatesFile)):
 			// The window saw its line end in a shell that stays; the daemon still says its last word.
 			continue
 		case heard && (!word.bare || saved != ""):
 			state = word.state
 		case heard:
 			continue
-		case held[e.Block] && (saved == model.AgentExited || asleep[e.Block]):
+		case held[e.Block] && (saved.Shown() == model.AgentExited || asleep[e.Block]):
 			// It was run again, or sleeps: neither exit nor state is left over.
 		case !held[e.Block] && saved != model.AgentExited && !failed:
 			// Its block is gone.

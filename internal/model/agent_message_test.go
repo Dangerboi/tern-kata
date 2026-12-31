@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -63,6 +64,61 @@ func TestAnExitedAgentRunAgainIsPublishedAgain(t *testing.T) {
 	_, cmds = model.Update(m, model.AgentRecordPublished{Entry: entry})
 	if got, want := addressClears(cmds), []model.Cmd{clearAddress("u1", 3, "11", "dana/omp-11")}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("a second exit cleared %v", got)
+	}
+}
+
+// An end guessed from a shell pane is shown and nothing more; the block's own exit clears and refuses, and a living or really
+// exited entry of the same prompt file wins over the guess.
+func TestAGuessedEndClearsNothingAndRefusesNoMessage(t *testing.T) {
+	m, _ := relay(t, addressPane(), st("11", "working", ""))
+	m, cmds := relay(t, m, st("11", "ended", ""))
+	if got := addressClears(cmds); len(got) != 0 {
+		t.Fatalf("a guess cleared %v", got)
+	}
+	for _, c := range attentionWrites(cmds) {
+		if _, raised := c.(model.RaiseAgentAttention); raised {
+			t.Fatalf("a guess raised %v", c)
+		}
+	}
+	rows := m.IssueAgents("u1")
+	if len(rows) == 0 || model.AgentStateLabel(rows[0].State) != "exited" || model.AgentCardStateWords(rows[0].State) != "exited" {
+		t.Fatalf("shown as %+v", rows)
+	}
+	if !slices.ContainsFunc(model.RunningAgents(m.AgentMapping, m.Agents.States), func(a model.IssueAgent) bool { return a.Block == "11" }) {
+		t.Fatal("`message` does not find an agent that only looks exited")
+	}
+	sending := m
+	sending.AgentMessage = model.AgentMessageState{Open: true, Sending: true, IssueUID: "u1", Agent: "omp", Address: "dana/omp-11"}
+	if sent, _ := model.Update(sending, model.AgentMessageSent{UID: "u1"}); !strings.HasSuffix(sent.Notice, model.LooksExitedNote) {
+		t.Errorf("the sender reads %q", sent.Notice)
+	}
+	// No word is a run again, which has not exited.
+	again, _ := relay(t, m, st("11", "", ""))
+	if got := again.IssueAgents("u1")[0].State; got != "" {
+		t.Fatalf("run again reads %q", got)
+	}
+	// In one relay, the guess beside the block's own exit, and a living word beside that.
+	for _, c := range []struct {
+		states []model.AgentState
+		want   model.AgentStateWord
+	}{
+		{[]model.AgentState{st("11", "exited", ""), st("11", "ended", "")}, model.AgentExited},
+		{[]model.AgentState{st("11", "ended", ""), st("11", "exited", "")}, model.AgentExited},
+		{[]model.AgentState{st("11", "working", ""), st("11", "exited", "")}, model.AgentWorking},
+	} {
+		got, _ := relay(t, m, c.states...)
+		if state := got.IssueAgents("u1")[0].State; state != c.want {
+			t.Errorf("%v reads %q, want %q", c.states, state, c.want)
+		}
+	}
+	m, cmds = relay(t, m, st("11", "exited", ""))
+	if got := addressClears(cmds); len(got) != 1 {
+		t.Fatalf("the block's own exit cleared %v", got)
+	}
+	// The guess does not take back the block's own exit.
+	m, _ = relay(t, m, st("11", "ended", ""))
+	if got := m.IssueAgents("u1")[0].State; got != model.AgentExited {
+		t.Fatalf("reads %q after a guess", got)
 	}
 }
 

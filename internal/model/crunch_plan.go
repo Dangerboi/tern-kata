@@ -377,11 +377,19 @@ func endedBlockerWhy(entry *CrunchIssue) string {
 	return "waits for " + entry.Ref
 }
 
+// CannotCheck records why ref, one the Issue may wait for, could not be checked.
+func (c *CrunchCandidate) CannotCheck(ref, why string) {
+	if c.Unchecked == nil {
+		c.Unchecked = map[string]string{}
+	}
+	c.Unchecked[ref] = why
+}
+
 // unmergedWhy says that the Issue waits for ref to be merged, and why that could not be checked if it could not.
 func (c CrunchCandidate) unmergedWhy(ref string) string {
 	why := "waits for " + ref + " to be merged"
-	if c.Unchecked != "" {
-		why += " (" + c.Unchecked + ")"
+	if unchecked := c.Unchecked[ref]; unchecked != "" {
+		why += " (" + unchecked + ")"
 	}
 	return why
 }

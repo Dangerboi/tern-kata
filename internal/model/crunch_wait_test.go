@@ -158,3 +158,14 @@ func TestACrunchLeadsSilenceTimesStartOverAfterAGapBetweenDrives(t *testing.T) {
 		t.Errorf("told %v, unsent %v, waiting since %v", run.ToldAt, run.UnsentSince, run.LeadWait.Since)
 	}
 }
+
+func TestACrunchWaitForABlockerGivesOnlyThatBlockersReason(t *testing.T) {
+	c := CrunchCandidate{Unmerged: []string{"demo#a", "other#b"}}
+	c.CannotCheck("other#b", "`gh` cannot tell whether it is: not logged in")
+	if got := c.unmergedWhy("demo#a"); got != "waits for demo#a to be merged" {
+		t.Errorf("why %q", got)
+	}
+	if got, want := c.unmergedWhy("other#b"), "waits for other#b to be merged (`gh` cannot tell whether it is: not logged in)"; got != want {
+		t.Errorf("why %q, want %q", got, want)
+	}
+}
