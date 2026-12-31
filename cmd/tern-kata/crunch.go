@@ -279,7 +279,7 @@ func setCrunchState(stop bool, run model.CrunchRun, workspace string, send func(
 			line = fmt.Sprintf("Crunch on %s is stopping: its lead is gone. It waits for the agents still at work, then ends, handing you the Issues that have work in them and releasing the others.", run.IssueRef)
 		}
 	default:
-		line = fmt.Sprintf("Crunch on %s is stopping: it starts nothing more and ends once the Issues being worked are finished and its lead has accepted every closed one. Closing the lead's terminal ends it without them.", run.IssueRef)
+		line = fmt.Sprintf("Crunch on %s is stopping: it starts nothing more and ends once the Issues being worked are finished and its lead has accepted every closed one. Without its lead it ends shortly: close the lead's terminal if you do not want to wait.", run.IssueRef)
 		if run.Flags.FullAgents {
 			line += " Agents still at work are waited for."
 		}

@@ -84,6 +84,11 @@ func TestALineWhoseProgramWasNotFoundSendsItsTaskAtTheNextRun(t *testing.T) {
 func TestARestartOfACommandThatPicksItsSessionContinuesNoNewestOne(t *testing.T) {
 	for name, c := range map[string]struct{ start, later []string }{
 		"claude -c":       {[]string{"claude", "-c", "--fork-session", "-v"}, []string{"claude", "-v"}},
+		"claude fork":     {[]string{"claude", "--resume", "abc", "--fork-session"}, []string{"claude", "--resume", "abc", "--fork-session"}},
+		"claude fork=":    {[]string{"claude", "--resume=abc", "--fork-session"}, []string{"claude", "--resume=abc", "--fork-session"}},
+		"claude -r fork":  {[]string{"claude", "-rabc", "--fork-session"}, []string{"claude", "-rabc", "--fork-session"}},
+		"claude pr fork":  {[]string{"claude", "--from-pr", "123", "--fork-session"}, []string{"claude", "--from-pr", "123", "--fork-session"}},
+		"claude -c named": {[]string{"claude", "-c", "--resume", "abc", "--fork-session"}, []string{"claude", "--resume", "abc", "--fork-session"}},
 		"claude given id": {[]string{"claude", "--session-id=abc"}, []string{"claude"}},
 		"pi -c":           {[]string{"pi", "-c", "-e", "ext.ts"}, []string{"pi", "-e", "ext.ts"}},
 		"codex resume":    {[]string{"codex", "resume", "--last"}, []string{"codex", "resume"}},

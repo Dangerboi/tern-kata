@@ -602,9 +602,9 @@ func (r *CrunchRun) untryLast(n int) {
 }
 
 // PauseFor pauses a running run. It reports false, and changes nothing, on a run that is paused already or stopping, so the first
-// reason stays.
+// reason stays. Only the pause for a silent lead gives way: it lifts with the lead's next command, and any other reason must outlast that.
 func (r *CrunchRun) PauseFor(why CrunchPause, note string) bool {
-	if r.State != CrunchRunning {
+	if r.State != CrunchRunning && !(r.State == CrunchPaused && r.Pause == CrunchPauseLeadSilent && why != CrunchPauseLeadSilent) {
 		return false
 	}
 	r.State, r.Pause, r.PauseNote = CrunchPaused, why, note

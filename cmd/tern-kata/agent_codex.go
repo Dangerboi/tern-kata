@@ -41,10 +41,18 @@ func runCodex(plan LaunchPlan, environ []string, promptFile string) error {
 		return subcommandError{err}
 	}
 	plan.found()
+	gone := make(chan struct{})
+	forwarded := make(chan struct{})
 	go func() {
-		for sig := range signals {
-			if sig == syscall.SIGTERM || sig == syscall.SIGHUP {
-				_ = cmd.Process.Signal(sig)
+		defer close(forwarded)
+		for {
+			select {
+			case sig := <-signals:
+				if sig == syscall.SIGTERM || sig == syscall.SIGHUP {
+					_ = cmd.Process.Signal(sig)
+				}
+			case <-gone:
+				return
 			}
 		}
 	}()
@@ -57,11 +65,18 @@ func runCodex(plan LaunchPlan, environ []string, promptFile string) error {
 		}
 	}()
 	err = cmd.Wait()
-	// With Codex gone nothing is left to hand a signal to: each does what it does to any command, so it ends the wait below.
-	signal.Reset(os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+	close(gone)
+	<-forwarded
 	cancel()
-	// A `codex queue` under way is waited for, so that what it stored is recorded; every command has its own time limit.
-	<-watched
+	// A `codex queue` under way is waited for, so that what it stored is recorded and not queued again; every command has its
+	// own time limit. With Codex gone a signal is the person ending the wrapper: the first still waits, the next one does what it
+	// does to any command.
+	select {
+	case <-watched:
+	case <-signals:
+		signal.Reset(os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+		<-watched
+	}
 	if cmd.ProcessState == nil {
 		return subcommandError{err}
 	}

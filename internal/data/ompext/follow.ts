@@ -640,9 +640,10 @@ export function createFollower(deps: FollowerDeps): Follower {
     attention.clear();
   }
 
-  // A new stream goes on from the last event that was handled, not the last one read from the old one, and nothing of it waits
-  // for a read begun before. What is known of the log is asked again, so that the events read once more are checked against the
-  // inbox.
+  // A new stream goes on from the last event that was handled, not the last one read from the old one, and its slot events wait
+  // for no read begun before. The blocker and child notices keep their one queue, so they stay in order behind a read under way,
+  // for at most its time limit. What is known of the log is asked again, so that the events read once more are checked against
+  // the inbox.
   function freshStream(): void {
     streams++;
     const [first] = unhandled;

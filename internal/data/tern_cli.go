@@ -104,6 +104,8 @@ type ternListing struct {
 	parked   []string
 	// exited are the listed blocks whose program ended while the block stayed open.
 	exited []string
+	// asleep are the listed blocks put to sleep (hibernated): no program of theirs runs.
+	asleep []string
 }
 
 func (l ternListing) holds(block string) bool {
@@ -123,8 +125,9 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window ...string) (ternListi
 		return ternListing{}, err
 	}
 	type block struct {
-		ID     json.Number `json:"id"`
-		Exited ternExit    `json:"exited"`
+		ID         json.Number `json:"id"`
+		Exited     ternExit    `json:"exited"`
+		Hibernated bool        `json:"hibernated"`
 	}
 	var ls struct {
 		Sessions []struct {
@@ -143,6 +146,9 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window ...string) (ternListi
 	park := func(blocks []block) {
 		for _, b := range blocks {
 			listing.parked = append(listing.parked, b.ID.String())
+			if b.Hibernated {
+				listing.asleep = append(listing.asleep, b.ID.String())
+			}
 			if b.Exited.is() {
 				listing.exited = append(listing.exited, b.ID.String())
 			}
@@ -153,6 +159,9 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window ...string) (ternListi
 		for _, t := range s.Tabs {
 			for _, b := range t.Blocks {
 				session.blocks = append(session.blocks, b.ID.String())
+				if b.Hibernated {
+					listing.asleep = append(listing.asleep, b.ID.String())
+				}
 				if b.Exited.is() {
 					listing.exited = append(listing.exited, b.ID.String())
 				}

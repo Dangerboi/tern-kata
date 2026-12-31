@@ -106,7 +106,8 @@ func (g *Gateway) newCrunchCall(ctx context.Context, cmd model.CrunchLeadCall) (
 	if err := c.update(func(r *model.CrunchRun) error {
 		// A worker's report says nothing about the lead.
 		if cmd.Worker == "" {
-			// The omp extension reports provider errors by itself, so they are no sign of the lead.
+			// The omp extension reports provider errors by itself, so they are no sign of the lead. The state it fetches after a
+			// compaction is one: only a lead at work compacts.
 			if cmd.Verb != model.CrunchLeadProviderError {
 				r.Heard(now)
 			}
