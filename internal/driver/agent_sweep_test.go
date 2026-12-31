@@ -9,7 +9,7 @@ import (
 
 func TestTheSweepWritesTheWrapUpOnceToEveryRunningAgentOnAnyIssue(t *testing.T) {
 	notOmp := broadcastAgent("p", "34")
-	notOmp.Address, notOmp.NoAddress = "", model.AgentNotOmp
+	notOmp.Address, notOmp.NoAddress = "", model.AgentNoMessages
 	other := broadcastAgent("c1", "37")
 	other.Address = "erin/omp-37"
 	s := broadcastPane(t, []model.AgentState{{Block: "35", State: model.AgentExited}},
@@ -67,7 +67,7 @@ func TestTheSweepWaitsForTheAgentMappingAndTheFirstRelay(t *testing.T) {
 
 func TestTheSweepSkipsAHeldAgentAndListsTheOnesItCannotReach(t *testing.T) {
 	notOmp := broadcastAgent("p", "34")
-	notOmp.Address, notOmp.NoAddress = "", model.AgentNotOmp
+	notOmp.Address, notOmp.NoAddress = "", model.AgentNoMessages
 	other := broadcastAgent("c1", "37")
 	other.Address = "erin/omp-37"
 	s := broadcastPane(t, nil, broadcastAgent("p", "31"), broadcastAgent("c1", "33"), notOmp, other)

@@ -1,0 +1,110 @@
+// tern-kata's extension for pi: tern-kata's omp extension (../ompext/tern-kata.ts) with what pi lacks filled in. pi runs on
+// Node, so kata is started through child_process. pi has no `aside` delivery and drops what it has queued when a person
+// presses Escape, so a message that arrives during a run is held here and handed over between two turns, after the running
+// tools are done.
+
+import { execFile, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+
+import { asRecord } from "../ompext/follow.ts";
+import { createExtension, promptFileFromArgv, type ExtensionApi, type KataIo } from "../ompext/tern-kata.ts";
+
+/** The custom message type of a delivery; pi shows it under this name and hands it to the model as the user's. */
+export const MESSAGE_TYPE = "tern-kata";
+
+type Handler = (event: unknown, ctx: PiContext) => void;
+
+interface PiContext {
+  /** Aborted once a person has pressed Escape in the current run. */
+  signal?: AbortSignal;
+}
+
+export interface PiApi {
+  on(event: string, handler: Handler): void;
+  sendMessage(message: { customType: string; content: string; display: boolean }, options: { triggerTurn: boolean; deliverAs: "steer" }): void;
+  events?: ExtensionApi["events"];
+}
+
+export const nodeKataIo: KataIo = {
+  spawn(args, cwd) {
+    const child = spawn("kata", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
+    const exited = Promise.withResolvers<number>();
+    child.on("error", () => exited.resolve(1));
+    child.on("close", (code) => exited.resolve(code ?? 1));
+    return { lines: createInterface({ input: child.stdout }), exited: exited.promise, kill: () => void child.kill() };
+  },
+  run(args, cwd) {
+    return this.exec(["kata", ...args], cwd, 0);
+  },
+  exec(argv, cwd, timeout) {
+    const done = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>();
+    execFile(argv[0], argv.slice(1), { cwd, timeout, killSignal: "SIGKILL", maxBuffer: 1 << 26 }, (error, stdout, stderr) => {
+      const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
+      done.resolve({ code, stdout, stderr });
+    });
+    return done.promise;
+  },
+};
+
+/**
+ * pi as tern-kata.ts wants it. A message goes to an idle pi at once and starts a turn. During a run it waits for the end of a
+ * turn, where pi reads its queue right away; a run a person aborted keeps it for the end of the next turn.
+ */
+export function adaptPi(pi: PiApi, startsWithPrompt: boolean): ExtensionApi {
+  const held: string[] = [];
+  // A pi that was started with a task is about to run: a turn started for a message now would make pi refuse the task.
+  let running = startsWithPrompt;
+
+  function flush(): void {
+    if (held.length === 0) return;
+    const content = held.splice(0).join("\n\n---\n\n");
+    pi.sendMessage({ customType: MESSAGE_TYPE, content, display: true }, { triggerTurn: true, deliverAs: "steer" });
+  }
+
+  pi.on("agent_start", () => {
+    running = true;
+  });
+  pi.on("turn_end", (event, ctx) => {
+    // A turn whose tools Escape ended still says it stopped to run them; only the signal tells.
+    const stop = asRecord(asRecord(event)?.message)?.stopReason;
+    if (!ctx.signal?.aborted && stop !== "aborted" && stop !== "error") flush();
+  });
+  pi.on("agent_settled", (event) => {
+    running = false;
+    if (asRecord(event)?.aborted === true || held.length === 0) return;
+    // The messages start a run; until pi says so, another must not start a second one.
+    running = true;
+    flush();
+  });
+
+  return {
+    on: (event, handler) => pi.on(event, handler),
+    events: pi.events,
+    sendUserMessage(text) {
+      held.push(text);
+      if (running) return;
+      running = true;
+      flush();
+    },
+  };
+}
+
+// Set once the extension has loaded in this process. pi may load it again for a new or resumed session, where the @prompt
+// word of the command line starts no run.
+const LOADED = Symbol.for("tern-kata.pi.loaded");
+
+/** Whether this load of the extension is followed by the run of the command line's prompt. */
+export function startsWithPrompt(argv: string[]): boolean {
+  const loaded = globalThis as { [LOADED]?: true };
+  const first = !loaded[LOADED];
+  loaded[LOADED] = true;
+  return first && promptFileFromArgv(argv) !== undefined;
+}
+
+export default function ternKataPi(pi: PiApi): void {
+  createExtension(process.env, nodeKataIo)(adaptPi(pi, startsWithPrompt(process.argv)));
+  // tern-kata.ts names the session to `kata close` as omp's; this one is pi's.
+  pi.on("session_start", () => {
+    if (process.env.KATA_TRANSCRIPT_AGENT !== undefined) process.env.KATA_TRANSCRIPT_AGENT = "pi";
+  });
+}

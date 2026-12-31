@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
@@ -62,6 +63,10 @@ type AgentEntry struct {
 	Open       bool `json:"open"`
 	// Placement is where the agent was started, split or tab; "" in an entry written before it was kept, which reads as a split.
 	Placement AgentPlacement `json:"placement,omitempty"`
+	// Program is the agent's program, "" for omp and in an entry written before it was kept; Runs reads it.
+	Program program.Program `json:"program,omitempty"`
+	// SessionID is the session the program was started with, "" when it chooses its own.
+	SessionID string `json:"session_id,omitempty"`
 	// Address is the agent's own Agent address, <actor>/<name>-<block>, when it loads tern-kata's omp extension, which delivers what
 	// is written to it; "" when it does not.
 	Address string `json:"address,omitempty"`
@@ -169,13 +174,28 @@ func (e AgentEntry) MessageFromActors() []string {
 	return strings.Split(e.MessageFrom, ",")
 }
 
-// AgentNoAddress is why an agent started without tern-kata's omp extension, so has no Agent address and no message reaches it.
+// AgentNoAddress is why an agent has no Agent address, so no message reaches it.
 type AgentNoAddress string
 
 const (
-	// AgentNotOmp is an agent whose agent.toml command is not omp: the extension is omp's.
-	AgentNotOmp AgentNoAddress = "not-omp"
+	// AgentNoMessages is an agent whose program took no messages when it started. The stored word dates from when only omp did.
+	AgentNoMessages AgentNoAddress = "not-omp"
 )
+
+// runs is the program of an agent from what its entry or record holds: program, else omp, unless no messages reach it, which
+// then is a program nobody named.
+func runs(p program.Program, noAddress AgentNoAddress) program.Program {
+	switch {
+	case p != "":
+		return p
+	case noAddress == AgentNoMessages:
+		return program.Other
+	}
+	return program.Omp
+}
+
+// Runs is the agent's program.
+func (e AgentEntry) Runs() program.Program { return runs(e.Program, e.NoAddress) }
 
 // StartAgent asks the gateway to start an interactive agent on an Issue. Workspace is the Pane's workspace when the Issue's
 // Project is the Binding and "" otherwise; the gateway picks the directory from it, agent.toml and worker.toml. Actor is the

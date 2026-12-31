@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // What the Agent card shows of each omp agent besides its relayed state comes from the agent's session file: its model, the tool
@@ -14,11 +16,14 @@ import (
 
 const AgentSessionEvery = 2 * time.Second
 
-// AgentSessionAsk names one agent whose session is to be read: its block and the prompt file the session path file sits beside.
-// Only omp agents are asked about; an agent the Pane did not start as omp has no session to read.
+// AgentSessionAsk names one agent whose session is to be read: its block, the prompt file the session path file sits beside, its
+// program (left out for omp) and the session id its start chose. Asked about are omp agents and those whose program shows a waiting question or
+// reports a provider error.
 type AgentSessionAsk struct {
 	Block      string
 	PromptFile string
+	Program    program.Program
+	SessionID  string
 }
 
 type ReadAgentSessions struct {
@@ -56,6 +61,12 @@ type AgentSessionFacts struct {
 	// card; ApprovalAsk names it by its tool alone, which is all kata gets. Both are "" when none waits.
 	Approval    string
 	ApprovalAsk string
+	// Program is set for an agent that is not omp, which has no session summary: only the three below.
+	Program program.Program
+	// Question is what the waiting agent asks, ProviderError the refusal it stopped on and Note what else its program says.
+	Question      string
+	ProviderError string
+	Note          string
 }
 
 type AgentSessionsRead struct {
@@ -83,13 +94,19 @@ func (m Model) AgentSessionFor(block string) (AgentSessionFacts, bool) {
 	return m.AgentSessions.Sessions[i], true
 }
 
-// askAgentSessions reads the sessions of the Agent card's omp agents now; it supersedes any read or pause out, and asks for
-// nothing when no agent is omp.
+// askAgentSessions reads the sessions of the Agent card's agents now; it supersedes any read or pause out, and asks for
+// nothing when no agent has anything to say.
 func askAgentSessions(m Model) (Model, []Cmd) {
 	var asks []AgentSessionAsk
 	for _, a := range m.AgentCardRows() {
-		if a.NoAddress != AgentNotOmp {
-			asks = append(asks, AgentSessionAsk{Block: a.Block, PromptFile: a.PromptFile})
+		// omp's facts come from its session file, so this asks for omp by name; the others answer for their abilities.
+		abilities := a.Runs().Abilities()
+		if a.Runs() == program.Omp || abilities.Has(program.ShowsQuestion) || abilities.Has(program.ReportsProviderError) {
+			ask := AgentSessionAsk{Block: a.Block, PromptFile: a.PromptFile}
+			if a.Runs() != program.Omp {
+				ask.Program, ask.SessionID = a.Runs(), a.SessionID
+			}
+			asks = append(asks, ask)
 		}
 	}
 	if len(asks) == 0 {

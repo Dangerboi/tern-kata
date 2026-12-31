@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // cardModel is a model with Issue "a" selected and the given agents mapped to it.
@@ -269,7 +270,7 @@ func TestIInterruptsTheSelectedAgentAndKeepsTheCardOpen(t *testing.T) {
 
 func TestInterruptIsRefusedWithAReasonWhereItCannotWork(t *testing.T) {
 	notOmp := openCard("open", st("11", model.AgentWorking, ""))
-	notOmp.AgentMapping[0].NoAddress = model.AgentNotOmp
+	notOmp.AgentMapping[0].NoAddress = model.AgentNoMessages
 	for name, tt := range map[string]struct {
 		m      model.Model
 		reason string
@@ -444,5 +445,37 @@ func TestTheShiftKeysHaveHelpTextInTheKeyTable(t *testing.T) {
 		if !ok || binding.Help != help {
 			t.Errorf("%s: %+v, %v", chord, binding, ok)
 		}
+	}
+}
+
+func TestTheCardSaysWhatAProgramCannotDoAndShowsAQuestionOnlyWhileItWaits(t *testing.T) {
+	facts := func(p program.Program, question string, state model.AgentStateWord) map[string]string {
+		m := cardModel(entry("a", "1", 1))
+		m, cmds := press(m, "w")
+		m, _ = model.Update(m, model.AgentSessionsRead{Request: sessionRead(t, cmds).Request, Sessions: []model.AgentSessionFacts{
+			{Block: "1", Program: p, Question: question},
+		}})
+		m, _ = relayed(m, model.AgentState{Block: "1", State: state})
+		shown := map[string]string{}
+		for _, f := range m.AgentCardFacts("1") {
+			shown[f.Label] = f.Text
+		}
+		return shown
+	}
+	if got := facts(program.Claude, "Tea?", model.AgentWaitingInput)["Waiting for"]; got != "Tea?" {
+		t.Errorf("waiting: %q", got)
+	}
+	if got, shown := facts(program.Claude, "Tea?", model.AgentWorking)["Waiting for"]; shown {
+		t.Errorf("working again: still %q", got)
+	}
+	if got := facts(program.Pi, "", model.AgentWaitingInput)["Waiting for"]; got != program.Pi.Missing(program.ShowsQuestion) {
+		t.Errorf("pi waiting: %q", got)
+	}
+	other := facts(program.Other, "", model.AgentWorking)
+	if other["Resume"] != program.Other.Missing(program.Resume) || other["Provider error"] != program.Other.Missing(program.ReportsProviderError) {
+		t.Errorf("an unknown program: %q", other)
+	}
+	if _, shown := other["Waiting for"]; shown {
+		t.Errorf("a working agent has no question to miss: %q", other)
 	}
 }

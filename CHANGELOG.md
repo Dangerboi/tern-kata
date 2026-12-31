@@ -16,6 +16,21 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - With `--pr`, the run pushes each finished branch and opens a pull request for it, in the upstream repository when you work in a fork. Needs a GitHub remote and a logged-in `gh`.
   - With `--merge`, the run also merges those pull requests once their checks passed, one at a time, and then starts the Issues that waited for them. It needs write access. Pull requests that change CI, releases, credentials, permissions or hooks are left for you.
   - An agent that shows no progress for two checks gets one recovery attempt; then its Issue is handed to you with its branch. A long command that is still running does not count as stuck.
+- pi agents can be messaged and interrupted, continue their session after a restart, and can coordinate or join a Team. A message sent while one was down arrives when it continues.
+- Codex agents can be messaged and interrupted, continue their session after a restart, and can coordinate or join a Team. A message arrives after the current turn; after an interrupt it waits until you type into the agent. Not on Windows.
+- Claude Code agents can be messaged and interrupted, continue their session after a restart, and can coordinate or join a Team. The Agent card shows the question or permission they wait on and a usage limit or login error.
+
+### Changed
+
+#### Agents
+
+- Where messages, interrupt or a team are off for a Claude Code, pi or Codex agent, the reason now names the program.
+
+### Fixed
+
+#### Agents
+
+- An agent that continued its session after a restart no longer gets the messages it had already received a second time, apart from one it has not cleared.
 
 ## [0.28.1] - 2026-12-28
 

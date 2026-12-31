@@ -3,13 +3,15 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createExtension,
   createFollower,
-  promptFileFromArgv,
   readConfig,
   slotKey,
-  type ExtensionApi,
   type FollowerDeps,
+} from "./follow";
+import {
+  createExtension,
+  promptFileFromArgv,
+  type ExtensionApi,
   type KataIo,
   type Spawned,
 } from "./tern-kata";
@@ -84,6 +86,7 @@ function harness(inboxStdout: () => string = () => emptyInbox(), options: Partia
   let inbox = inboxStdout;
   let held: Array<(stdout: string) => void> | undefined;
   let showFails = false;
+  let head = 0;
   const deps: FollowerDeps = {
     address: ADDRESS,
     project: "demo",
@@ -96,6 +99,8 @@ function harness(inboxStdout: () => string = () => emptyInbox(), options: Partia
       return c;
     },
     async run(args) {
+      // The newest event kata holds at the start; what a stream sends up to it is replayed history.
+      if (args[0] === "events") return { code: 0, stdout: JSON.stringify({ reset_required: true, reset_after_id: head }) };
       if (args[0] === "show") {
         if (showFails && args[1] === REF) return { code: 1, stdout: "" };
         return { code: 0, stdout: shows.get(args[1]) ?? showJson(args[1], "", []) };
@@ -124,6 +129,9 @@ function harness(inboxStdout: () => string = () => emptyInbox(), options: Partia
     runs,
     delivered,
     timers,
+    setHead(id: number) {
+      head = id;
+    },
     setShow(ref: string, stdout: string) {
       shows.set(ref, stdout);
     },
@@ -827,6 +835,18 @@ describe("createFollower", () => {
     ]);
     expect(h.children[0].args).toEqual(["events", "--tail", "--json", "--all"]);
     expect(h.runs).toEqual([["inbox", "--for", ADDRESS, "--json", "--project", "demo"]]);
+  });
+
+  test("of the writes a new stream replays, only the one the inbox still holds is delivered", async () => {
+    const held = { from: "dangerboi", message: "the latest" };
+    const h = harness(() => inboxWith({ ref: "3909", ...held }));
+    h.setHead(4);
+    h.follower.start();
+    h.children[0].push(slotLine(3, { from: "dangerboi", message: "long handled" }));
+    h.children[0].push(slotLine(4, held));
+    await flush();
+    expect(h.delivered).toHaveLength(1);
+    expect(h.delivered[0]).toContain("the latest");
   });
 
   test("re and kind appear in the delivery text", async () => {

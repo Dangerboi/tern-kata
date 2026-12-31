@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // AgentSessionSuffix names the file beside an agent's prompt file that holds the path of its omp session file; tern-kata's omp
@@ -46,7 +47,12 @@ func (g *Gateway) readAgentSessions(ctx context.Context, cmd model.ReadAgentSess
 		if ctx.Err() != nil {
 			break
 		}
-		s := readAgentSession(a)
+		var s model.AgentSessionFacts
+		if a.Program == "" || a.Program == program.Omp {
+			s = readAgentSession(a)
+		} else {
+			s = g.programFacts(ctx, a)
+		}
 		s.Block = a.Block
 		out.Sessions = append(out.Sessions, s)
 	}

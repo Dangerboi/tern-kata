@@ -78,19 +78,20 @@ func launchEnvWith(plan LaunchPlan, environ []string, kataVersion func() string)
 // plan.AgentCrunchWorker sets TERN_KATA_CRUNCH_WORKER and TERN_KATA_BIN for the agent a run started on an Issue; an inherited
 // value is dropped, so no other agent reports as that one.
 // plan.AgentPromptFile sets ompext.PromptFileEnv; an inherited value is always dropped, so only the wrapper's own block names one.
+// plan.AgentEnv is set last, over an inherited value of the same name.
 // OSC7577_TOKEN is always dropped (run already takes it out of this process, through resume.New): without it omp reports no OSC 7577
 // resume of its own, and Tern's restore of the Pane's command line, which runs the wrapper again, brings the agent back through the
 // reopen hook. With the token, Tern 1.0.4 leaves the chat to the hook only when the report's command is a program named omp (a
 // compiled omp found on PATH). An omp run as a script reports `bun .../cli.ts --restore`, which Tern runs itself, hook or not:
 // without the wrapper, and continuing an interrupted turn.
 func agentEnv(environ []string, plan LaunchPlan, caseInsensitive bool) []string {
-	dropped := []string{"KATA_REF", "KATA_INBOX_USER", "KATA_TEAMMATE", "TERN_KATA_MESSAGE_FROM", "TERN_KATA_VERIFIED_SENDERS", ompext.PromptFileEnv, "OSC7577_TOKEN", "TERN_KATA_CRUNCH", "TERN_KATA_BIN", crunchWorkerEnv}
+	dropped := []string{"KATA_REF", "KATA_INBOX_USER", "KATA_TEAMMATE", "TERN_KATA_MESSAGE_FROM", "TERN_KATA_VERIFIED_SENDERS", ompext.PromptFileEnv, "OSC7577_TOKEN", "TERN_KATA_CRUNCH", "TERN_KATA_BIN", crunchWorkerEnv, data.ClaudeStateEnv}
 	if plan.Actor != "" {
 		dropped = append(dropped, "KATA_AUTHOR")
 	}
 	block := ""
 	if plan.AgentAddressPrefix != "" {
-		dropped = append(dropped, "KATA_OMP_LIVE_INBOX", "TERN_KATA_FORWARD_COMMENTS", "TERN_KATA_COORDINATOR", "TERN_KATA_COORDINATING")
+		dropped = append(dropped, "KATA_OMP_LIVE_INBOX", "TERN_KATA_FORWARD_COMMENTS", "TERN_KATA_COORDINATOR", "TERN_KATA_COORDINATING", "KATA_CLAUDE_LIVE_INBOX", "KATA_PI_LIVE_INBOX")
 		block = strings.TrimSpace(envValue(environ, "TERN_PANE", caseInsensitive))
 	}
 	env := envname.Without(environ, caseInsensitive, dropped...)
@@ -133,6 +134,11 @@ func agentEnv(environ []string, plan LaunchPlan, caseInsensitive bool) []string 
 				}
 			}
 		}
+	}
+	// The program's own variables replace inherited ones.
+	for _, pair := range plan.AgentEnv {
+		name, _, _ := strings.Cut(pair, "=")
+		env = append(envname.Without(env, caseInsensitive, name), pair)
 	}
 	return env
 }

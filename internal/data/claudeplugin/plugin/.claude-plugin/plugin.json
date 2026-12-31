@@ -1,0 +1,5 @@
+{
+  "name": "tern-kata",
+  "version": "1.0.0",
+  "description": "Delivers kata messages to an agent tern-kata started, and records what it is waiting on"
+}

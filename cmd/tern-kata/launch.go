@@ -108,6 +108,8 @@ type LaunchPlan struct {
 	// AgentCrunchWorker is `agent --crunch-worker`: `<run uid>:<name>` of the agent a Crunch run started on an Issue, "" for every
 	// other agent.
 	AgentCrunchWorker string
+	// AgentEnv is every `agent --env`: the NAME=value pairs the agent's program needs.
+	AgentEnv []string
 	// AgentForkedFrom is `agent --forked-from`: the block of the chat Tern forked this one from, which the host half's reopen hook
 	// adds to a fork's line. The wrapper then reads its own copies of the Pane's secret files (data.AgentRoute.Forked).
 	AgentForkedFrom string
@@ -953,7 +955,8 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 tern-kata (both are dropped from every other agent's environment);
                                 --crunch-worker <run>:<name> marks it as the agent that run
                                 started on an Issue, setting TERN_KATA_CRUNCH_WORKER to that and
-                                TERN_KATA_BIN likewise; its
+                                TERN_KATA_BIN likewise; each --env <name>=<value> sets one variable
+                                the agent's program needs; its
                                 arguments passed on as typed and its exit status as ours;
                                 -- is required. --home sets KATA_HOME; --daemon names a catalog entry
                                 (its url and allow_insecure become KATA_SERVER and KATA_ALLOW_INSECURE,

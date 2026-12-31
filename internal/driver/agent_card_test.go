@@ -154,7 +154,7 @@ func TestMOnTheAgentCardMessagesTheSelectedRunningAgentWhereverItIs(t *testing.T
 		{IssueUID: "t1", IssueRef: "work#t1", ProjectID: 7, Block: "32", Teammate: "omp", Address: "dana/omp-32", StartedAt: at.Add(time.Hour), Placement: model.AgentTab},
 		{IssueUID: "t1", IssueRef: "work#t1", ProjectID: 7, Block: "33", Teammate: "omp", Address: "dana/omp-33", StartedAt: at.Add(2 * time.Hour), Placement: model.AgentBackground, Background: true},
 		{IssueUID: "t1", IssueRef: "work#t1", ProjectID: 7, Block: "34", Teammate: "omp", Address: "dana/omp-34", StartedAt: at.Add(3 * time.Hour)},
-		{IssueUID: "t1", IssueRef: "work#t1", ProjectID: 7, Block: "35", Teammate: "claude", NoAddress: model.AgentNotOmp, StartedAt: at.Add(4 * time.Hour)},
+		{IssueUID: "t1", IssueRef: "work#t1", ProjectID: 7, Block: "35", Teammate: "claude", NoAddress: model.AgentNoMessages, StartedAt: at.Add(4 * time.Hour)},
 		{IssueUID: "t1", IssueRef: "work#t1", ProjectID: 7, Block: "36", Teammate: "omp", Address: "sam/omp-36", StartedAt: at.Add(5 * time.Hour)},
 	}
 	pane := withAgentRows(agentPanes(t, agentIssue("t1"))["list"])

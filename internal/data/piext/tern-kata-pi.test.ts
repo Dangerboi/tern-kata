@@ -1,0 +1,99 @@
+import { describe, expect, test } from "bun:test";
+
+import { adaptPi, startsWithPrompt, type PiApi } from "./tern-kata-pi.ts";
+
+function fakePi(startsWithPrompt = false) {
+  const handlers = new Map<string, Array<(event: unknown, ctx: { signal?: AbortSignal }) => void>>();
+  const sent: string[] = [];
+  const pi: PiApi = {
+    on: (name, handler) => void handlers.set(name, [...(handlers.get(name) ?? []), handler]),
+    sendMessage: (message, options) => {
+      expect(options).toEqual({ triggerTurn: true, deliverAs: "steer" });
+      sent.push(message.content);
+    },
+  };
+  const extension = adaptPi(pi, startsWithPrompt);
+  return {
+    sent,
+    send: (text: string) => void extension.sendUserMessage(text, { deliverAs: "aside" }),
+    emit: (name: string, event: object = {}, signal?: AbortSignal) => handlers.get(name)?.forEach((handler) => handler(event, { signal })),
+  };
+}
+
+const turn = (stopReason: string) => ({ message: { role: "assistant", stopReason } });
+
+describe("delivery to pi", () => {
+  test("messages handed over as a run settles start one run, not one each", () => {
+    const pi = fakePi(true);
+    pi.send("first");
+    pi.emit("agent_settled");
+    pi.send("second");
+    expect(pi.sent).toEqual(["first"]);
+  });
+
+  test("an idle pi gets a message at once", () => {
+    const pi = fakePi();
+    pi.send("one");
+    expect(pi.sent).toEqual(["one"]);
+  });
+
+  test("messages that arrive during a run wait for the end of a turn and go once", () => {
+    const pi = fakePi();
+    pi.emit("agent_start");
+    pi.send("one");
+    pi.send("two");
+    expect(pi.sent).toEqual([]);
+    pi.emit("turn_end", turn("toolUse"));
+    pi.emit("turn_end", turn("stop"));
+    pi.emit("agent_settled", { aborted: false });
+    expect(pi.sent).toEqual(["one\n\n---\n\ntwo"]);
+  });
+
+  test("Escape neither drops a held message nor starts a turn with it; it goes at the next turn end", () => {
+    const pi = fakePi();
+    pi.emit("agent_start");
+    pi.send("one");
+    // Escape during a tool ends a turn that stopped to run it.
+    pi.emit("turn_end", turn("toolUse"), AbortSignal.abort());
+    pi.emit("turn_end", turn("aborted"));
+    pi.emit("agent_settled", { aborted: true });
+    expect(pi.sent).toEqual([]);
+    pi.emit("agent_start");
+    pi.emit("turn_end", turn("stop"));
+    expect(pi.sent).toEqual(["one"]);
+  });
+
+  test("a new message after Escape takes the held one with it", () => {
+    const pi = fakePi();
+    pi.emit("agent_start");
+    pi.send("one");
+    pi.emit("agent_settled", { aborted: true });
+    pi.send("two");
+    expect(pi.sent).toEqual(["one\n\n---\n\ntwo"]);
+  });
+
+  test("a run that ends without another turn hands the message over when it has settled", () => {
+    const pi = fakePi();
+    pi.emit("agent_start");
+    pi.send("one");
+    pi.emit("turn_end", turn("error"));
+    expect(pi.sent).toEqual([]);
+    pi.emit("agent_settled", { aborted: false });
+    expect(pi.sent).toEqual(["one"]);
+  });
+
+  test("a message does not start a turn before the task pi was started with", () => {
+    const pi = fakePi(true);
+    pi.send("one");
+    expect(pi.sent).toEqual([]);
+    pi.emit("agent_start");
+    pi.emit("turn_end", turn("stop"));
+    expect(pi.sent).toEqual(["one"]);
+  });
+});
+
+test("pi loading the extension again, for a new session, expects no run for the prompt word still on its command line", () => {
+  const argv = ["pi", "-e", "x.ts", "@/state/agent-prompts/prompt-a.md"];
+  expect(startsWithPrompt(argv)).toBe(true);
+  expect(startsWithPrompt(argv)).toBe(false);
+});

@@ -30,3 +30,6 @@ func runChild(name string, args, env []string) error {
 	}
 	return err
 }
+
+// endAs ends this process with the exit status of state's.
+func endAs(state *os.ProcessState) { os.Exit(state.ExitCode()) }

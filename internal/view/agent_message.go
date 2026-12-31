@@ -2,9 +2,11 @@ package view
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/stencil-hq/tern/sdk/go/tern"
 	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
@@ -28,6 +30,10 @@ func agentMessageLayer(m model.Model) tern.Element {
 	if f.Broadcast {
 		head = "Message the agents"
 		note = "Sent to every running agent on " + ref + " and its open children. Agents with an unread message are skipped."
+	}
+	// Codex cannot listen: what is queued for it waits for its turn, and after an interrupt for one the person starts.
+	if !f.Broadcast && slices.ContainsFunc(m.AgentMapping, func(e model.AgentEntry) bool { return e.Address == f.Address && e.Runs() == program.Codex }) {
+		note = "Delivered after the agent's current turn. After an interrupt it waits until you type into the agent's terminal."
 	}
 	var children []tern.Element
 	var foot tern.Element

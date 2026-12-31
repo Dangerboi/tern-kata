@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // RemoteAgent is an agent another host started, as the Agent record on its Issue names it (ADR-0018). It has no relayed state: the
@@ -70,12 +72,12 @@ func RemoteAgentRefusal(host string) string {
 	return fmt.Sprintf("That agent runs on %s; this Pane can only message it or forget it.", host)
 }
 
-// remoteMessageRefusal is why a message reaches no remote agent r, "" when it can: it is not omp, it has no address, or the sender
+// remoteMessageRefusal is why a message reaches no remote agent r, "" when it can: its program takes no messages, it has no address, or the sender
 // rule refuses (the agent is on another host, so the daemon must verify actors).
 func (m Model) remoteMessageRefusal(r RemoteAgent) string {
 	switch {
-	case r.NoAddress == AgentNotOmp:
-		return AgentNotOmpRefusal
+	case r.NoAddress == AgentNoMessages && !r.Runs().Abilities().Has(program.Messages):
+		return r.Runs().Missing(program.Messages)
 	case r.Address == "":
 		return AgentWithoutAddressRefusal
 	}
@@ -182,7 +184,7 @@ func RemoteIssueAgent(r AgentRecord, issueRef, issueUID string, projectID int64)
 	return IssueAgent{
 		AgentEntry: AgentEntry{
 			IssueRef: issueRef, IssueUID: issueUID, ProjectID: projectID, Block: r.Block, Teammate: r.Name, Address: r.Address,
-			StartedAt: r.StartedAt, NoAddress: r.NoAddress, MessageFrom: strings.Join(r.MessageFrom, ","), Actor: r.Actor, Branch: r.Branch,
+			StartedAt: r.StartedAt, NoAddress: r.NoAddress, Program: r.Program, MessageFrom: strings.Join(r.MessageFrom, ","), Actor: r.Actor, Branch: r.Branch,
 		},
 		Host: r.Host, HostID: r.HostID,
 	}

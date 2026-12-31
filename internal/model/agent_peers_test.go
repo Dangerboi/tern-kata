@@ -31,7 +31,7 @@ func TestRunningAgentsDropTheExitedAndCarryTheRelayedState(t *testing.T) {
 func TestAMessageGoesToTheAddressOrToEveryAgentOnTheIssueButTheSender(t *testing.T) {
 	running := model.RunningAgents([]model.AgentEntry{
 		peer("demo#aa11", "1", "dana/omp-1"), peer("demo#aa11", "2", "dana/reviewer-2"), peer("demo#bb22", "3", "dana/omp-3"),
-		{IssueUID: "uid-aa11", IssueRef: "demo#aa11", Block: "4", NoAddress: model.AgentNotOmp},
+		{IssueUID: "uid-aa11", IssueRef: "demo#aa11", Block: "4", NoAddress: model.AgentNoMessages},
 	}, nil)
 	for _, tc := range []struct {
 		to, own string
@@ -54,7 +54,7 @@ func TestAMessageGoesToTheAddressOrToEveryAgentOnTheIssueButTheSender(t *testing
 func TestAMessageToNobodyIsRefusedWithAReason(t *testing.T) {
 	running := model.RunningAgents([]model.AgentEntry{
 		peer("demo#aa11", "1", "dana/omp-1"), peer("demo#bb22", "2", "dana/omp-2"),
-		{IssueUID: "uid-cc33", IssueRef: "demo#cc33", Block: "3", NoAddress: model.AgentNotOmp},
+		{IssueUID: "uid-cc33", IssueRef: "demo#cc33", Block: "3", NoAddress: model.AgentNoMessages},
 	}, []model.AgentState{{Block: "2", State: model.AgentExited}})
 	for _, tc := range []struct{ to, own, want string }{
 		{"dana/omp-9", "", "no running agent"},

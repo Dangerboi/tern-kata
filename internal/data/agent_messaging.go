@@ -3,8 +3,8 @@ package data
 import (
 	"strings"
 
-	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 const OmpExtensionFolder = "omp"
@@ -26,6 +26,8 @@ type AgentMessaging struct {
 	CrunchRun string
 	// CrunchWorker is `<run uid>:<name>` for the worker a Crunch run started on an Issue, "" for every other agent.
 	CrunchWorker string
+	// Env is the NAME=value pairs the agent's program needs in its environment. It needs no address.
+	Env []string
 }
 
 // AgentAddress is the Agent address of the agent in block whose address prefix is prefix: the one spelling the Pane records and
@@ -39,11 +41,10 @@ func AddressActor(address string) string {
 	return ""
 }
 
-// agentNoAddress says why an agent started with command cannot load tern-kata's omp extension, so has no Agent address, "" when
-// it can: the program must be omp.
+// agentNoAddress says why an agent started with command gets no Agent address, "" when it gets one: its program must take messages.
 func agentNoAddress(command []string) model.AgentNoAddress {
-	if !ompext.IsOmp(command[0]) {
-		return model.AgentNotOmp
+	if !program.Of(command).Abilities().Has(program.Messages) {
+		return model.AgentNoMessages
 	}
 	return ""
 }
