@@ -19,6 +19,7 @@ func CrunchLeadPrompt(cmd model.StartAgent, sender string, messageFrom []string)
 
 	b.WriteString("# Preparing\n\n")
 	b.WriteString("- Change no code. Explore with subagents, at most as many at once as `next` says.\n")
+	b.WriteString("- Start each exploring subagent's task with the line `Kata: untracked`. A task that names an Issue otherwise claims it for that subagent, and the run leaves a claimed Issue out.\n")
 	b.WriteString("- Each design is a file with the headings `Current code`, `Files`, `Change`, `Acceptance`, `Blockers` and `Open questions`, none empty; write `none` where there is nothing. Name under `Files` every file you pass with `--files`.\n")
 	fmt.Fprintf(&b, "- Record it with `%s prepared <ref> --files a,b --design-file F`.\n", crunchLeadCmd)
 	b.WriteString("- An Issue that is already fixed or a duplicate: close it with `kata close` and the evidence that shows it. One that is too big for one subagent: split it into linked Issues with `kata create`, and prepare those.\n\n")
