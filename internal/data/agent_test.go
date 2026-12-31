@@ -2601,3 +2601,54 @@ func TestLocateFailureNamesTheFirstLineOfKatasStderr(t *testing.T) {
 		t.Errorf("an unbounded stderr line: %d bytes", len(long.Error()))
 	}
 }
+
+func TestACrunchLeadStartsInTheCheckoutWithItsConfigAndRun(t *testing.T) {
+	plainRoute(t)
+	g, dirs := agentGateway(t)
+	repo := worktreeRepo(t)
+	calls := ternScript(g, splitReplies())
+	cmd := worktreeStart(repo)
+	cmd.Lead = &model.CrunchLead{RunUID: "R1"}
+	got := as[model.AgentStarted](t, run(t, g, cmd))
+	if got.Err != nil || got.Entry.Worktree != "" || worktreesOf(t, repo) != 1 {
+		t.Fatalf("start: %+v", got)
+	}
+	config := filepath.Join(dirs.State, OmpExtensionFolder, "crunch-lead.yml")
+	if text, err := os.ReadFile(config); err != nil || string(text) != "ask:\n  timeout: 600\n" {
+		t.Errorf("config %q, %v", text, err)
+	}
+	line := (*calls)[0]
+	at := slices.Index(line, "--config")
+	if at < 0 || line[at+1] != config || !slices.Contains(line, "--crunch=R1") || slices.Index(line, "--crunch=R1") > slices.Index(line, "omp") || at < slices.Index(line, "omp") {
+		t.Errorf("tern ran %q", line)
+	}
+	if !slices.Contains(line, repo) {
+		t.Errorf("not started in the checkout: %q", line)
+	}
+}
+
+func TestACrunchLeadMustBeOmp(t *testing.T) {
+	plainRoute(t)
+	g, dirs := agentGateway(t)
+	repo := worktreeRepo(t)
+	if err := os.WriteFile(filepath.Join(dirs.Config, AgentConfigFile), []byte("command = [\"claude\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := ternScript(g, splitReplies())
+	cmd := worktreeStart(repo)
+	cmd.Lead = &model.CrunchLead{RunUID: "R1"}
+	got := as[model.AgentStarted](t, run(t, g, cmd))
+	if got.Err == nil || !strings.Contains(got.Err.Error(), "must be omp") || len(*calls) != 0 || worktreesOf(t, repo) != 1 {
+		t.Errorf("start: %+v, tern ran %q", got, *calls)
+	}
+}
+
+func TestAgentCommandLineNamesTheCrunchRunWithoutAnAddress(t *testing.T) {
+	line := AgentCommandLine("me", "demo#ab12", AgentMessaging{CrunchRun: "R1"}, AgentRoute{}, []string{"omp"}, "/p.md")
+	if !slices.Contains(line, "--crunch=R1") {
+		t.Errorf("line %q", line)
+	}
+	if plain := AgentCommandLine("me", "demo#ab12", AgentMessaging{}, AgentRoute{}, []string{"omp"}, "/p.md"); slices.ContainsFunc(plain, func(w string) bool { return strings.HasPrefix(w, "--crunch") }) {
+		t.Errorf("a plain agent's line %q", plain)
+	}
+}

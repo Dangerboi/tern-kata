@@ -31,6 +31,8 @@ func filterLineText(t *testing.T, s driver.State) string {
 		switch {
 		case n.ID == "main.filters.counts":
 			// the counts are not a filter
+		case n.ID == "main.filters.crunch":
+			// nor is the Crunch button at the end of the line
 		case n.ID == "main.filters.note":
 			note = " (" + nodeTextOf(n) + ")"
 		case strings.HasPrefix(n.ID, "main.filters.") && nodeTextOf(n) != "":

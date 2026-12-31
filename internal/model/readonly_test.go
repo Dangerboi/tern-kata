@@ -18,7 +18,7 @@ func wantNoWrite(t *testing.T, cmds []model.Cmd) {
 	for _, cmd := range cmds {
 		switch cmd.(type) {
 		case model.MoveBoardCardCmd, model.CreateIssueCmd, model.SaveDraft, model.HandOffAgent, model.RaiseAgentAttention, model.ClearAgentAttention,
-			model.ClearAgentAddress, model.SendAgentMessage, model.DriveTeams, model.StartAgent, model.StartTeam:
+			model.ClearAgentAddress, model.SendAgentMessage, model.DriveTeams, model.StartAgent, model.StartTeam, model.StartCrunch, model.SetCrunchState, model.DriveCrunch:
 			t.Errorf("a read-only Pane sent %#v", cmd)
 		}
 	}

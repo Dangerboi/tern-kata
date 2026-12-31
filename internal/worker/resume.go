@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
+	"github.com/Dangerboi/tern-kata/internal/providererror"
 )
 
 type RunTransition struct {
@@ -344,11 +345,10 @@ func providerHold(j *Journal) (reason, detail string) {
 	if r == nil || j.Exit == nil || j.Exit.TimedOut || r.StopReason != "error" || j.capped() {
 		return "", ""
 	}
-	switch r.ErrorStatus {
-	case 401, 403:
-		reason = HoldAgentLogin
-	case 429:
-		reason = HoldAgentQuota
+	// Only the status holds a run: without the text, an error that reports none has no class.
+	switch class := providererror.Classify(r.ErrorStatus, ""); class {
+	case providererror.Login, providererror.Quota:
+		reason = string(class)
 	default:
 		return "", ""
 	}

@@ -32,7 +32,7 @@ set_up() {
     echo '[[ -z ${SMOKE_RELEASES:-} ]] || : >"$SMOKE_RELEASES/shard-up.$$"'
   } >"$copy/smoke/run.sh"
   for step in 01-a 22-b 32-c 58-d 62-job-card 81-install-from-release 82-update-from-release; do : >"$copy/smoke/steps/$step.sh"; done
-  for script in pane-links sidebar-create worker-card install-update parked-agent plugin-scenarios team-drive release-check; do
+  for script in pane-links sidebar-create worker-card install-update parked-agent plugin-scenarios team-drive crunch-run release-check; do
     printf '#!/bin/sh\nexit 0\n' >"$copy/smoke/$script.sh"
   done
   # One job waits for the build, as the steps and scripts that serve a release do.

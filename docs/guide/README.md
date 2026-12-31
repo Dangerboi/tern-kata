@@ -16,6 +16,7 @@ Back to the [overview](../../README.md).
 | [Views from a shell](views.md) | `tern-kata views`: list, show, add and remove saved views |
 | [Dates](dates.md) | The Dates card |
 | [Agents](agents.md) | The Agent card, `agent.toml`, Background agents, Attention requests, messages to an agent, transcript links on closes, clickable ticket links and the agent skills |
+| [Crunch](crunch.md) | Having a lead agent work through a Project's ready Issues: options, questions, merging, pausing and stopping |
 | [Compared with `kata tui`](kata-tui.md) | Shared keys, undo, quit, aliases and what tern-kata adds |
 | [Updating](updating.md) | `tern-kata update`, the Update tern-kata command, the release check, version notices and What's new |
 | [FAQ](faq.md) | Common questions |

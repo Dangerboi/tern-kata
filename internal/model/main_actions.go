@@ -301,6 +301,7 @@ var mainRows = []actionEntry{
 	{action: OpenClose, modes: issueModes, keys: keys("x", "x"), help: "close", footer: issueModes, sheet: []sheetLine{{sheetGraph, 14, "Close the Issue"}}, handle: pure(openClose)},
 	{action: ReopenAction, modes: issueModes, keys: keys("r", "r"), help: "reopen", footer: issueModes, sheet: []sheetLine{{sheetGraph, 15, "Reopen the Issue"}}, handle: reopenIssue},
 	{action: OpenAgentCardAction, modes: issueModes, keys: keys("w", "w"), help: "agents", sheet: []sheetLine{{sheetGraph, 17, "Start or go to an agent"}}, handle: openAgent},
+	{action: OpenCrunchCard, modes: []Mode{ModeList, ModeDetail}, keys: keys("shift+z", "⇧Z"), help: "crunch", sheet: []sheetLine{{sheetGraph, 18, "Start or watch a Crunch run"}}, handle: openCrunchCard, when: crunchOnList},
 	{action: BroadcastAgents, modes: issueModes, keys: keys("shift+s", "⇧S"), help: "message agents", sheet: []sheetLine{{sheetDetail, 32, "Message the Issue's agents"}}, handle: openAgentBroadcast},
 	{action: SetParentAction, modes: issueModes, keys: keys("p", "p"), help: "parent", footer: []Mode{ModeDetail}, sheet: []sheetLine{{sheetDetail, 7, "Set the parent"}}, handle: fieldFor(SetParentAction)},
 	{action: TimedAssignAction, modes: []Mode{ModeDetail}, keys: keys("t", "t"), help: "timed assignment", footer: []Mode{ModeDetail}, sheet: []sheetLine{{sheetDetail, 20, "Assign to yourself for a time"}}, handle: fieldFor(TimedAssignAction)},

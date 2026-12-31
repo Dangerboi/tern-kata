@@ -2,7 +2,7 @@
 type: Reference
 title: Keys
 description: Look up keyboard shortcuts for the Pane and Tern window.
-generated: { by: omp/claude-opus-5-6, at: 2026-12-26T02:03:40Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-31T10:20:00Z }
 ---
 
 # Keys
@@ -57,6 +57,7 @@ The four Lettered Pages (`Shift+C`, `Shift+D`, `Shift+K`, `Shift+F`) are describ
 | `R` | Reopen the Issue |
 | `O` | Switch the graph order |
 | `W` | Start or go to an agent |
+| `Shift+Z` | Start or watch a [Crunch run](crunch.md), while the list shows a Project (also in the Issue detail) |
 
 ## Search and filters
 
@@ -113,6 +114,29 @@ In the Children table, `J`/`K` move between children, `↑`/`↓` scroll the det
 | `Ctrl+R` | Cycle the reply kind (reply, confirm, refute, supersede) |
 | `Ctrl+F` | Create anyway, after kata refuses a new Issue as a duplicate |
 | `Ctrl+F` | Send the reply anyway |
+
+## Crunch card
+
+With no run in the Project:
+
+| Key | Does |
+|---|---|
+| `Ctrl+S`/`Ctrl+T`/`Ctrl+G` | Start with the lead in a split, a tab or the background |
+| `Ctrl+R` | Preview what a run would work on |
+| `↓`/`↑` | Scroll the preview |
+| `Space` | Next choice |
+| `Esc` | Cancel |
+
+While the Project has a run:
+
+| Key | Does |
+|---|---|
+| `P` | Pause or continue |
+| `S`/`T`/`G` | Continue in a split, a tab or the background, when the lead is gone |
+| `X` | Stop the run (`Y` or `N` when it asks) |
+| `Enter` | Go to the lead |
+| `J`/`K` or `↓`/`↑` | Move down or up |
+| `Esc` | Close |
 
 ## Board (`5` or `B`)
 

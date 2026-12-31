@@ -103,6 +103,8 @@ type LaunchPlan struct {
 	// Both are read only with an address prefix, and an inherited value of either variable is dropped then.
 	AgentCoordinator  string
 	AgentCoordinating bool
+	// AgentCrunch is `agent --crunch`: the Issue uid of the Crunch run this agent leads, "" for every other agent.
+	AgentCrunch string
 	// AgentForkedFrom is `agent --forked-from`: the block of the chat Tern forked this one from, which the host half's reopen hook
 	// adds to a fork's line. The wrapper then reads its own copies of the Pane's secret files (data.AgentRoute.Forked).
 	AgentForkedFrom string
@@ -110,7 +112,10 @@ type LaunchPlan struct {
 	// reopened chat's `@<prompt>` word. The wrapper names it to the omp extension in ompext.PromptFileEnv.
 	AgentPromptFile string
 	AgentRoute      data.AgentRoute
-	fallbackAuthor  string
+	// Crunch is what a `crunch` command line says, Lead what a `crunch-lead` one does.
+	Crunch         crunchArgs
+	Lead           crunchLeadArgs
+	fallbackAuthor string
 }
 
 // version is the release build's version, set with -ldflags "-X main.version=...".
@@ -135,7 +140,7 @@ type usageError struct{ error }
 
 func (e usageError) Unwrap() error { return e.error }
 
-var subcommands = []string{"migrate-attachments", "recur", "run", "views", "worker", "update", "agent", "agents", "team", "message", "start", "stop", "worktree", "snapshot", "completion"}
+var subcommands = []string{"migrate-attachments", "recur", "run", "views", "worker", "update", "agent", "agents", "team", "crunch", "crunch-lead", "message", "start", "stop", "worktree", "snapshot", "completion"}
 
 var completionShells = []string{"bash", "zsh", "fish"}
 
@@ -183,7 +188,12 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 	case sub == "worker" && arg == "--now":
 		plan.Now = true
 		return true, nil
-	case (sub == "worker" || sub == "views" || sub == "snapshot") && arg == "--json":
+	case sub == "crunch" && slices.Contains(crunchUnavailable, arg):
+		plan.Crunch.Unavailable = arg
+		return true, nil
+	case sub == "crunch-lead" && parseCrunchLeadText(args, i, plan):
+		return true, nil
+	case (sub == "worker" || sub == "views" || sub == "snapshot" || sub == "crunch" || sub == "crunch-lead") && arg == "--json":
 		plan.JSON = true
 		return true, nil
 	case sub == "views" && arg == "--replace":
@@ -211,8 +221,12 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 		matched, err = parseTableFlag(worktreeFlags, "worktree", worktreeUsage, args, i, plan)
 	case "team":
 		matched, err = parseTableFlag(teamFlags, "team", teamUsage, args, i, plan)
+	case "crunch":
+		matched, err = parseTableFlag(crunchFlags, "crunch", crunchUsage, args, i, plan)
+	case "crunch-lead":
+		matched, err = parseTableFlag(crunchLeadFlags, "crunch-lead", crunchLeadUsage, args, i, plan)
 	}
-	if matched || err != nil || sub == "completion" || sub == "update" || sub == "team" || sub == "run" || sub == "worktree" || sub == "snapshot" {
+	if matched || err != nil || sub == "completion" || sub == "update" || sub == "team" || sub == "crunch" || sub == "crunch-lead" || sub == "run" || sub == "worktree" || sub == "snapshot" {
 		return matched, err // these write as no actor, or read their own --as
 	}
 	actor, matched, err := parseAs(args, i)
@@ -434,6 +448,10 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 		return planAgents(args, lookup)
 	case "team":
 		return planTeam(args, lookup)
+	case "crunch":
+		return planCrunch(args, lookup)
+	case "crunch-lead":
+		return planCrunchLead(args, lookup)
 	case "message":
 		return planMessage(args, lookup)
 	case "start":
@@ -622,6 +640,20 @@ Usage:
   tern-kata team pause <ref> [--json] [--daemon <name>]
   tern-kata team resume <ref> [--json] [--daemon <name>]
   tern-kata team drive [--daemon <name>]
+  tern-kata crunch pause|stop
+  tern-kata crunch status [--json]
+  tern-kata crunch [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify] [--split|--tab|--background] [--dry-run]
+  tern-kata crunch-lead state|next [--json]
+  tern-kata crunch-lead prepared <ref> --files <a,b> --design-file <file> [--hold <q,q>]
+  tern-kata crunch-lead question <ref> --file <q.json> [--replaces <id>]
+  tern-kata crunch-lead hold <ref> --for <q,q>
+  tern-kata crunch-lead asked
+  tern-kata crunch-lead answer <id> --text <text>|--recommended
+  tern-kata crunch-lead start <ref> [--closes agent|run] [--confirmer <name>] [--again]
+  tern-kata crunch-lead finish <ref> [--commit <sha>] [--test <command>]...
+  tern-kata crunch-lead fail <ref> --reason <word> --message <text>
+  tern-kata crunch-lead hand-over <ref> --message <text>
+  tern-kata crunch-lead provider-error --status <n> --message <text> [--agent <name>]
   tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]
   tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json] [--as <actor>]
   tern-kata stop <ref|block> [--hand-off] [--json] [--as <actor>]
@@ -799,7 +831,44 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 kata Pane open; prints a line per agent started and a "Note: "
                                 line for what went wrong beside it, nothing when there is
                                 nothing to do, exit status 1 on a failure.
-                                --daemon <name> drives the teams of that daemon instead
+                                --daemon <name> drives the teams of that daemon instead.
+                                It drives the Crunch runs too, a failure of one never stopping
+                                the other, and prints their lines the same way
+  crunch [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify]
+         [--split|--tab|--background] [--dry-run]
+                                work through the ready Issues of the folder's Project: a lead
+                                agent on the run's own Issue prepares each one, asks you what it
+                                cannot settle, and has a subagent work it in a worktree of its
+                                own. It takes P3 and more urgent; --priority moves that floor
+                                (P2, p2 and 2 are the same) and --all takes every ready Issue.
+                                --label takes only Issues with that label, and what blocks them;
+                                --limit caps the Issues started, --parallel those worked at once,
+                                --verify has a second agent confirm each one's work. The lead
+                                opens in a new tab; --split and --background put it elsewhere.
+                                --dry-run prints what a run would do and starts nothing.
+                                Finished work stays on its branch, and Issues that wait for it
+                                do not start until it is merged (--pr, --merge and --full-agents
+                                are not available yet). A Project has one run: on a paused one
+                                "crunch" resumes it, with the flags it was started with
+  crunch pause                  start nothing more; agents at work finish, and "crunch" resumes
+  crunch stop                   start nothing more and end the run once the Issues being worked
+                                are finished and the lead has accepted every closed one, with a
+                                summary on the run's Issue. It does not wait for a lead that is
+                                gone, nor, with nothing being worked, for one that is silent
+  crunch status [--json]        print the run and what it can do now, in run order, with the
+                                reason for every Issue that waits or is left out; --json prints
+                                {run, plan}
+  crunch-lead <verb>            the commands of a Crunch run's lead, which tern-kata starts with
+                                TERN_KATA_CRUNCH naming the run; without it they refuse. state
+                                and next say where the run stands and what to do (--json prints
+                                {run, plan}); prepared, question, hold, asked and answer record
+                                the designs and the person's answers; start, finish, fail,
+                                hand-over and provider-error move an Issue. finish also accepts
+                                a closed Issue whose report the lead has read. start --again
+                                prints the brief of an Issue being worked whose subagent is
+                                gone, without using up its try. --design-file and
+                                --file read a file, - standard input, of at most 256 KiB; a
+                                question is JSON with text, findings, options, recommendation
   message <address|ref> -m <text> [--re <comment>] [--daemon <name>]
                                 write a message to the agent at that Agent address, or to every
                                 agent that can receive one on that Issue, as the --as actor
@@ -868,7 +937,11 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 --coordinator <address> (needs --address-prefix) sets
                                 TERN_KATA_COORDINATOR to the address of the coordinator of this
                                 child's team, --coordinating TERN_KATA_COORDINATING=1 for the
-                                coordinator itself; its
+                                coordinator itself; --crunch <run>
+                                marks the agent as the lead of the Crunch run whose Issue uid <run>
+                                is, setting TERN_KATA_CRUNCH to it and TERN_KATA_BIN to this
+                                tern-kata (both are dropped from every other agent's environment);
+                                its
                                 arguments passed on as typed and its exit status as ours;
                                 -- is required. --home sets KATA_HOME; --daemon names a catalog entry
                                 (its url and allow_insecure become KATA_SERVER and KATA_ALLOW_INSECURE,

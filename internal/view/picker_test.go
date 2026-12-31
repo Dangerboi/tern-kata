@@ -94,7 +94,7 @@ func TestRenderPickerListsPinnedProjectFirstAndMarksCurrent(t *testing.T) {
 		t.Fatal("picker list not rendered")
 	}
 	prefix := "layer.collections.list."
-	want := []string{"project.smoke-uid", "views", "projects", "section.Pages", "page.credentials", "page.federation", "page.daemons", "page.config", "section.Actions", "restore", "new-project"}
+	want := []string{"project.smoke-uid", "views", "projects", "section.Pages", "page.credentials", "page.federation", "page.daemons", "page.config", "section.Actions", "crunch", "restore", "new-project"}
 	var got []string
 	for _, id := range pickerChildIDs(list) {
 		got = append(got, strings.TrimPrefix(id, prefix))

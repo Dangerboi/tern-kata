@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/gittest"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -781,5 +782,98 @@ func TestAnIssueMovedToAProjectOnAnotherRepositoryStillShowsItsWorktree(t *testi
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the worktree is still there: %v", err)
+	}
+}
+
+// crunchWorktree is the worktree of demo#ab12 made without an agent; its Issue names the branch already, so no daemon is asked.
+func crunchWorktree(t *testing.T, g *Gateway, repo string) readyWorktree {
+	t.Helper()
+	made, err := g.ensureIssueWorktree(t.Context(), issueWorktree{workspace: repo, actor: "dana", issueUID: "U1", ref: "demo#ab12", title: "Fix it",
+		projectName: "demo", workBranch: worktreeBranch, teammate: "omp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return made
+}
+
+func TestAWorktreeMadeWithoutAnAgentStaysLockedUntilReleasedAndCanBeUndone(t *testing.T) {
+	plainRoute(t)
+	g, dirs := agentGateway(t)
+	repo := worktreeRepo(t)
+	made := crunchWorktree(t, g, repo)
+	if !made.Made || made.Branch != worktreeBranch || worktreesOf(t, repo) != 2 {
+		t.Fatalf("made %+v", made.Result)
+	}
+	if stored, err := ReadAgents(filepath.Join(dirs.State, AgentsFile)); err != nil || len(stored) != 0 {
+		t.Errorf("agents.json %+v, %v", stored, err)
+	}
+	if lock, err := lockWorktree(t.Context(), dirs.State, worktreeBranch, 10*time.Millisecond); err == nil {
+		lock.release()
+		t.Error("the worktree was not locked")
+	}
+	cause := errors.New("the claim failed")
+	if err := made.undo(cause); !errors.Is(err, cause) {
+		t.Errorf("undo: %v", err)
+	}
+	made.release()
+	if worktreesOf(t, repo) != 1 || worktreeLockExists(dirs.State, worktreeBranch) {
+		t.Error("undo left the worktree or its lock file")
+	}
+}
+
+func TestAWorktreeWhoseBranchCannotBeRecordedIsRemovedAgain(t *testing.T) {
+	f := branchFixture(t)
+	// The daemon has no such Project, so it refuses the write of work.branch.
+	_, err := f.gateway.ensureIssueWorktree(t.Context(), issueWorktree{workspace: f.work, actor: "dana", issueUID: f.uid, ref: "demo#ab12",
+		title: "Agent at work", projectID: f.project.ID + 999, projectName: "demo", teammate: "omp"})
+	if err == nil || !strings.Contains(err.Error(), "record the branch") {
+		t.Fatalf("error %v", err)
+	}
+	if worktreesOf(t, f.work) != 1 {
+		t.Error("the worktree is left")
+	}
+}
+
+func TestAWorktreeMadeWithoutAnAgentRecordsItsBranchOnTheIssue(t *testing.T) {
+	f := branchFixture(t)
+	made, err := f.gateway.ensureIssueWorktree(t.Context(), issueWorktree{workspace: f.work, actor: "dana", issueUID: f.uid, ref: "demo#ab12",
+		title: "Agent at work", projectID: f.project.ID, projectName: "demo", teammate: "omp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer made.release()
+	issue := issueFixture{kata: f.kata}.issue(t, f.uid)
+	if recorded, _ := issue.Metadata[model.WorkBranchKey].(string); recorded != made.Branch {
+		t.Errorf("work.branch is %v, the worktree's branch %s", issue.Metadata[model.WorkBranchKey], made.Branch)
+	}
+}
+
+func TestAWorktreeOfAnIssueARunHoldsIsInUse(t *testing.T) {
+	plainRoute(t)
+	g, dirs := agentGateway(t)
+	repo := worktreeRepo(t)
+	made := crunchWorktree(t, g, repo)
+	made.release()
+	file := CrunchFile(dirs.State)
+	if err := AddCrunchRun(file, model.CrunchRun{IssueUID: "R1", IssueRef: "demo#run1", State: model.CrunchRunning,
+		Issues: []model.CrunchIssue{{UID: "U1", Ref: "demo#ab12", Stage: model.CrunchWorking, Worktree: made.Path}}}); err != nil {
+		t.Fatal(err)
+	}
+	removed := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1",
+		WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}}))
+	if removed.Err == nil || !strings.Contains(removed.Err.Error(), "Crunch run on demo#run1") {
+		t.Errorf("Shift+W: %+v", removed)
+	}
+	if _, err := os.Stat(made.Path); err != nil {
+		t.Fatalf("the worktree is gone: %v", err)
+	}
+	if _, err := UpdateCrunchRun(file, "R1", func(r *model.CrunchRun) error {
+		r.Issues[0].Stage = model.CrunchHanded
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reason, err := g.worktreeInUse(t.Context(), dirs.State, made.Path); err != nil || reason != "" {
+		t.Errorf("after the hand-over: %q, %v", reason, err)
 	}
 }

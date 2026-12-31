@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -271,6 +272,106 @@ func worktreeKey(workBranch, teammate, ref, title string) string {
 	return worktree.DerivedBranch(teammate, shortIDOf(ref), title)
 }
 
+// issueWorktree names an Issue whose worktree is made: the workspace whose checkout it is made from, the actor that records its
+// branch, the Issue, its `work.branch` ("" when it has none), and the teammate and placement that name and place a new one.
+type issueWorktree struct {
+	workspace, actor     string
+	issueUID, ref, title string
+	projectID            int64
+	projectName          string
+	workBranch, teammate string
+	placement            worktree.Placement
+}
+
+// key is the branch the worktree is locked by.
+func (w issueWorktree) key() string {
+	return worktreeKey(w.workBranch, w.teammate, w.ref, w.title)
+}
+
+func (w issueWorktree) request(site issueSite) worktree.Request {
+	return worktree.Request{Dir: site.dir, ShortID: shortIDOf(w.ref), Title: w.title, Project: w.projectName, Teammate: w.teammate,
+		WorkBranch: w.workBranch, IssueUID: w.issueUID, Placement: w.placement, GitOnly: site.settings.GitOnly}
+}
+
+// readyWorktree is an Issue's worktree with its lock held, so the cleanup cannot take it away before the caller has recorded who
+// uses it. release gives the lock up. undo removes a worktree this call made, for a caller that fails, and returns cause, with the
+// removal's own failure when it has one; call it before release.
+type readyWorktree struct {
+	worktree.Result
+	release func()
+	undo    func(cause error) error
+}
+
+// ensureIssueWorktree makes the Issue's worktree, or finds the one there is, without an agent, and records its branch on the Issue.
+// On an error nothing is left locked, and a worktree it made is removed again.
+func (g *Gateway) ensureIssueWorktree(ctx context.Context, w issueWorktree) (readyWorktree, error) {
+	site, err := g.issueCheckout(w.workspace, w.projectName)
+	if err != nil {
+		return readyWorktree{}, err
+	}
+	wt, lock, err := g.makeWorktree(ctx, site.dirs.State, w.key(), w.request(site))
+	if err != nil {
+		return readyWorktree{}, err
+	}
+	made := readyWorktree{Result: wt, release: lock.release, undo: func(cause error) error { return g.undoWorktree(ctx, &wt, lock, cause) }}
+	if wt.Branch != w.workBranch {
+		if err := g.recordBranch(ctx, w, wt.Branch); err != nil {
+			err = made.undo(fmt.Errorf("record the branch %s on %s: %w", wt.Branch, w.ref, err))
+			made.release()
+			return readyWorktree{}, err
+		}
+	}
+	return made, nil
+}
+
+func lockIssueWorktree(ctx context.Context, state, key string) (*worktreeLock, error) {
+	lock, err := lockWorktree(ctx, state, key, worktreeLockWait)
+	if err != nil {
+		return nil, fmt.Errorf("another start or removal is using the Issue's worktree: %w", err)
+	}
+	return lock, nil
+}
+
+// makeWorktree runs Ensure under the Issue's lock and returns the lock still held.
+func (g *Gateway) makeWorktree(ctx context.Context, state, key string, req worktree.Request) (worktree.Result, *worktreeLock, error) {
+	lock, err := lockIssueWorktree(ctx, state, key)
+	if err != nil {
+		return worktree.Result{}, nil, err
+	}
+	made, err := g.worktrees.Ensure(ctx, req)
+	if err != nil {
+		// A refused start leaves no lock file of its own: a file nothing deletes would make later plain starts wait on it.
+		if lock.created {
+			lock.forget()
+		}
+		lock.release()
+		if _, ofCheckout := errors.AsType[worktree.CheckoutError](err); ofCheckout {
+			return worktree.Result{}, nil, checkoutRefusal{err}
+		}
+		return worktree.Result{}, nil, err
+	}
+	if made.Made {
+		// A hold names the worktree that was at the path before: a new one is not the one an agent may still run in.
+		forgetHold(state, made.Path)
+	}
+	return made, lock, nil
+}
+
+// undoWorktree removes the worktree when this start made it, and returns cause; one that was there before stays.
+func (g *Gateway) undoWorktree(ctx context.Context, wt *worktree.Result, lock *worktreeLock, cause error) error {
+	if wt == nil || !wt.Made {
+		return cause
+	}
+	if err := g.worktrees.Undo(ctx, *wt); err != nil {
+		return fmt.Errorf("%w (and the new worktree %s could not be removed: %w)", cause, wt.Path, err)
+	}
+	if lock != nil && lock.created {
+		// This start made the lock file and the worktree it guarded is gone again: the file would make later plain starts wait.
+		lock.forget()
+	}
+	return cause
+}
+
 // issueSite is the Issue's checkout as a start resolves it, with the Project's agent.toml settings and the folders they were read from.
 type issueSite struct {
 	dir      string
@@ -355,10 +456,13 @@ func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWork
 const (
 	worktreeTernSilentReason = "Tern did not answer, so it cannot be told whether an agent runs in that worktree. Try again."
 	worktreeHeldReason       = "A start that may have launched an agent in that worktree did not finish. Close that agent by hand; this refusal ends after 24 hours."
+	worktreeCrunchReason     = "The Crunch run on %s holds an Issue in that worktree. It can be removed once the run is through with that Issue."
+	worktreeCrunchUnread     = "crunch.json cannot be read, so it cannot be told whether a Crunch run holds that worktree."
 )
 
 // worktreeInUse is why the worktree at path may not be removed now, "" when nothing known runs in it: an entry of this host's
-// agents.json that Tern still lists runs in it, a start that may have launched an agent there left it held, or Tern cannot say which
+// agents.json that Tern still lists runs in it, a start that may have launched an agent there left it held, a Crunch run holds an
+// Issue there (its subagent has no entry and no block of its own), or Tern cannot say which
 // blocks are alive (a removal never forces a tree with changes, but it is not worth the risk either).
 func (g *Gateway) worktreeInUse(ctx context.Context, state, path string) (string, error) {
 	file, err := g.agentsFile()
@@ -371,6 +475,12 @@ func (g *Gateway) worktreeInUse(ctx context.Context, state, path string) (string
 	}
 	if g.held(state, path) {
 		return worktreeHeldReason, nil
+	}
+	if ref, held := crunchHolds(state, path); held {
+		if ref == "" {
+			return worktreeCrunchUnread, nil
+		}
+		return fmt.Sprintf(worktreeCrunchReason, ref), nil
 	}
 	var using []model.AgentEntry
 	for _, e := range entries {
@@ -533,7 +643,8 @@ func (g *Gateway) retryBusyLeaving(ctx context.Context) {
 
 func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e model.AgentEntry, lock *worktreeLock) {
 	reason, err := g.worktreeInUse(ctx, state, e.Worktree)
-	if err != nil || reason == worktreeTernSilentReason {
+	// Both are about what cannot be asked just now, so the record stays for a later cleanup.
+	if err != nil || reason == worktreeTernSilentReason || reason == worktreeCrunchUnread {
 		return
 	}
 	if reason != "" {

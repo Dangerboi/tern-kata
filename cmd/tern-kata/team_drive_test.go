@@ -33,6 +33,7 @@ func TestTeamDriveIsAVerbAndTakesOnlyTheDaemonFlag(t *testing.T) {
 type driveSend struct {
 	sent   []model.Cmd
 	driven model.TeamsDriven
+	runs   model.CrunchDriven
 }
 
 func (d *driveSend) send(cmd model.Cmd) model.Msg {
@@ -40,7 +41,32 @@ func (d *driveSend) send(cmd model.Cmd) model.Msg {
 	if _, ok := cmd.(model.SwitchDaemon); ok {
 		return model.DaemonSwitched{}
 	}
+	if _, ok := cmd.(model.DriveCrunch); ok {
+		return d.runs
+	}
 	return d.driven
+}
+
+func TestTeamDriveDrivesTheCrunchRunsAfterTheTeamsWhateverBecameOfThem(t *testing.T) {
+	d := &driveSend{driven: model.TeamsDriven{Started: []model.AgentEntry{{IssueRef: "demo#c1c1"}}, Err: errors.New("teams.json: damaged")},
+		runs: model.CrunchDriven{Lines: []string{"Crunch on demo#r1 paused."}}}
+	var out bytes.Buffer
+	err := runTeamDrive(LaunchPlan{Subcommand: "team", Drive: true}, "/w", d.send, &out)
+	if len(d.sent) != 2 || !reflect.DeepEqual(d.sent[1], model.DriveCrunch{Workspace: "/w", Headless: true}) {
+		t.Fatalf("sent %+v", d.sent)
+	}
+	if lines := strings.Split(out.String(), "\n"); len(lines) != 3 || lines[1] != "Crunch on demo#r1 paused." {
+		t.Errorf("printed %q", out.String())
+	}
+	if err == nil || exitStatus(err) != 1 || !strings.Contains(err.Error(), "damaged") {
+		t.Errorf("error %v", err)
+	}
+
+	d = &driveSend{runs: model.CrunchDriven{Failures: []string{"Cannot end demo#r1."}, Err: errors.New("crunch.json: damaged")}}
+	err = runTeamDrive(LaunchPlan{Subcommand: "team", Drive: true}, "/w", d.send, &bytes.Buffer{})
+	if err == nil || exitStatus(err) != 1 || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "demo#r1") || !strings.Contains(err.Error(), "crunch.json") {
+		t.Errorf("a failed drive of the runs: %v", err)
+	}
 }
 
 func TestTeamDriveSendsOneHeadlessDriveFromTheWorkingFolder(t *testing.T) {
@@ -49,7 +75,7 @@ func TestTeamDriveSendsOneHeadlessDriveFromTheWorkingFolder(t *testing.T) {
 	if err := runTeamDrive(LaunchPlan{Subcommand: "team", Drive: true}, "/w", d.send, &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.sent) != 1 || !reflect.DeepEqual(d.sent[0], model.DriveTeams{Workspace: "/w", Headless: true}) {
+	if len(d.sent) != 2 || !reflect.DeepEqual(d.sent[0], model.DriveTeams{Workspace: "/w", Headless: true}) {
 		t.Fatalf("sent %+v", d.sent)
 	}
 	if got := out.String(); !strings.Contains(got, "demo#c1c1") || strings.Count(got, "\n") != 1 {
@@ -88,7 +114,7 @@ func TestTeamDriveDaemonSwitchesConnectionZeroFirst(t *testing.T) {
 	if err := runTeamDrive(LaunchPlan{Subcommand: "team", Drive: true, Daemon: "other"}, "/w", d.send, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.sent) != 2 || d.sent[0] != (model.SwitchDaemon{Workspace: "/w", Name: "other"}) {
+	if len(d.sent) != 3 || d.sent[0] != (model.SwitchDaemon{Workspace: "/w", Name: "other"}) {
 		t.Fatalf("sent %+v", d.sent)
 	}
 	refused := &driveSend{}

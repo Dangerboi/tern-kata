@@ -1,6 +1,6 @@
 ---
 name: tern-kata
-description: "The tern-kata command line, for what kata alone doesn't do: recurring Issues in words (`recur`), saved views (`views`), the agents tern-kata started (`start`, `stop`, `agents`, `message`, `team`, `worktree remove`), the user's worker (`run`, `worker status`, held runs, setup when asked), migrating old tern-kata attachments, and `update`. Never stop, edit or reconfigure the user's worker unasked."
+description: "The tern-kata command line, for what kata alone doesn't do: recurring Issues in words (`recur`), saved views (`views`), the agents tern-kata started (`start`, `stop`, `agents`, `message`, `team`, `worktree remove`), a run through a Project's ready Issues (`crunch`), the user's worker (`run`, `worker status`, held runs, setup when asked), migrating old tern-kata attachments, and `update`. Never stop, edit or reconfigure the user's worker unasked."
 ---
 
 `tern-kata --help` lists every subcommand and flag. Issue work itself (create, claim, comment, close, attachments, job definitions) is kata's: see the `kata` skill.
@@ -66,6 +66,26 @@ tern-kata worktree remove <ref> [--json]             # remove the Issue's worktr
 - `message` never overwrites an unread message: it names that agent and exits 1.
 - A message to an agent on another host needs kata's identity mode (`[auth] require_token_identity`) and a sender the agent accepts; otherwise it is refused with the reason.
 - BRANCH is the agent's Issue worktree branch, `-` in the shared checkout.
+
+## Crunch
+
+A Crunch run has a lead agent work through the ready Issues of the folder's Project, each by a subagent on its own branch. Start, resume or stop one only when the user asks: it claims many Issues and spends model usage.
+
+```bash
+tern-kata crunch --dry-run [flags]       # order, what waits and what is left out, with reasons; starts nothing
+tern-kata crunch [--label L] [--priority P0-P4 | --all] [--limit N] [--parallel N] [--verify] [--tab|--split|--background]
+tern-kata crunch                         # on a paused run: resume it with its own flags
+tern-kata crunch status [--json]         # {run, plan}: state, why it is paused, Issues by stage, what waits for what
+tern-kata crunch pause                   # start nothing more; subagents at work finish
+tern-kata crunch stop                    # the same, then end with a summary on the run's Issue
+```
+
+- It takes P3 and more urgent by default. The lead opens in a new tab, because it asks the user questions there.
+- Finished work stays on its branch. Issues that depend on it start only once it is merged: into the remote's default branch as last fetched, or the checked-out branch without a remote.
+- Before resuming, read the pause reason in `status` and have its cause fixed.
+- Leave the Issues that `status` lists as working to the run, with their worktrees and branches.
+- `tern-kata crunch-lead` is for the run's lead only (`TERN_KATA_CRUNCH` is set in its session). If that is you, run `tern-kata crunch-lead next` and do what it says.
+- Guide: https://github.com/Dangerboi/tern-kata/blob/main/docs/guide/crunch.md
 
 ## The worker
 

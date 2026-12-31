@@ -59,6 +59,7 @@ const (
 	CardAttachmentCopy
 	CardDaemon
 	CardDaemonRemove
+	CardCrunch
 )
 
 type cardEntry struct {
@@ -359,6 +360,14 @@ func buildCards() []cardEntry {
 			modes: []Mode{ModeAgentCard, ModeAgentCardStop, ModeAgentCardForget, ModeAgentCardWorktreeRemove, ModeAgentCardTeam}, mode: Model.AgentCardMode,
 			key:  updateAgentCardKey,
 			busy: func(Model) bool { return false }, fields: []FieldSpec{},
+		},
+		{
+			card: CardCrunch, name: "crunch",
+			modes: []Mode{ModeCrunch, ModeCrunchRun, ModeCrunchStop}, mode: Model.CrunchCardMode,
+			key: crunchCardKey, cancel: CrunchCardCancel,
+			table:   &crunchTable,
+			editing: []fieldEditing{{mode: ModeCrunch, actions: []Action{NextField, PreviousField, NextChoice, PreviousChoice, DeleteInput, ClearInput}, nextAlso: []string{"enter"}}},
+			choices: crunchChoiceSet,
 		},
 		{
 			card: CardAgentMessage, name: "agent-message", open: func(m Model) bool { return m.AgentMessage.Open },

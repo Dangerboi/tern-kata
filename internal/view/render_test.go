@@ -173,6 +173,8 @@ func TestStaleNoticeStaysWhileACollectionLoads(t *testing.T) {
 	if _, ok := idle["main.stale"]; !ok {
 		t.Fatalf("fixture: no stale notice: %v", idle.under("main"))
 	}
+	// The Crunch button belongs to a Project's list, so it leaves with the Project.
+	delete(idle, "main.filters.crunch")
 	sameIDs(t, "main", idle, loading)
 }
 

@@ -1,7 +1,8 @@
 // tern-kata's omp extension: delivers kata notification slots written for this
 // agent (from tern-kata's Attention Page) to the running omp session as user messages,
 // tells the agent when an Issue that blocks its own closes and, when the Pane opted in, when a person comments on its Issue,
-// and names the session to `kata close` so a close carries a transcript reference.
+// names the session to `kata close` so a close carries a transcript reference, and, in a Crunch's lead, reports provider
+// errors to `crunch-lead` and tells the lead the Crunch's state again after a compaction.
 
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 
@@ -650,8 +651,14 @@ interface ExtensionContext {
 const SESSION_EVENTS = ["session_start", "session_switch", "session_branch"] as const;
 
 export interface ExtensionApi {
-  on(event: (typeof SESSION_EVENTS)[number] | "agent_start" | "session_shutdown", handler: (event: unknown, ctx: ExtensionContext) => void): void;
+  on(
+    event: (typeof SESSION_EVENTS)[number] | "agent_start" | "agent_end" | "session_compact" | "session_shutdown",
+    handler: (event: unknown, ctx: ExtensionContext) => void,
+  ): void;
   sendUserMessage(text: string, options: { deliverAs: "aside" }): Promise<unknown> | void;
+  /** omp's extension event bus, where the parent session hears its subagents' events; older omps have none. */
+  events?: { on(channel: string, handler: (data: unknown) => void): unknown };
+  logger?: { warn(message: string, context?: Record<string, unknown>): void };
 }
 
 /** kata's rule for the session id of an agent other than claude and codex (its internal/transcript). */
@@ -748,6 +755,8 @@ export function writeSessionPath(promptFile: string | undefined, ctx: ExtensionC
 export interface KataIo {
   spawn(args: string[], cwd: string | undefined): Spawned;
   run(args: string[], cwd: string | undefined): Promise<{ code: number; stdout: string }>;
+  /** Runs a one-shot program that is not kata; argv[0] is the program. Rejects when it is not done in timeoutMs. */
+  exec(argv: string[], cwd: string | undefined, timeoutMs: number): Promise<{ code: number; stdout: string; stderr?: string }>;
 }
 
 async function* readLines(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {
@@ -782,7 +791,136 @@ export const bunKataIo: KataIo = {
     const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     return { code, stdout };
   },
+  async exec(argv, cwd, timeoutMs) {
+    const proc = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe", env: process.env });
+    const late = Promise.withResolvers<never>();
+    const timer = setTimeout(() => {
+      proc.kill("SIGKILL");
+      late.reject(new Error(`not done after ${timeoutMs / 1000} s`));
+    }, timeoutMs);
+    try {
+      // The race also ends the wait for a pipe that something the program started still holds open after the kill.
+      const done = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      const [stdout, stderr, code] = await Promise.race([done, late.promise]);
+      return { code, stdout, stderr };
+    } finally {
+      clearTimeout(timer);
+    }
+  },
 };
+
+/** Where omp's parent session hears a subagent's session events, as `{ id, event }`. */
+export const SUBAGENT_EVENT_CHANNEL = "task:subagent:event";
+
+/** The longest provider error message passed to `crunch-lead`. */
+const MAX_ERROR_CHARS = 2000;
+const CRUNCH_TIMEOUT_MS = 30_000;
+/** How often a report of a provider error is tried: nothing tells of the error again, and a lost one leaves the run going. */
+const REPORT_TRIES = 3;
+
+/**
+ * The provider error that ended a run, from an `agent_end`; undefined for any other end. An end with `willContinue` is one
+ * omp goes on from (a retry, a fallback model, background work), and an aborted turn is not an error.
+ */
+export function providerError(event: unknown): { status: number; message: string } | undefined {
+  const end = asRecord(event);
+  if (!end || end.willContinue === true || !Array.isArray(end.messages)) return undefined;
+  const last = asRecord(end.messages.findLast((m) => asRecord(m)?.role === "assistant"));
+  if (last?.stopReason !== "error") return undefined;
+  let message = typeof last.errorMessage === "string" ? last.errorMessage.slice(0, MAX_ERROR_CHARS) : "";
+  // The cut must not leave half of a surrogate pair.
+  if (/[\uD800-\uDBFF]$/.test(message)) message = message.slice(0, -1);
+  return { status: typeof last.errorStatus === "number" ? last.errorStatus : 0, message };
+}
+
+function deliver(pi: ExtensionApi, text: string): void {
+  try {
+    Promise.resolve(pi.sendUserMessage(text, { deliverAs: "aside" })).catch(() => {});
+  } catch {
+    // delivery is best effort
+  }
+}
+
+/** What a Crunch's lead does about omp's events. `bin` is this tern-kata (TERN_KATA_BIN). Only the main session calls it. */
+function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
+  let cwd: string | undefined;
+  // Moves on when the conversation is replaced or ends, so a state read for the one before is not sent into the next.
+  let conversation = 0;
+  let unsubscribe: unknown;
+  // Whose error was reported since its turn started: "" for the lead, else a subagent's id.
+  const reported = new Set<string>();
+
+  async function crunchLead(command: string, args: string[] = []): Promise<string | undefined> {
+    let failure: string;
+    try {
+      const result = await io.exec([bin, "crunch-lead", command, ...args], cwd, CRUNCH_TIMEOUT_MS);
+      if (result.code === 0) return result.stdout;
+      failure = `exit ${result.code}: ${(result.stderr ?? "").trim()}`;
+    } catch (error) {
+      failure = String(error);
+    }
+    pi.logger?.warn(`tern-kata: crunch-lead ${command} failed`, { error: failure });
+    return undefined;
+  }
+
+  function ended(agent: string, event: unknown): void {
+    const failed = providerError(event);
+    if (!failed || reported.has(agent)) return;
+    reported.add(agent);
+    const args = ["--status", String(failed.status), "--message", failed.message];
+    if (agent !== "") args.push("--agent", agent);
+    void report(args);
+  }
+
+  async function report(args: string[]): Promise<void> {
+    for (let tried = 0; tried < REPORT_TRIES; tried++) {
+      if ((await crunchLead("provider-error", args)) !== undefined) return;
+    }
+  }
+
+  function onSubagent(data: unknown): void {
+    const payload = asRecord(data);
+    const id = payload?.id;
+    if (typeof id !== "string" || id === "") return;
+    if (asRecord(payload?.event)?.type === "agent_start") reported.delete(id);
+    else if (asRecord(payload?.event)?.type === "agent_end") ended(id, payload?.event);
+  }
+
+  return {
+    /** The main session started, or its conversation was replaced. */
+    session(c: ExtensionContext): void {
+      cwd = c.cwd;
+      conversation++;
+      reported.clear();
+      // Subscribed here and not at load: a subagent loads the extension too, and must not report a second time.
+      unsubscribe ??= pi.events?.on(SUBAGENT_EVENT_CHANNEL, onSubagent);
+    },
+    turnStarted(): void {
+      reported.delete("");
+    },
+    turnEnded(event: unknown, c: ExtensionContext): void {
+      cwd = c.cwd;
+      ended("", event);
+    },
+    async compacted(c: ExtensionContext): Promise<void> {
+      cwd = c.cwd;
+      const before = conversation;
+      const state = (await crunchLead("state"))?.trim();
+      if (before !== conversation) return;
+      deliver(
+        pi,
+        state
+          ? `The conversation was compacted. See which of your subagents still run before you start anything. Here is where the Crunch you lead stands:\n\n${state}`
+          : "The conversation was compacted and the Crunch's state could not be read: run `tern-kata crunch-lead state` yourself.",
+      );
+    },
+    shutdown(): void {
+      conversation++;
+      if (typeof unsubscribe === "function") unsubscribe();
+      unsubscribe = undefined;
+    },
+  };
+}
 
 export function createExtension(
   env: Record<string, string | undefined>,
@@ -791,6 +929,8 @@ export function createExtension(
 ): (pi: ExtensionApi) => void {
   return (pi) => {
     const config = readConfig(env);
+    const bin = (env.TERN_KATA_BIN ?? "").trim();
+    const lead = (env.TERN_KATA_CRUNCH ?? "").trim() !== "" && bin !== "" ? createLead(pi, io, bin) : undefined;
     // A reopened agent's command line has lost its @<prompt> word; the wrapper names the file instead (ompext.PromptFileEnv).
     const promptFile = promptFileFromArgv(argv) ?? optionalText(env[PROMPT_FILE_ENV]);
     let ctx: ExtensionContext = {};
@@ -802,13 +942,7 @@ export function createExtension(
         spawn: (args) => io.spawn(args, ctx.cwd),
         run: (args) => io.run(args, ctx.cwd),
         now: () => Date.now(),
-        deliver: (text) => {
-          try {
-            Promise.resolve(pi.sendUserMessage(text, { deliverAs: "aside" })).catch(() => {});
-          } catch {
-            // delivery is best effort
-          }
-        },
+        deliver: (text) => deliver(pi, text),
         setTimer: (fn, ms) => {
           const guarded = () => {
             try {
@@ -837,6 +971,7 @@ export function createExtension(
         if (c.agent?.kind === "sub") return;
         exportTranscriptSession(env, c);
         writeSession(c);
+        lead?.session(c);
         if (name !== "session_start" || !config) return;
         ctx = c;
         follower ??= build(config);
@@ -846,10 +981,20 @@ export function createExtension(
     pi.on("agent_start", (_event, c) => {
       if (c.agent?.kind === "sub") return;
       writeSession(c);
+      lead?.turnStarted();
     });
     pi.on("session_shutdown", () => {
       follower?.stop();
+      lead?.shutdown();
     });
+    if (lead) {
+      pi.on("agent_end", (event, c) => {
+        if (c.agent?.kind !== "sub") lead.turnEnded(event, c);
+      });
+      pi.on("session_compact", (_event, c) => {
+        if (c.agent?.kind !== "sub") void lead.compacted(c);
+      });
+    }
   };
 }
 

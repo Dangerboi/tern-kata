@@ -291,6 +291,7 @@ func (m Model) typedWork() []string {
 	add(m.RecurrenceForm.Open && !m.RecurrenceForm.Saving && m.recurrenceFormChanged(), "a recurrence")
 	add(m.TokenForm.Open && !m.TokenForm.Saving && !m.TokenForm.Done && strings.TrimSpace(m.TokenForm.Values.Name) != "", "a token")
 	add(m.ProjectForm.Open && !m.ProjectForm.Saving && m.typedSinceOpen(CardProject, m.ProjectForm.Name), "a Project name")
+	add(m.Crunch.Open && m.Crunch.Values != crunchDefaults, "a Crunch run's options")
 	return work
 }
 

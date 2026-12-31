@@ -1151,6 +1151,9 @@ describe("extension factory", () => {
       async run() {
         return { code: 0, stdout };
       },
+      async exec() {
+        return { code: 0, stdout: "" };
+      },
     };
     const pi: ExtensionApi = {
       on: (event: string, handler: Handler) => void handlers.set(event, handler),
@@ -1292,6 +1295,232 @@ describe("extension factory", () => {
   });
 });
 
+describe("a Crunch's lead", () => {
+  type Ctx = { agent?: { kind?: string }; cwd?: string };
+  type Result = { code: number; stdout: string; stderr?: string };
+
+  const env = { TERN_KATA_CRUNCH: "1", TERN_KATA_BIN: "/opt/tern-kata" };
+  const main: Ctx = { agent: { kind: "main" }, cwd: "/repo" };
+  const sub: Ctx = { agent: { kind: "sub" }, cwd: "/repo" };
+
+  function wire(environment: Record<string, string | undefined> = env, options: { bus?: boolean; exec?: () => Promise<Result> } = {}) {
+    const handlers = new Map<string, (event: unknown, ctx: Ctx) => void>();
+    const listeners = new Set<(data: unknown) => void>();
+    const runs: Array<{ argv: string[]; cwd: string | undefined; timeoutMs: number }> = [];
+    const sent: Array<{ text: string; options: unknown }> = [];
+    const warnings: string[] = [];
+    const io: KataIo = {
+      spawn: (args) => fakeChild(args),
+      async run() {
+        return { code: 0, stdout: "" };
+      },
+      exec(argv, cwd, timeoutMs) {
+        runs.push({ argv, cwd, timeoutMs });
+        return options.exec?.() ?? Promise.resolve({ code: 0, stdout: "held: demo#abcd\n" });
+      },
+    };
+    const pi: ExtensionApi = {
+      on: (event: string, handler: (event: unknown, ctx: Ctx) => void) => void handlers.set(event, handler),
+      sendUserMessage: (text, opts) => void sent.push({ text, options: opts }),
+      events:
+        options.bus === false
+          ? undefined
+          : {
+              on: (channel, handler) => {
+                if (channel !== "task:subagent:event") return () => {};
+                listeners.add(handler);
+                return () => listeners.delete(handler);
+              },
+            },
+      logger: { warn: (message) => void warnings.push(message) },
+    };
+    createExtension(environment, io)(pi);
+    const emit = (event: string, payload: unknown = {}, ctx: Ctx = main) => handlers.get(event)?.(payload, ctx);
+    const child = (id: string, event: unknown) => {
+      for (const listener of listeners) listener({ id, event });
+    };
+    return { emit, child, listeners, runs, sent, warnings };
+  }
+
+  const end = (last: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    type: "agent_end",
+    messages: [{ role: "user" }, { role: "assistant", ...last }],
+    ...extra,
+  });
+  const failed = (errorStatus: number | undefined, errorMessage: string) => end({ stopReason: "error", errorStatus, errorMessage });
+  const report = (status: string, message: string, ...more: string[]) => [
+    "/opt/tern-kata",
+    "crunch-lead",
+    "provider-error",
+    "--status",
+    status,
+    "--message",
+    message,
+    ...more,
+  ];
+
+  test("a lead's run that ends on a provider error is reported, with a time limit of 30 s in its folder", () => {
+    const w = wire();
+    w.emit("session_start");
+    w.emit("agent_end", failed(401, "401 Incorrect API key; $(rm -rf /)"));
+    expect(w.runs).toEqual([{ argv: report("401", "401 Incorrect API key; $(rm -rf /)"), cwd: "/repo", timeoutMs: 30_000 }]);
+  });
+
+  test("an error without a status is reported as 0", () => {
+    const w = wire();
+    w.emit("session_start");
+    w.emit("agent_end", failed(undefined, "connection refused"));
+    expect(w.runs[0].argv).toEqual(report("0", "connection refused"));
+  });
+
+  test("the message is cut to 2000 characters, never inside a surrogate pair", () => {
+    const w = wire();
+    w.emit("session_start");
+    w.emit("agent_end", failed(500, "x".repeat(2500)));
+    w.emit("agent_start");
+    w.emit("agent_end", failed(500, "x".repeat(1999) + "😀"));
+    expect(w.runs.map((r) => r.argv[6])).toEqual(["x".repeat(2000), "x".repeat(1999)]);
+  });
+
+  test("an aborted turn, a retried or fallen-back turn and a normal end run nothing", () => {
+    const w = wire();
+    w.emit("session_start");
+    const events = [
+      end({ stopReason: "aborted", errorMessage: "Interrupted by user" }),
+      end({ stopReason: "error", errorStatus: 429, errorMessage: "slow down" }, { willContinue: true }),
+      end({ stopReason: "stop" }),
+      { type: "agent_end", messages: [] },
+    ];
+    for (const event of events) {
+      w.emit("agent_end", event);
+      w.child("Child", event);
+    }
+    expect(w.runs).toEqual([]);
+  });
+
+  test("the last assistant message decides, not an earlier error or a later message of another role", () => {
+    const w = wire();
+    w.emit("session_start");
+    const error = { role: "assistant", stopReason: "error", errorStatus: 500, errorMessage: "boom" };
+    w.emit("agent_end", { type: "agent_end", messages: [error, { role: "assistant", stopReason: "stop" }] });
+    expect(w.runs).toEqual([]);
+    w.emit("agent_end", { type: "agent_end", messages: [error, { role: "developer" }] });
+    expect(w.runs).toHaveLength(1);
+  });
+
+  test("an error told twice for one turn is reported once; the next turn's is reported again", () => {
+    const w = wire();
+    w.emit("session_start");
+    w.emit("agent_end", failed(401, "no"));
+    w.emit("agent_end", failed(401, "no"));
+    w.child("A", failed(401, "no"));
+    w.child("A", failed(401, "no"));
+    expect(w.runs).toHaveLength(2);
+    w.emit("agent_start");
+    w.emit("agent_end", failed(401, "no"));
+    w.child("A", { type: "agent_start" });
+    w.child("A", failed(401, "no"));
+    expect(w.runs).toHaveLength(4);
+  });
+
+  test("subagents failing at the same moment are each reported with their id", () => {
+    const w = wire(env, { exec: () => Promise.withResolvers<Result>().promise });
+    w.emit("session_start");
+    w.child("One", failed(429, "quota"));
+    w.child("Two", failed(429, "quota"));
+    expect(w.runs.map((r) => r.argv)).toEqual([report("429", "quota", "--agent", "One"), report("429", "quota", "--agent", "Two")]);
+  });
+
+  test("a subagent's own session neither reports nor listens", () => {
+    const w = wire();
+    w.emit("session_start", {}, sub);
+    w.emit("agent_end", failed(401, "no"), sub);
+    w.emit("session_compact", {}, sub);
+    expect(w.listeners.size).toBe(0);
+    expect(w.runs).toEqual([]);
+  });
+
+  test("switching the session listens once, and shutdown stops listening", () => {
+    const w = wire();
+    w.emit("session_start");
+    w.emit("session_switch");
+    expect(w.listeners.size).toBe(1);
+    w.emit("session_shutdown");
+    expect(w.listeners.size).toBe(0);
+  });
+
+  test("an omp without pi.events still reports the lead's errors and state", async () => {
+    const w = wire(env, { bus: false });
+    w.emit("session_start");
+    w.emit("agent_end", failed(403, "forbidden"));
+    w.emit("session_compact");
+    await flush();
+    expect(w.runs.map((r) => r.argv[2])).toEqual(["provider-error", "state"]);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  test("after a compaction the state is sent as an aside, behind a sentence that says why", async () => {
+    const w = wire();
+    w.emit("session_start");
+    w.emit("session_compact");
+    await flush();
+    expect(w.runs).toEqual([{ argv: ["/opt/tern-kata", "crunch-lead", "state"], cwd: "/repo", timeoutMs: 30_000 }]);
+    expect(w.sent).toEqual([
+      { text: "The conversation was compacted. See which of your subagents still run before you start anything. Here is where the Crunch you lead stands:\n\nheld: demo#abcd", options: { deliverAs: "aside" } },
+    ]);
+  });
+
+  test("a state that cannot be read tells the lead to run it itself, and the failure is logged", async () => {
+    for (const exec of [async () => ({ code: 1, stdout: "", stderr: "no record" }), () => Promise.reject(new Error("not done after 30 s"))]) {
+      const w = wire(env, { exec });
+      w.emit("session_start");
+      w.emit("session_compact");
+      await flush();
+      expect(w.sent).toHaveLength(1);
+      expect(w.sent[0].text).toContain("run `tern-kata crunch-lead state` yourself");
+      expect(w.warnings).toEqual(["tern-kata: crunch-lead state failed"]);
+    }
+  });
+
+  test("a failed report is logged and nothing is sent", async () => {
+    const w = wire(env, { exec: () => Promise.reject(new Error("ENOENT")) });
+    w.emit("session_start");
+    w.emit("agent_end", failed(401, "no"));
+    await flush();
+    // Tried again, since nothing tells of the error a second time.
+    expect(w.runs).toHaveLength(3);
+    expect(w.warnings).toEqual(Array(3).fill("tern-kata: crunch-lead provider-error failed"));
+    expect(w.sent).toEqual([]);
+  });
+
+  test("a state that arrives after a session switch or shutdown is not sent", async () => {
+    for (const event of ["session_switch", "session_branch", "session_shutdown"]) {
+      const read = Promise.withResolvers<Result>();
+      const w = wire(env, { exec: () => read.promise });
+      w.emit("session_start");
+      w.emit("session_compact");
+      w.emit(event);
+      read.resolve({ code: 0, stdout: "old state" });
+      await flush();
+      expect(w.sent).toEqual([]);
+    }
+  });
+
+  test("a session without both variables does none of it", async () => {
+    for (const environment of [{}, { TERN_KATA_CRUNCH: "1" }, { TERN_KATA_BIN: "/opt/tern-kata" }, { TERN_KATA_CRUNCH: " ", TERN_KATA_BIN: "/opt/tern-kata" }]) {
+      const w = wire(environment);
+      w.emit("session_start");
+      w.emit("agent_end", failed(401, "no"));
+      w.child("A", failed(401, "no"));
+      w.emit("session_compact");
+      await flush();
+      expect(w.listeners.size).toBe(0);
+      expect(w.runs).toEqual([]);
+      expect(w.sent).toEqual([]);
+    }
+  });
+});
+
 describe("session path file", () => {
   type Handler = (event: unknown, ctx: { agent?: { kind?: string }; sessionManager?: { getSessionFile?(): string | undefined } }) => void;
 
@@ -1300,6 +1529,9 @@ describe("session path file", () => {
     const io: KataIo = {
       spawn: (args) => fakeChild(args),
       async run() {
+        return { code: 0, stdout: "" };
+      },
+      async exec() {
         return { code: 0, stdout: "" };
       },
     };

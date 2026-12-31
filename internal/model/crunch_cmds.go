@@ -1,0 +1,152 @@
+package model
+
+import "time"
+
+// StartCrunch asks the gateway to start a run in the Project, or to resume its paused one: the run Issue and the record, then the
+// lead where Placement says. Resuming keeps the flags the run was started with; a lead still there is kept, and Placement counts only
+// when a new one is needed.
+type StartCrunch struct {
+	// Connection is the daemon connection the start was asked on (see StartAgent).
+	Connection                  int
+	Workspace, PaneBlock, Actor string
+	ProjectID                   int64
+	ProjectName                 string
+	Flags                       CrunchFlags
+	Placement                   AgentPlacement
+	// Resume refuses to start a new run, and its absence to resume one: the caller has read which it is.
+	Resume bool
+}
+
+func (StartCrunch) cmd() {}
+
+// CrunchStarted answers StartCrunch. Existing is the Project's run that kept another from starting.
+type CrunchStarted struct {
+	Run      CrunchRun
+	Resumed  bool
+	Lead     AgentEntry
+	Existing *CrunchRun
+	Runs     []CrunchRun
+	// Note is worded for a Notice: something that went wrong after the start and stopped nothing.
+	Note string
+	Err  error
+}
+
+func (CrunchStarted) msg() {}
+
+// SetCrunchState asks the gateway to pause or stop a run. Resuming is StartCrunch, since it may need a new lead.
+type SetCrunchState struct {
+	Workspace, IssueUID, IssueRef string
+	Stop                          bool
+}
+
+func (SetCrunchState) cmd() {}
+
+// CrunchStateSet answers SetCrunchState. Ended says that a stop found nothing being worked and ended the run at once.
+type CrunchStateSet struct {
+	IssueRef string
+	Stop     bool
+	Ended    bool
+	Summary  string
+	Runs     []CrunchRun
+	Err      error
+}
+
+func (CrunchStateSet) msg() {}
+
+// PreviewCrunch asks what a run with these flags would do. It reads Kata only.
+type PreviewCrunch struct {
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	Flags      CrunchFlags
+}
+
+func (PreviewCrunch) cmd() {}
+
+type CrunchPreviewed struct {
+	ProjectID int64
+	Flags     CrunchFlags
+	Plan      CrunchPlan
+	Err       error
+}
+
+func (CrunchPreviewed) msg() {}
+
+// DriveCrunch asks the gateway to move every run of crunch.json forward, with no Pane as DriveTeams.Headless (see there for Exited and
+// HostLoadedAt) or from a Pane. It starts no agent.
+type DriveCrunch struct {
+	Connection       int
+	Workspace, Actor string
+	Exited           []string
+	Headless         bool
+	HostLoadedAt     time.Time
+}
+
+func (DriveCrunch) cmd() {}
+
+// CrunchDriven answers DriveCrunch: the records as they stand, a line for each run that paused or ended, and what went wrong.
+type CrunchDriven struct {
+	Runs     []CrunchRun
+	Lines    []string
+	Failures []string
+	Err      error
+}
+
+func (CrunchDriven) msg() {}
+
+// CrunchLeadVerb is one `tern-kata crunch-lead` command.
+type CrunchLeadVerb string
+
+const (
+	CrunchLeadState         CrunchLeadVerb = "state"
+	CrunchLeadNext          CrunchLeadVerb = "next"
+	CrunchLeadPrepared      CrunchLeadVerb = "prepared"
+	CrunchLeadQuestion      CrunchLeadVerb = "question"
+	CrunchLeadHold          CrunchLeadVerb = "hold"
+	CrunchLeadAsked         CrunchLeadVerb = "asked"
+	CrunchLeadAnswer        CrunchLeadVerb = "answer"
+	CrunchLeadStart         CrunchLeadVerb = "start"
+	CrunchLeadFinish        CrunchLeadVerb = "finish"
+	CrunchLeadFail          CrunchLeadVerb = "fail"
+	CrunchLeadHandOver      CrunchLeadVerb = "hand-over"
+	CrunchLeadProviderError CrunchLeadVerb = "provider-error"
+)
+
+// CrunchLeadCall asks the gateway to do what the lead of the run RunUID asked. Only the fields its verb takes are set.
+type CrunchLeadCall struct {
+	Workspace, RunUID string
+	// Session is the omp session the command runs in, "" when it is not known.
+	Session string
+	Verb    CrunchLeadVerb
+	Ref     string
+	Files   []string
+	Design  string
+	// Questions are the ids `--hold` and `--for` name; Question is the one `question` adds.
+	Questions   []string
+	Question    CrunchQuestion
+	QuestionID  string
+	Text        string
+	Recommended bool
+	Closer      CrunchCloser
+	Confirmer   string
+	Commit      string
+	Tests       []string
+	Reason      string
+	Status      int
+	Agent       string
+	// Again redoes a `start` of an Issue being worked; JSON says the answer is read as data, which carries no words.
+	Again, JSON bool
+}
+
+func (CrunchLeadCall) cmd() {}
+
+// CrunchLeadAnswered answers CrunchLeadCall: Text is what the lead reads, Plan and Run what `--json` prints. Err is a refusal or a failure,
+// in a sentence that says what to do.
+type CrunchLeadAnswered struct {
+	Text string
+	Run  CrunchRun
+	Plan CrunchPlan
+	Err  error
+}
+
+func (CrunchLeadAnswered) msg() {}

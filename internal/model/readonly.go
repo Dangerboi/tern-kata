@@ -32,6 +32,8 @@ var writingActions = map[Action]bool{
 	AgentCardSplit: true, AgentCardTab: true, AgentCardNewBackground: true,
 	AgentCardWorktreeSplit: true, AgentCardWorktreeTab: true, AgentCardWorktreeBackground: true,
 	AgentCardMessage: true, AgentCardQuickReply: true, AgentCardForget: true, AgentCardTeam: true, AgentCardTeamStart: true,
+	CrunchCardSplit: true, CrunchCardTab: true, CrunchCardBackground: true, CrunchCardPause: true, CrunchCardStop: true,
+	CrunchCardStopConfirm: true, CrunchCardContinueSplit: true, CrunchCardContinueTab: true, CrunchCardContinueBackground: true,
 
 	NewJobAction: true, EditJobAction: true, PauseJobAction: true, ArchiveJobAction: true, NewIssueJobAction: true, ReapRunAction: true,
 	NewWorkflow: true, EditWorkflow: true, ArchiveWorkflowAction: true, RestoreWorkflowAction: true,
@@ -71,6 +73,10 @@ func writeError(msg Msg) error {
 	case FederationEnrolled:
 		return msg.Err
 	case FederationSpokeNamed:
+		return msg.Err
+	case CrunchStarted:
+		return msg.Err
+	case CrunchStateSet:
 		return msg.Err
 	}
 	_, _, err, _ := outcomeOf(msg)
