@@ -226,14 +226,18 @@ func TestCrunchPauseAndStopNeedARunOfTheFoldersProject(t *testing.T) {
 		word  string
 		stop  bool
 		ended bool
+		pause model.CrunchPause
 		says  string
 	}{
-		{"pause", false, false, "Paused Crunch on demo#r1"},
-		{"stop", true, false, "demo#r1 is stopping"},
-		{"stop", true, true, "it has ended.\nClosed: one\n"},
+		{"pause", false, false, "", "Paused Crunch on demo#r1"},
+		{"stop", true, false, "", "demo#r1 is stopping"},
+		{"stop", true, false, model.CrunchPauseLeadGone, "its lead is gone"},
+		{"stop", true, true, "", "it has ended.\nClosed: one\n"},
 	} {
 		f := newCrunchFake()
-		f.runs[3], f.runs[9] = crunchRun(model.CrunchRunning), other
+		mine := crunchRun(model.CrunchRunning)
+		mine.Pause = tc.pause
+		f.runs[3], f.runs[9] = mine, other
 		f.planErr = errors.New("kata is down") // the record is enough to pause or stop
 		f.set = model.CrunchStateSet{IssueRef: "demo#r1", Stop: tc.stop, Ended: tc.ended}
 		if tc.ended {
