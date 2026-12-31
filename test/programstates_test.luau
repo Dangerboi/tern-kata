@@ -114,7 +114,7 @@ local function shell(program: string?)
 end
 
 test("a typed agent that was suspended keeps its state, and fg brings it back to be ended", function()
-    for _, fg in {"fg", "%", "%1", "fg 1", "fg %1"} do
+    for _, fg in {"fg", "%", "%1", "fg 1", "fg %1", "fg %+", "fg %-", "fg %claude", "fg; true"} do
         local watch, run, done, look = shell()
         run(claude)
         status(watch, 4, "working")
@@ -154,7 +154,7 @@ test("fish and `&` set a line aside, any other end of it ends the agent", functi
     same(look(), "")
 end)
 
-test("an ended agent stays ended until a line runs it again, whatever that line is", function()
+test("an ended agent comes back only when an agent's line starts, whatever the daemon says", function()
     local codex = line("codex")
     local watch, run, done, look = shell()
     run(claude)
@@ -163,37 +163,52 @@ test("an ended agent stays ended until a line runs it again, whatever that line 
     run("ls")
     same(look(), "4:ended")
     same(done(0), false)
-    -- A late word about the dead one, with no line running.
     status(watch, 4, "idle")
     same(look(), "4:ended")
-    -- A script, an alias or `!!` that started it again: the daemon speaks while the line runs.
+    -- A script, an alias or a plain `claude` in that shell.
     run("./again.sh")
-    same(look(), "4:ended")
     status(watch, 4, "working")
-    same(look(), "4:working")
-    same(done(0), true)
+    same(look(), "4:ended")
+    same(done(0), false)
     -- The next agent's line is unknown until its program reports.
     run(codex)
     same(look(), "4:")
     status(watch, 4, "idle")
     same(look(), "4:")
-    done(137)
-    status(watch, 4, "working")
-    same(look(), "4:ended")
 end)
 
-test("a word with no line running is about the dead one, one while a line runs brings the agent back though unchanged", function()
-    local watch, run, done, look = shell("/usr/bin/fish")
+test("an agent set aside keeps its state while another line runs, and says it is set aside", function()
+    local watch, run, done = shell("/usr/bin/fish")
+    local function said(): string
+        local info = {pane = 4, program = "/usr/bin/fish"}
+        local agent = programstates.agents(watch, {}, {programstates.pane(watch, info)})[1]
+        return `{agent.state} {agent.aside}`
+    end
     run(claude)
-    status(watch, 4, "working")
-    done(137)
-    run("ls")
+    status(watch, 4, "idle", "done")
     done(0)
-    status(watch, 4, "idle")
-    same(look(), "4:ended")
-    run("again")
-    same((status(watch, 4, "idle")), 4)
-    same(look(), "4:idle")
+    same(said(), "idle true")
+    run("claude")
+    status(watch, 4, "working")
+    same(said(), "idle true")
+    done(0)
+    -- A new subscription prints the pane's last word again, which the other program left.
+    table.clear(watch.states)
+    run("make")
+    status(watch, 4, "working")
+    same(said(), " true")
+    done(0)
+    run("fg")
+    status(watch, 4, "waiting_input")
+    same(said(), "waiting_input nil")
+end)
+
+test("an agent Tern lists says it is set aside too", function()
+    local watch = programstates.watch()
+    status(watch, 4, "idle", "done")
+    local panes = {{pane = 4, line = line("claude"), aside = true}}
+    local listed = {{pane = 4, command = line("claude"), state = "idle"}}
+    same(programstates.agents(watch, listed, panes)[1].aside, true)
 end)
 
 test("a window opened later reads the end from the pane, and a stale last line does not undo a start", function()

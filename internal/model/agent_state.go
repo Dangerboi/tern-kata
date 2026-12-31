@@ -36,6 +36,8 @@ type AgentState struct {
 	LastMessage string
 	Command     string
 	Hidden      AgentSeen
+	// Aside says the agent is suspended, or in the background, in the shell it was typed into: its state is its last one.
+	Aside bool
 }
 
 // Shown is the word a state is shown as: a guessed end reads as an exit.
@@ -46,12 +48,13 @@ func (s AgentStateWord) Shown() AgentStateWord {
 	return s
 }
 
-// liveness ranks what two panes of one relay say of one agent: a guessed end, then the block's own exit, then a living word.
+// liveness ranks what two panes of one relay say of one agent: a block's exit, then the guessed end of the shell that ran it
+// again, then a living word.
 func (s AgentStateWord) liveness() int {
 	switch s {
-	case AgentEnded:
-		return 0
 	case AgentExited:
+		return 0
+	case AgentEnded:
 		return 1
 	}
 	return 2

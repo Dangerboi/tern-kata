@@ -409,7 +409,7 @@ func (m Model) resolveAgent(s AgentState) AgentState {
 func relayAgents(m Model, msg AgentStatesMsg) (Model, []Cmd) {
 	before := m.Agents.States
 	// One entry may be listed twice, by a shell that runs its prompt file again and by the dead block it first ran in: a living
-	// agent wins over an end, and a block's own exit over a guessed one.
+	// agent wins over an end, and the shell's guessed end over the dead block's exit, which is an earlier run's.
 	states := make([]AgentState, 0, len(msg.States))
 	for _, s := range msg.States {
 		s = m.resolveAgent(s)
@@ -449,7 +449,7 @@ func relayAgents(m Model, msg AgentStatesMsg) (Model, []Cmd) {
 		if m.Agents.answered(e.Block) && !slices.Contains(m.Agents.recheck, e.Block) {
 			m.Agents.recheck = append(slices.Clone(m.Agents.recheck), e.Block)
 		}
-		moved = moved || m.Agents.answered(e.Block) || m.Agents.enteredFinished(e.Block)
+		moved = moved || m.Agents.answered(e.Block) || m.Agents.enteredFinished(e.Block) || m.Agents.entered(e.Block, AgentEnded)
 	}
 	if len(suspects) == 0 && !unmapped && !moved {
 		return m, nil

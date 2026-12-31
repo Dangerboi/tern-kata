@@ -97,13 +97,13 @@ func TestAGuessedEndClearsNothingAndRefusesNoMessage(t *testing.T) {
 	if got := again.IssueAgents("u1")[0].State; got != "" {
 		t.Fatalf("run again reads %q", got)
 	}
-	// In one relay, the guess beside the block's own exit, and a living word beside that.
+	// In one relay, the shell's guess beside the dead block it first ran in, and a living word beside that exit.
 	for _, c := range []struct {
 		states []model.AgentState
 		want   model.AgentStateWord
 	}{
-		{[]model.AgentState{st("11", "exited", ""), st("11", "ended", "")}, model.AgentExited},
-		{[]model.AgentState{st("11", "ended", ""), st("11", "exited", "")}, model.AgentExited},
+		{[]model.AgentState{st("11", "exited", ""), st("11", "ended", "")}, model.AgentEnded},
+		{[]model.AgentState{st("11", "ended", ""), st("11", "exited", "")}, model.AgentEnded},
 		{[]model.AgentState{st("11", "working", ""), st("11", "exited", "")}, model.AgentWorking},
 	} {
 		got, _ := relay(t, m, c.states...)
@@ -119,6 +119,23 @@ func TestAGuessedEndClearsNothingAndRefusesNoMessage(t *testing.T) {
 	m, _ = relay(t, m, st("11", "ended", ""))
 	if got := m.IssueAgents("u1")[0].State; got != model.AgentExited {
 		t.Fatalf("reads %q after a guess", got)
+	}
+}
+
+// The dead start block's exit is an earlier run's while another pane has the agent: nothing is cleared for the shell that
+// runs it again, also once that is guessed to have ended. With no other pane the block's exit counts.
+func TestADeadStartBlockClearsNothingWhileAShellHasTheAgent(t *testing.T) {
+	m, _ := relay(t, addressPane(), st("11", "working", ""))
+	m, cmds := relay(t, m, st("11", "exited", ""), st("11", "ended", ""))
+	if got := addressClears(cmds); len(got) != 0 {
+		t.Fatalf("cleared %v", got)
+	}
+	m, cmds = relay(t, m, st("11", "exited", ""))
+	if got, want := addressClears(cmds), []model.Cmd{clearAddress("u1", 3, "11", "dana/omp-11")}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("its own block's exit cleared %v", got)
+	}
+	if slices.ContainsFunc(model.RunningAgents(m.AgentMapping, m.Agents.States), func(a model.IssueAgent) bool { return a.Block == "11" }) {
+		t.Error("`message` still finds it")
 	}
 }
 

@@ -25,6 +25,22 @@ func stateOf(m model.Model, block string) model.AgentStateWord {
 	return ""
 }
 
+// A split agent guessed to have ended may have been sent to the background since, as one that exited: agents.json is read,
+// and the wrap-up sweep reports the exit.
+func TestAGuessedEndRefreshesTheAgentsAndFinishesTheSweep(t *testing.T) {
+	split := entry("a", "7", 1)
+	split.PaneBlock = "9"
+	m := model.Model{PaneBlock: "9", AgentMapping: []model.AgentEntry{split}}
+	m, _ = relayed(m, model.AgentState{Block: "7", State: "working"})
+	m, cmds := relayed(m, model.AgentState{Block: "7", State: model.AgentEnded})
+	if _, asked := suspectsOf(cmds); !asked {
+		t.Errorf("no refresh: %#v", cmds)
+	}
+	if got, _ := m.SweepStatus(model.BroadcastTarget{Block: "7"}); !got.Finished || got.Text != model.SweepFinishedExited {
+		t.Errorf("the sweep stands %+v", got)
+	}
+}
+
 func TestARelayThatOmitsAMappedBlockLeavesItsStateAlone(t *testing.T) {
 	m := model.Model{AgentMapping: []model.AgentEntry{entry("a", "7", 1), entry("a", "8", 2)}}
 	m, _ = relayed(m, model.AgentState{Block: "7", State: "working"}, model.AgentState{Block: "8", State: "idle"})

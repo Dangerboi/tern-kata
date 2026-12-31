@@ -208,6 +208,15 @@ func TestAShellTypedAgentAWindowSawEndStaysEndedUntilItsLineRunsAgain(t *testing
 	if got := stateOf(t, g); got != "1=working" {
 		t.Fatalf("states %q after its line ran again", got)
 	}
+	// Its block closed since: nothing is left to run it again in.
+	ternScript(g, map[string]func() ([]byte, error){"ls --json": ternOut(`{"sessions":[]}`)})
+	if err := os.Chtimes(prompt+AgentRunSuffix, time.Time{}, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	answerStates(t, "", nil)
+	if got := stateOf(t, g); got != "1=" {
+		t.Fatalf("states %q with its block gone", got)
+	}
 }
 
 // The daemon prints nothing for a pane it does not know, so the ask ends once it has said all it has.

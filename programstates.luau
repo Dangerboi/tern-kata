@@ -35,9 +35,10 @@ type Typed = { line: string, phase: "running" | "aside" | "ended" }
 export type Watch = {
     states: { [number]: string }, reported: { [number]: boolean }, typed: { [number]: Typed }, busy: { [number]: boolean },
 }
-export type Agent = { pane: number, command: string?, state: string, last_message: string? }
--- `exited` says the pane's own program is gone, `ended` that the agent typed into its shell is taken to be.
-export type Pane = { pane: number, line: string?, exited: boolean?, ended: boolean? }
+export type Agent = { pane: number, command: string?, state: string, last_message: string?, aside: boolean? }
+-- `exited` says the pane's own program is gone, `ended` that the agent typed into its shell is taken to be, `aside` that it
+-- is suspended or in the background there.
+export type Pane = { pane: number, line: string?, exited: boolean?, ended: boolean?, aside: boolean? }
 -- 128 + a signal that stops a job (SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU on Linux and macOS): a suspended program's command ends
 -- with one.
 local STOPPED: { [number]: boolean } = {[145] = true, [146] = true, [147] = true, [148] = true, [149] = true, [150] = true}
@@ -64,7 +65,7 @@ local function runs(watch: Watch, pane: number, line: string)
     local kept = typed[pane]
     if M.covers(line) then
         typed[pane] = {line = line, phase = "running"}
-    elseif kept and kept.phase == "aside" and (line:match("^%s*fg%s*%%?%d*%s*$") or line:match("^%s*%%%d*%s*$")) then
+    elseif kept and kept.phase == "aside" and (line:match("^%s*fg%f[%W]") or line:match("^%s*%%")) then
         kept.phase = "running"
     end
 end
@@ -96,7 +97,9 @@ function M.pane(watch: Watch, info: any): Pane
         rests(watch, info.pane, info.program, last.line, last.status)
     end
     local kept = (watch.typed :: { [number]: Typed? })[info.pane]
-    if kept then return {pane = info.pane, line = kept.line, ended = kept.phase == "ended"} end
+    if kept then
+        return {pane = info.pane, line = kept.line, ended = kept.phase == "ended", aside = kept.phase == "aside"}
+    end
     return {pane = info.pane, line = if running then running.line else nil}
 end
 
@@ -140,11 +143,10 @@ function M.apply(watch: Watch, event: any): (number?, string?, string?)
         else
             watch.reported[pane] = true
         end
-        -- A word while a line runs says an agent is there, however it was started (a script, an alias, `!!`).
+        -- While an unrelated line runs, a word is not about the agent set aside or ended there. Only an agent's line brings one
+        -- back (`runs`): run again through a script or an alias it stays shown as ended.
         local kept = (watch.typed :: { [number]: Typed? })[pane]
-        local back = kept ~= nil and kept.phase == "ended" and watch.busy[pane] == true
-        if back then (kept :: Typed).phase = "running" end
-        if old == state and not back then return nil, nil, nil end
+        if old == state or (kept ~= nil and kept.phase ~= "running" and watch.busy[pane]) then return nil, nil, nil end
         states[pane] = state
         return pane, old, state
     elseif event.event == "pane_exited" then
@@ -182,9 +184,10 @@ function M.agents(watch: Watch, listed: { any }, panes: { Pane }): { any }
                 state = ""
             end
         end
-        if state ~= agent.state then
+        local aside = if info ~= nil and info.aside then true else nil
+        if state ~= agent.state or aside then
             agent = table.clone(agent)
-            agent.state = state
+            agent.state, agent.aside = state, aside
         end
         table.insert(agents, agent)
     end
@@ -192,7 +195,8 @@ function M.agents(watch: Watch, listed: { any }, panes: { Pane }): { any }
         if not seen[info.pane] and info.pane < FOREIGN and M.covers(info.line) then
             if info.exited or info.ended then watch.reported[info.pane] = true end
             local state = if info.exited then "exited" elseif info.ended then "ended" else watch.states[info.pane] or ""
-            table.insert(agents, {pane = info.pane, command = info.line, state = state, last_message = ""} :: Agent)
+            local aside = if info.aside then true else nil
+            table.insert(agents, {pane = info.pane, command = info.line, state = state, last_message = "", aside = aside} :: Agent)
         end
     end
     return agents

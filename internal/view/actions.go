@@ -343,6 +343,7 @@ func decodeAgentStates(value string) model.Msg {
 		LastMessage string          `json:"last_message"`
 		Command     string          `json:"command"`
 		Hidden      *bool           `json:"hidden"`
+		Aside       bool            `json:"aside"`
 	}
 	if err := json.Unmarshal([]byte(value), &list); err != nil {
 		return nil
@@ -361,7 +362,7 @@ func decodeAgentStates(value string) model.Msg {
 		default:
 			where = model.SeenShown
 		}
-		states = append(states, model.AgentState{Block: block, State: model.AgentStateWord(item.State), LastMessage: item.LastMessage, Command: item.Command, Hidden: where})
+		states = append(states, model.AgentState{Block: block, State: model.AgentStateWord(item.State), LastMessage: item.LastMessage, Command: item.Command, Hidden: where, Aside: item.Aside})
 	}
 	return model.AgentStatesMsg{States: states}
 }

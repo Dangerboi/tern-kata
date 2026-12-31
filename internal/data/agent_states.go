@@ -212,7 +212,7 @@ func (g *Gateway) agentStates(ctx context.Context, agentsFile string, entries []
 		switch {
 		case exited[e.Block]:
 			state = model.AgentExited
-		case saved == model.AgentEnded && !startedSince(e.PromptFile, filepath.Join(filepath.Dir(agentsFile), AgentStatesFile)):
+		case saved == model.AgentEnded && held[e.Block] && !startedSince(e.PromptFile, filepath.Join(filepath.Dir(agentsFile), AgentStatesFile)):
 			// The window saw its line end in a shell that stays; the daemon still says its last word.
 			continue
 		case heard && (!word.bare || saved != ""):
