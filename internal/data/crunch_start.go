@@ -69,6 +69,9 @@ func crunchProgress(run model.CrunchRun, state model.CrunchState) map[string]any
 	if run.Pause != "" {
 		progress["pause"], progress["pause_note"] = run.Pause, run.PauseNote
 	}
+	if needs := model.CrunchNeeds(run); len(needs) > 0 && state != crunchEndedState {
+		progress["waits_for"] = needs
+	}
 	return progress
 }
 
@@ -395,6 +398,9 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 					t.LeadBlock = cmp.Or(r.LeadBlock, "unrecorded")
 				}
 			}
+			if r.LeadTeammate != "" {
+				r.PastTeammates = append(r.PastTeammates, r.LeadTeammate)
+			}
 			r.LeadBlock, r.LeadAddress, r.LeadTeammate, r.LeadStarting = "", "", "", &now
 		}
 		return nil
@@ -491,6 +497,11 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 		case r.State == model.CrunchStopping:
 			return &model.CrunchMoveError{Reason: "The run is stopping, so it cannot be paused."}
 		}
+		if r.Pause == model.CrunchPauseLeadSilent {
+			// That pause lifts with the lead's next command; one the person asked for stays.
+			r.Pause, r.PauseNote = model.CrunchPauseAsked, ""
+			return nil
+		}
 		r.PauseFor(model.CrunchPauseAsked, "")
 		return nil
 	})
@@ -500,7 +511,7 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 	if err == nil {
 		g.publishCrunchState(ctx, run)
 		if cmd.Stop && !crunchBusy(run) {
-			if out.Summary, out.Ended, err = g.endCrunch(ctx, run.IssueUID); err != nil {
+			if out.Summary, out.Ended, err = g.endCrunch(ctx, run.IssueUID, crunchEnd{holdUntold: true}); err != nil {
 				err = fmt.Errorf("The run is stopping, but could not be ended now: %w", err)
 			}
 		}
@@ -527,6 +538,17 @@ func (g *Gateway) previewCrunch(ctx context.Context, cmd model.PreviewCrunch) mo
 	}
 	if site, err := g.issueCheckout(cmd.Workspace, run.Project); err == nil {
 		run.Checkout = site.dir
+	}
+	// A start with --pr is refused without GitHub, so its preview is too.
+	if cmd.Flags.PR {
+		pulls, err := g.readCrunchPulls(ctx, run.Checkout, cmd.Flags.Merge)
+		if err != nil {
+			out.Err = err
+			return out
+		}
+		if cmd.Flags.Merge {
+			out.Merging = cmp.Or(pulls.mergeNote, fmt.Sprintf("You may merge in %s.", pulls.repo.Name))
+		}
 	}
 	issues, err := g.crunchIssues(ctx, run)
 	if err != nil {

@@ -281,6 +281,7 @@ func (m Model) crunchStateSections(run CrunchRun, outlook CrunchOutlook) []crunc
 	worked, pulls, waits, closed, handed, skipped, left := crunchSection{title: "Being worked"}, crunchSection{title: "Waiting on pull requests"},
 		crunchSection{title: "Waiting"}, crunchSection{title: "Closed"}, crunchSection{title: "Handed over"}, crunchSection{title: "Skipped"},
 		crunchSection{title: "Left out"}
+	accept := crunchSection{title: "To be accepted"}
 	why := make(map[string]string, len(outlook.Waiting))
 	for _, w := range outlook.Waiting {
 		why[w.UID] = w.Why
@@ -308,6 +309,9 @@ func (m Model) crunchStateSections(run CrunchRun, outlook CrunchOutlook) []crunc
 			}
 		case CrunchClosed:
 			into = &closed
+			if t.Owed == CrunchOwesAccept {
+				into, row.Detail = &accept, "closed, waits for the lead's `finish`"
+			}
 		case CrunchHanded:
 			into = &handed
 			if t.Finished {
@@ -337,7 +341,7 @@ func (m Model) crunchStateSections(run CrunchRun, outlook CrunchOutlook) []crunc
 	}
 	outside(&waits, outlook.Waiting)
 	outside(&left, outlook.LeftOut)
-	return []crunchSection{worked, pulls, waits, closed, handed, skipped, left}
+	return []crunchSection{accept, worked, pulls, waits, closed, handed, skipped, left}
 }
 
 // CrunchPageRefusal is why action cannot run on the Page now, "" when it can. The buttons are drawn disabled with it.
@@ -465,6 +469,7 @@ func crunchLoaded(m Model, msg CrunchLoaded) (Model, []Cmd) {
 			m.CrunchRuns = msg.Runs
 		}
 		m.CrunchPage.Outlooks = msg.Outlooks
+		m = m.selectFirstCrunchQuestion()
 	}
 	if !m.CrunchPage.again {
 		return m, nil
@@ -478,6 +483,17 @@ func (m Model) setCrunchRuns(runs []CrunchRun) Model {
 	m.CrunchRuns = runs
 	if m.CrunchPage.loading {
 		m.CrunchPage.overtaken, m.CrunchPage.again = true, true
+	}
+	return m.selectFirstCrunchQuestion()
+}
+
+// selectFirstCrunchQuestion selects a question on a Page that was opened before any was read. A selection that was made stays,
+// also once its question is gone, so that the cursor never moves to another one by itself.
+func (m Model) selectFirstCrunchQuestion() Model {
+	if m.OnCrunch() && m.CrunchPage.Selected == "" {
+		if questions := m.CrunchQuestions(); len(questions) > 0 {
+			return m.selectCrunchQuestion(questions[0].ID)
+		}
 	}
 	return m
 }

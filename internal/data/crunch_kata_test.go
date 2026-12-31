@@ -167,7 +167,7 @@ func TestCrunchCandidatesReadFinishedWorkAndRepliesToIt(t *testing.T) {
 	f.must(f.client.MarkCrunchFinished(f.ctx, quiet, "tester", mark))
 	f.must(f.client.MarkCrunchFinished(f.ctx, asked, "tester", mark))
 	f.comment(quiet, "tester", "worker-1", "an agent's report", "", "")
-	if _, err := f.client.CommentCrunch(f.ctx, quiet, "tester", "the run's own note"); err != nil {
+	if _, err := f.client.CommentCrunch(f.ctx, "run", quiet, "tester", "the run's own note"); err != nil {
 		t.Fatal(err)
 	}
 	f.comment(asked, "tester", "", "please change the colour", "", "")
@@ -359,7 +359,7 @@ func TestCrunchCloseAndReopen(t *testing.T) {
 	if state.Status != "closed" || state.ClosedReason != "done" || !slices.Equal(state.Evidence, evidence) {
 		t.Fatalf("state %+v", state)
 	}
-	f.must(f.client.ReopenCrunchIssue(f.ctx, f.uid, "tester"))
+	f.reopen(f.uid)
 	if got := f.state(f.uid).Status; got != "open" {
 		t.Fatalf("status %q after the reopen", got)
 	}
@@ -367,6 +367,13 @@ func TestCrunchCloseAndReopen(t *testing.T) {
 	if got := f.state(f.uid).Status; got != "closed" {
 		t.Errorf("status %q after the second close", got)
 	}
+}
+
+func (f crunchFixture) reopen(uid string) {
+	f.t.Helper()
+	shown, err := f.client.crunchShow(f.ctx, uid)
+	f.must(err)
+	f.must(f.client.ReopenCrunchIssue(f.ctx, shown, "tester"))
 }
 
 func TestCrunchVerifyNeedsAConfirmedClaim(t *testing.T) {
@@ -393,7 +400,7 @@ func TestCrunchVerifyNeedsAConfirmedClaim(t *testing.T) {
 	}
 	f.must(f.client.CloseCrunchIssue(f.ctx, f.uid, "tester", []model.CloseEvidence{{Kind: EvidenceConfirmedClaim, Value: got.Comment}, commit}))
 
-	f.must(f.client.ReopenCrunchIssue(f.ctx, f.uid, "tester"))
+	f.reopen(f.uid)
 	f.comment(f.uid, "tester", "lead-1", "On a second look the tests do not cover the change at all.", g.Refute, claim)
 	if got := f.state(f.uid).Claim; got == nil || got.Confirmation != nil {
 		t.Errorf("a refuted claim still reads as confirmed: %+v", got)
@@ -422,7 +429,7 @@ func TestRelateAndCommentCrunch(t *testing.T) {
 	f := newCrunchFixture(t)
 	run := f.add("The run")
 	f.must(f.client.RelateCrunchIssue(f.ctx, run, f.uid, "tester"))
-	uid, err := f.client.CommentCrunch(f.ctx, f.uid, "tester", "a design")
+	uid, err := f.client.CommentCrunch(f.ctx, "run", f.uid, "tester", "a design")
 	f.must(err)
 	shown, err := f.client.crunchShow(f.ctx, f.uid)
 	f.must(err)

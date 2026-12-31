@@ -33,16 +33,23 @@ func PlanCrunch(run CrunchRun, issues []CrunchCandidate) CrunchPlan {
 			plan.Working = append(plan.Working, t.Ref)
 		}
 	}
-	merging := planMerging(&run, &plan)
+	planMerging(&run, &plan)
 	p.listLeft(&plan)
 	p.prepare(&plan)
 	p.check(&plan)
 	startable := p.start(&plan)
 	p.ask(&plan, startable)
 	plan.Stuck = run.stuckIssues()
-	plan.Done = !merging && len(plan.Working) == 0 && len(plan.Prepare) == 0 && len(plan.Check) == 0 && len(plan.Start) == 0 &&
-		len(plan.Ask) == 0 && len(plan.Close) == 0
+	for _, t := range run.Unaccepted() {
+		plan.Unaccepted = append(plan.Unaccepted, t.Ref)
+	}
+	plan.Done = plan.NoWork() && len(plan.Unaccepted) == 0
 	return plan
+}
+
+// NoWork says that nothing is being worked or waiting to be merged, and nothing is left to prepare, ask, start or close.
+func (p CrunchPlan) NoWork() bool {
+	return len(p.Working) == 0 && len(p.Merging) == 0 && len(p.Prepare) == 0 && len(p.Check) == 0 && len(p.Start) == 0 && len(p.Ask) == 0 && len(p.Close) == 0
 }
 
 // Key changes only when what the lead can do changes, so that it is nudged once per change.
@@ -67,6 +74,7 @@ func (p CrunchPlan) Key() string {
 	for _, m := range p.Mend {
 		b.WriteString("mend " + m.UID + " " + m.Why + ";")
 	}
+	b.WriteString("accept " + strings.Join(p.Unaccepted, " ") + ";")
 	b.WriteString("done " + strconv.FormatBool(p.Done))
 	return b.String()
 }
@@ -369,22 +377,34 @@ func endedBlockerWhy(entry *CrunchIssue) string {
 	return "waits for " + entry.Ref
 }
 
-// childWhy says why a parent is not prepared or started yet: it is worked after its children, so one that is still in the run,
-// or whose finished work is not merged, holds it. One the run is through with or does not take holds nothing.
+// childWhy says why a parent is not prepared or started yet: it is worked only after all its children are closed, whether the
+// run works them or not, and after the finished ones are merged.
 func (p *crunchPlanner) childWhy(u int) string {
 	if refs := p.issues[u].UnmergedChildren; len(refs) > 0 {
 		return "waits for " + refs[0] + " to be merged"
 	}
-	for _, b := range p.children[u] {
-		c := &p.issues[b]
-		switch {
-		case (c.Finished || c.PRURL != "") && !c.Merged:
-			return "waits for " + c.Ref + " to be merged"
-		case p.inScope[b] || p.standing[b] == crunchMerged:
-			return "waits for its child " + c.Ref
-		}
+	if len(p.children[u]) == 0 {
+		return ""
 	}
-	return ""
+	// One the run is working through names the wait best.
+	i := slices.IndexFunc(p.children[u], func(b int) bool { return p.inScope[b] })
+	b := p.children[u][max(i, 0)]
+	c := &p.issues[b]
+	wait := "waits for its child " + c.Ref
+	switch {
+	case (c.Finished || c.PRURL != "") && (!c.Merged || c.Unpulled):
+		return "waits for " + c.Ref + " to be merged"
+	case p.inScope[b]:
+	case p.standing[b] == crunchEnded:
+		return endedBlockerWhy(p.entries[c.UID])
+	case p.standing[b] == crunchExcluded || p.standing[b] == crunchScheduled:
+		return wait + ": " + p.why[b]
+	case p.standing[b] == crunchWorkable && !p.run.Flags.Takes(c.Priority):
+		return wait + ", below the priority floor"
+	case p.standing[b] == crunchWorkable:
+		return wait + ", which this run does not take"
+	}
+	return wait
 }
 
 // holdQuestions finds what each question without an answer keeps back: its own Issue, what that blocks through chains, and the
@@ -474,14 +494,14 @@ func (p *crunchPlanner) prepare(plan *CrunchPlan) {
 		room = limit - p.run.Started
 		for _, u := range p.order {
 			// One that was started before is in Started already. A parent that waits for its children leaves them its place.
-			if t := p.entries[p.issues[u].UID]; t != nil && t.Stage == CrunchPrepared && t.StartedAt == nil && p.childWhy(u) == "" {
+			if t := p.entries[p.issues[u].UID]; t != nil && t.Stage == CrunchPrepared && !t.Refuted && t.StartedAt == nil && p.childWhy(u) == "" {
 				room--
 			}
 		}
 		room = max(room, 0)
 	}
 	for _, u := range p.order {
-		if p.entries[p.issues[u].UID] != nil {
+		if t := p.entries[p.issues[u].UID]; t != nil && !t.Refuted {
 			continue
 		}
 		if why := cmp.Or(p.stuckWhy(u), p.childWhy(u)); why != "" {
@@ -540,7 +560,7 @@ func (p *crunchPlanner) busyFiles() []crunchFile {
 		working := t.Stage == CrunchWorking || t.Stage == CrunchClaiming
 		unmerged := t.Stage == CrunchMerging || t.Stage == CrunchParked ||
 			t.Stage == CrunchHanded && t.Finished || t.Stage == CrunchClosed && t.Commit != ""
-		if i, ok := p.index[t.UID]; ok && p.issues[i].Merged {
+		if i, ok := p.index[t.UID]; ok && p.issues[i].Merged && !p.issues[i].Unpulled {
 			unmerged = false
 		}
 		if working || unmerged {
@@ -548,6 +568,17 @@ func (p *crunchPlanner) busyFiles() []crunchFile {
 		}
 	}
 	return busy
+}
+
+// asideFiles are those of the Issues set aside with work done on them.
+func (p *crunchPlanner) asideFiles() []crunchFile {
+	var files []crunchFile
+	for _, t := range p.run.Issues {
+		if t.Stage == CrunchAside {
+			files = append(files, crunchFiles(t.Files, t.Ref)...)
+		}
+	}
+	return files
 }
 
 // check lists the prepared Issues whose design another agent still has to confirm.
@@ -568,10 +599,11 @@ func (p *crunchPlanner) start(plan *CrunchPlan) (startable bool) {
 	limit, parallel := p.run.Flags.Limit, p.run.Flags.Parallel
 	left, free := limit-p.run.Started, parallel-len(plan.Working)
 	busy := p.busyFiles()
+	aside := p.asideFiles()
 	for _, u := range p.order {
 		c := &p.issues[u]
 		t := p.entries[c.UID]
-		if t == nil || t.Stage != CrunchPrepared && t.Stage != CrunchAside {
+		if t == nil || t.Refuted || t.Stage != CrunchPrepared && t.Stage != CrunchAside {
 			continue
 		}
 		if why := cmp.Or(p.stuckWhy(u), p.childWhy(u)); why != "" {
@@ -595,7 +627,12 @@ func (p *crunchPlanner) start(plan *CrunchPlan) (startable bool) {
 			continue
 		}
 		files := crunchFiles(t.Files, t.Ref)
-		if why := crunchOverlap(files, busy); why != "" {
+		why := crunchOverlap(files, busy)
+		// Work set aside holds its files too, against new work only: two set aside would else wait for each other.
+		if why == "" && t.Stage == CrunchPrepared {
+			why = crunchOverlap(files, aside)
+		}
+		if why != "" {
 			p.wait(plan, u, why)
 			continue
 		}

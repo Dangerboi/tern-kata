@@ -38,7 +38,7 @@ var crunchWordsOf = map[program.Program]crunchWords{
 		seen:  "`history://%s`",
 		write: "write `agent://%s`",
 		stop:  "Stop its subagent %s",
-		ask:   "in one `ask` form for all of them: the first choice accepts all recommendations, nothing is preselected, no field is required. A form that timed out or was dismissed is no answer",
+		ask:   "in one `ask` form for all of them: the first choice accepts all recommendations, nothing is preselected (no `checked` or `selected`, since a form that times out sends what is preselected, which would answer for the person) and no field is required. A form that timed out or was dismissed is no answer",
 	},
 	program.Claude: {
 		spawn: "with the Agent tool, `run_in_background` true and the name `start` says as its `description`",
@@ -88,7 +88,7 @@ func CrunchLeadPrompt(cmd model.StartAgent, sender string, messageFrom []string,
 	b.WriteString("- Before you record a design, check it: it matches the current code, names the files, has acceptance that can be tested, has its blockers linked in Kata, and has every open decision saved as a question. A dependency you find that Kata does not show: `kata edit <ref> --blocked-by <ref>`.\n")
 	fmt.Fprintf(&b, "- Record it with `%s prepared <ref> --files a,b --design-file F`. Then remove the label the design settled (`needs-triage`, `needs-exploration`, `needs-review`) with `kata label rm <ref> <label>`.\n", crunchLeadCmd)
 	if subagents {
-		b.WriteString("- With `--verify`, a subagent that did not write the design checks it by the same list: `next` says which, and how it answers the design comment.\n")
+		b.WriteString("- With `--verify`, a subagent that did not write the design checks it by the same list: `next` says which, and how it answers the design comment. Its task too names the Issue by its id alone.\n")
 	}
 	b.WriteString("- An Issue that is already fixed or a duplicate: close it with `kata close` and the evidence that shows it. One that is too big for one subagent: split it with `kata create --parent <ref>`, giving the parts its priority and labels, and prepare those. The parent is worked after them.\n\n")
 
@@ -114,9 +114,15 @@ func CrunchLeadPrompt(cmd model.StartAgent, sender string, messageFrom []string,
 	if !agent.Abilities().Has(program.RestoresCrunch) {
 		fmt.Fprintf(&b, "- Nothing tells you where the run stands after a compaction: whenever you have lost track, run `%s state` before anything else.\n", crunchLeadCmd)
 	}
-	fmt.Fprintf(&b, "- When it reports, check the report against the design's `Acceptance`. If it falls short, do not run `finish` until it reports again: when it has closed the Issue, run `kata reopen <ref> --comment \"<gap>\"` and then `%s start <ref> --again`, and give the subagent that brief with the gap; else name the gap to it.\n", crunchLeadCmd)
+	again, gap := "", "give the subagent that brief with the gap"
+	if !subagents {
+		again, gap = " --brief-file <file>", "send its agent the gap with `tern-kata message`"
+	}
+	fmt.Fprintf(&b, "- When it reports, check the report against the design's `Acceptance`. If it falls short, do not run `finish` until it reports again: when it has closed the Issue, run `kata reopen <ref> --comment \"<gap>\"` and then `%s start <ref> --again%s`, and %s; else name the gap to it.\n", crunchLeadCmd, again, gap)
+	fmt.Fprintf(&b, "- Every Issue that was closed waits for you: read its report, then accept it with `%s finish <ref>`, or send it back with `kata reopen <ref> --comment \"<gap>\"` and `%s start <ref> --again%s`. The run does not end before. Neither is needed for one the person closed, or one you closed yourself while preparing.\n", crunchLeadCmd, crunchLeadCmd, again)
+	fmt.Fprintf(&b, "- Answer a message that says there is work by running `%s next`. A lead that runs no command for 30 minutes after one reached it counts as gone silent: a running run is paused, a stopped one ends without you.\n", crunchLeadCmd)
 	b.WriteString("- When the report holds:\n")
-	fmt.Fprintf(&b, "  - `%s finish <ref> --commit <sha> --test \"<command>\"` records it. A refusal says what is missing: send the agent back for it.\n", crunchLeadCmd)
+	fmt.Fprintf(&b, "  - `%s finish <ref> --commit <sha> --test \"<command>\"` records it; for one already closed, `finish <ref>` is enough. A refusal says what is missing: send the agent back for it.\n", crunchLeadCmd)
 	fmt.Fprintf(&b, "  - `%s fail <ref> --reason <word> --message T` when the try failed. It is the Issue's one try; use the same word for the same cause.\n", crunchLeadCmd)
 	fmt.Fprintf(&b, "  - `%s hand-over <ref> --message T` when only the person can go on.\n", crunchLeadCmd)
 	if agent == program.Omp {

@@ -69,7 +69,9 @@ type CrunchPreviewed struct {
 	ProjectID int64
 	Flags     CrunchFlags
 	Plan      CrunchPlan
-	Err       error
+	// Merging says, for a preview with --merge, whether the person may merge.
+	Merging string
+	Err     error
 }
 
 func (CrunchPreviewed) msg() {}
@@ -120,10 +122,12 @@ const (
 // CrunchLeadCall asks the gateway to do what the lead of the run RunUID asked. Only the fields its verb takes are set.
 type CrunchLeadCall struct {
 	Workspace, RunUID string
-	Verb              CrunchLeadVerb
-	Ref               string
-	Files             []string
-	Design            string
+	// Session is the omp session the command runs in, "" when it is not known.
+	Session string
+	Verb    CrunchLeadVerb
+	Ref     string
+	Files   []string
+	Design  string
 	// Questions are the ids `--hold` and `--for` name; Question is the one `question` adds.
 	Questions   []string
 	Question    CrunchQuestion

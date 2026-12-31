@@ -40,7 +40,7 @@ func (g *Gateway) settleCrunchAnswer(ctx context.Context, file, workspace, runUI
 	}
 	q := *run.Question(id)
 	err = g.onCrunchDaemon(ctx, workspace, func(ctx context.Context, c *Client) error {
-		_, err := c.CommentCrunch(ctx, q.IssueUID, run.Actor, model.CrunchAnswerComment(q))
+		_, err := c.CommentCrunch(ctx, run.IssueUID, q.IssueUID, run.Actor, model.CrunchAnswerComment(q))
 		return err
 	})
 	if err == nil {

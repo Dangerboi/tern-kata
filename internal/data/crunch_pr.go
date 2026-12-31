@@ -128,34 +128,52 @@ func crunchPRTarget(ctx context.Context, dir string) (crunchTarget, error) {
 	return target, nil
 }
 
+// crunchPulls is where a run's pull requests would go and whether it may merge them there. mergeNote says why it may not.
+type crunchPulls struct {
+	target    crunchTarget
+	repo      ghRepository
+	mayMerge  bool
+	mergeNote string
+}
+
+// readCrunchPulls reads what decides that from the checkout dir and GitHub, and writes nothing.
+func (g *Gateway) readCrunchPulls(ctx context.Context, dir string, merge bool) (crunchPulls, error) {
+	var p crunchPulls
+	var err error
+	if p.target, err = crunchPRTarget(ctx, dir); err != nil {
+		return p, err
+	}
+	if p.repo, err = g.ghRepoInfo(ctx, dir, p.target.Repo); err != nil {
+		return p, fmt.Errorf("--pr needs a logged-in `gh` that reaches %s: %w", p.target.Repo, err)
+	}
+	if p.repo.DefaultBranch == "" {
+		return p, fmt.Errorf("--pr: %s has no default branch yet", p.target.Repo)
+	}
+	if merge {
+		switch {
+		case !p.repo.mayMerge():
+			p.mergeNote = fmt.Sprintf("You may not merge in %s, so the run opens pull requests and leaves them to be merged.", p.repo.Name)
+		case len(p.repo.Methods) == 0:
+			p.mergeNote = fmt.Sprintf("%s allows no way of merging, so the run opens pull requests and leaves them to be merged.", p.repo.Name)
+		default:
+			p.mayMerge = true
+		}
+	}
+	return p, nil
+}
+
 // prepareCrunchPR is what a run with --pr settles before it claims anything: where its pull requests go, that `gh` can reach that
 // repository, whether it may merge there, and the base, fetched.
 func (g *Gateway) prepareCrunchPR(ctx context.Context, dir string, run *model.CrunchRun) error {
-	target, err := crunchPRTarget(ctx, dir)
+	p, err := g.readCrunchPulls(ctx, dir, run.Flags.Merge)
 	if err != nil {
 		return err
 	}
-	repo, err := g.ghRepoInfo(ctx, dir, target.Repo)
-	if err != nil {
-		return fmt.Errorf("--pr needs a logged-in `gh` that reaches %s: %w", target.Repo, err)
-	}
-	if repo.DefaultBranch == "" {
-		return fmt.Errorf("--pr: %s has no default branch yet", target.Repo)
-	}
-	if err := g.fetchCrunchBase(ctx, dir, target.Remote, repo.DefaultBranch); err != nil {
+	if err := g.fetchCrunchBase(ctx, dir, p.target.Remote, p.repo.DefaultBranch); err != nil {
 		return err
 	}
-	run.MergeRepo, run.BaseRemote, run.BaseBranch = repo.Name, target.Remote, repo.DefaultBranch
-	if run.Flags.Merge {
-		switch {
-		case !repo.mayMerge():
-			run.MergeNote = fmt.Sprintf("You may not merge in %s, so the run opens pull requests and leaves them to be merged.", repo.Name)
-		case len(repo.Methods) == 0:
-			run.MergeNote = fmt.Sprintf("%s allows no way of merging, so the run opens pull requests and leaves them to be merged.", repo.Name)
-		default:
-			run.MayMerge = true
-		}
-	}
+	run.MergeRepo, run.BaseRemote, run.BaseBranch = p.repo.Name, p.target.Remote, p.repo.DefaultBranch
+	run.MayMerge, run.MergeNote = p.mayMerge, p.mergeNote
 	return nil
 }
 
@@ -296,8 +314,8 @@ func (c *crunchCall) pr() (string, error) {
 	switch {
 	case state.Status != "open":
 		return "", fmt.Errorf("%s is closed in Kata, so nothing is pushed for it", t.Ref)
-	case state.Owner != "" && state.Owner != c.run.Claimant():
-		return "", fmt.Errorf("%s is owned by %s now, so nothing is pushed for it", t.Ref, oneLine(state.Owner))
+	case crunchForeign(c.run, t, state):
+		return "", fmt.Errorf("%s is claimed by another session now (owner %s), so nothing is pushed for it", t.Ref, oneLine(state.Owner))
 	}
 	head, err := crunchPushable(c.ctx, t)
 	if err != nil {
@@ -431,7 +449,6 @@ func (c *crunchCall) pr() (string, error) {
 		if err := r.Park(t.UID, note, c.g.now()); err != nil {
 			return err
 		}
-		crunchTold(r, t.UID)
 		return nil
 	}); err != nil {
 		return "", err

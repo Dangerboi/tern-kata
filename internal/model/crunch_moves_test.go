@@ -36,13 +36,18 @@ func TestEachCrunchMoveLeavesOnlyItsStages(t *testing.T) {
 		"claim":     {[]CrunchStage{CrunchPrepared}, func(r *CrunchRun) error { return r.Claim("a") }, CrunchClaiming},
 		"unclaim":   {[]CrunchStage{CrunchClaiming}, func(r *CrunchRun) error { return r.Unclaim("a") }, CrunchPrepared},
 		"begin":     {[]CrunchStage{CrunchClaiming, CrunchAside}, func(r *CrunchRun) error { return r.Begin("a", CrunchBegin{}, crunchNow) }, CrunchWorking},
-		"close":     {held, func(r *CrunchRun) error { return r.Close("a", "c1", crunchNow) }, CrunchClosed},
+		"close":     {append([]CrunchStage{CrunchPrepared}, held...), func(r *CrunchRun) error { return r.Close("a", "c1", "", crunchNow) }, CrunchClosed},
 		"hand over": {held, func(r *CrunchRun) error { return r.HandOver("a", "why", "c1", true, crunchNow) }, CrunchHanded},
-		"pass":      {append([]CrunchStage{CrunchPrepared}, held...), func(r *CrunchRun) error { return r.Pass("a", crunchNow) }, CrunchPassed},
+		"pass":      {append([]CrunchStage{CrunchPrepared, CrunchClosed}, held...), func(r *CrunchRun) error { return r.Pass("a", crunchNow) }, CrunchPassed},
 		"fail":      {held, func(r *CrunchRun) error { _, err := r.Fail("a", "tests", "", crunchNow); return err }, CrunchSkipped},
-		"put back":  {[]CrunchStage{CrunchClaiming, CrunchWorking}, func(r *CrunchRun) error { return r.PutBack("a") }, CrunchPrepared},
-		"reopen":    {append([]CrunchStage{CrunchClosed}, held...), func(r *CrunchRun) error { return r.Reopen("a", "why") }, CrunchWorking},
-		"hold":      {[]CrunchStage{CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside}, func(r *CrunchRun) error { return r.Hold("a", nil) }, ""},
+		"put back": {[]CrunchStage{CrunchClaiming, CrunchWorking}, func(r *CrunchRun) error {
+			seen := CrunchIssue{UID: "a"}
+			if t := r.Issue("a"); t != nil {
+				seen = *t
+			}
+			return r.PutBack(seen)
+		}, CrunchPrepared},
+		"reopen": {append([]CrunchStage{CrunchClosed}, held...), func(r *CrunchRun) error { return r.Reopen("a", "why", crunchNow) }, CrunchWorking}, "hold": {[]CrunchStage{CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside}, func(r *CrunchRun) error { return r.Hold("a", nil) }, ""},
 		"question": {[]CrunchStage{"", CrunchPrepared, CrunchWorking, CrunchAside}, func(r *CrunchRun) error {
 			_, err := r.AddQuestion(CrunchQuestion{IssueUID: "a"})
 			return err
@@ -248,7 +253,7 @@ func TestThreeEqualFailuresInARowPauseAndAreNotTried(t *testing.T) {
 	failOne(t, r, "old", "tests")
 	// A success ends the row, so the Issue that failed before it stays skipped.
 	r.Issues = append(r.Issues, CrunchIssue{UID: "ok", Stage: CrunchWorking})
-	if err := r.Close("ok", "c", crunchNow); err != nil {
+	if err := r.Close("ok", "c", "", crunchNow); err != nil {
 		t.Fatal(err)
 	}
 	if failOne(t, r, "a", "tests") || failOne(t, r, "b", "tests") || !failOne(t, r, "c", "tests") {
@@ -272,7 +277,7 @@ func TestThreeEqualFailuresInARowPauseAndAreNotTried(t *testing.T) {
 func TestAnotherReasonOrAnotherEndingStartsTheRowAgain(t *testing.T) {
 	for name, between := range map[string]func(*CrunchRun) error{
 		"another reason": func(r *CrunchRun) error { _, err := r.Fail("x", "build", "", crunchNow); return err },
-		"closed":         func(r *CrunchRun) error { return r.Close("x", "c", crunchNow) },
+		"closed":         func(r *CrunchRun) error { return r.Close("x", "c", "", crunchNow) },
 		"handed over":    func(r *CrunchRun) error { return r.HandOver("x", "why", "", false, crunchNow) },
 		"passed":         func(r *CrunchRun) error { return r.Pass("x", crunchNow) },
 	} {
@@ -392,7 +397,7 @@ func TestPuttingAnUntouchedIssueBackGivesItsPlaceUnderTheLimitBack(t *testing.T)
 	if err := r.Begin("a", CrunchBegin{Worktree: "tree"}, crunchNow); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.PutBack("a"); err != nil || r.Started != 0 || r.Issue("a").StartedAt != nil || r.Issue("a").Tried {
+	if err := r.PutBack(*r.Issue("a")); err != nil || r.Started != 0 || r.Issue("a").StartedAt != nil || r.Issue("a").Tried {
 		t.Fatalf("put back: %v, started %d, %+v", err, r.Started, r.Issue("a"))
 	}
 }

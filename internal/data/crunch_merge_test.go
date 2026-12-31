@@ -95,7 +95,7 @@ func (f *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error
 			return nil, errors.New(f.refuse)
 		}
 		if !slices.Contains(args, "--match-head-commit="+pr.Head) {
-			return nil, errors.New("head branch was modified")
+			return nil, errors.New("gh pr merge: GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)")
 		}
 		if f.accepts {
 			f.merges = append(f.merges, n)
@@ -413,7 +413,7 @@ func TestStoppingACrunchRunParksItsOpenPullRequests(t *testing.T) {
 	h.open(uid)
 	runUID := h.record().IssueUID
 	h.edit(func(r *model.CrunchRun) error { return r.Stop() })
-	summary, ended, err := h.gateway.endCrunch(context.Background(), runUID)
+	summary, ended, err := h.gateway.endCrunch(context.Background(), runUID, crunchEnd{})
 	if err != nil || !ended {
 		t.Fatalf("ended %v, %v", ended, err)
 	}

@@ -80,6 +80,9 @@ func crunchForm(m model.Model) tern.Element {
 	case form.Previewing:
 		children = append(children, toneText("pending", ui.TonePending, model.Progress("Reading", "what a run would do")))
 	case form.Preview != nil:
+		if form.PreviewMerging != "" {
+			children = append(children, toneText("merging", ui.ToneMuted, form.PreviewMerging))
+		}
 		if len(m.CrunchRows()) == 0 {
 			children = append(children, toneText("nothing", ui.ToneMuted, "Nothing to work on."))
 		} else {
@@ -138,6 +141,9 @@ func crunchRunCard(m model.Model, run model.CrunchRun) tern.Element {
 		tone = ui.ToneWarning
 	}
 	children := []tern.Element{toneText("state", tone, model.CrunchStateText(run))}
+	for i, line := range model.CrunchNeeds(run) {
+		children = append(children, toneText("needs"+strconv.Itoa(i), ui.ToneWarning, line))
+	}
 	for i, line := range model.CrunchFlagLines(run.Flags) {
 		children = append(children, toneText("flags"+strconv.Itoa(i), ui.ToneMuted, line))
 	}

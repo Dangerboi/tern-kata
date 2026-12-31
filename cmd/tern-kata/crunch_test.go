@@ -186,6 +186,23 @@ func TestCrunchStartsARunInATabAndSaysWhatHappensToFinishedWork(t *testing.T) {
 	}
 }
 
+func TestCrunchSaysWhatARunWithPullRequestsDoesWithFinishedWork(t *testing.T) {
+	for _, c := range []struct {
+		flags    model.CrunchFlags
+		mayMerge bool
+		want     string
+	}{
+		{model.CrunchFlags{PR: true}, false, "which you merge"},
+		{model.CrunchFlags{PR: true, Merge: true}, false, "which you merge"},
+		{model.CrunchFlags{PR: true, Merge: true}, true, "merges it once its checks pass"},
+	} {
+		got := crunchFinishedWork(model.CrunchRun{Flags: c.flags, MayMerge: c.mayMerge})
+		if !strings.Contains(got, c.want) || strings.Contains(got, "pushes nothing") {
+			t.Errorf("%+v, may merge %v: %q", c.flags, c.mayMerge, got)
+		}
+	}
+}
+
 func TestCrunchResumesAPausedRunWithItsOwnFlags(t *testing.T) {
 	f := newCrunchFake()
 	f.runs[3] = crunchRun(model.CrunchPaused)
@@ -245,14 +262,18 @@ func TestCrunchPauseAndStopNeedARunOfTheFoldersProject(t *testing.T) {
 		word  string
 		stop  bool
 		ended bool
+		pause model.CrunchPause
 		says  string
 	}{
-		{"pause", false, false, "Paused Crunch on demo#r1"},
-		{"stop", true, false, "demo#r1 is stopping"},
-		{"stop", true, true, "it has ended.\nClosed: one\n"},
+		{"pause", false, false, "", "Paused Crunch on demo#r1"},
+		{"stop", true, false, "", "demo#r1 is stopping"},
+		{"stop", true, false, model.CrunchPauseLeadGone, "its lead is gone"},
+		{"stop", true, true, "", "it has ended.\nClosed: one\n"},
 	} {
 		f := newCrunchFake()
-		f.runs[3], f.runs[9] = crunchRun(model.CrunchRunning), other
+		mine := crunchRun(model.CrunchRunning)
+		mine.Pause = tc.pause
+		f.runs[3], f.runs[9] = mine, other
 		f.planErr = errors.New("kata is down") // the record is enough to pause or stop
 		f.set = model.CrunchStateSet{IssueRef: "demo#r1", Stop: tc.stop, Ended: tc.ended}
 		if tc.ended {
@@ -363,5 +384,16 @@ func TestCrunchStatusPrintsTheRunAndItsPlan(t *testing.T) {
 	empty := newCrunchFake()
 	if out, err := empty.run(t, "status"); err != nil || !strings.Contains(out, "No Crunch run in demo") {
 		t.Errorf("no run: %q, %v", out, err)
+	}
+}
+
+func TestCrunchStatusSaysWhatTheRunWaitsForFromItsLead(t *testing.T) {
+	run := crunchRun(model.CrunchRunning)
+	run.Issues = []model.CrunchIssue{{UID: "x", Ref: "demo#xx00", Stage: model.CrunchClosed, Owed: model.CrunchOwesAccept}}
+	f := newCrunchFake()
+	f.runs[3] = run
+	out, err := f.run(t, "status")
+	if err != nil || !strings.Contains(out, "demo#xx00: it reads each report and runs `tern-kata crunch-lead finish <ref>`") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
