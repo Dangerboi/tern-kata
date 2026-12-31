@@ -30,9 +30,10 @@ M.SILENT_MS = 10000
 
 -- `states` is the daemon's last word of each pane, "" for one whose program has not reported yet: the daemon calls such a pane
 -- idle too. `reported` says which panes have reported, and outlives a subscription. `typed` is the agent line each shell pane
--- last ran: it runs, is set aside (suspended, or in the background), has ended, or either of the last two ("unsure"). `heard` is
+-- last ran: it runs, is set aside (suspended, or in the background), or has ended. `zero`: it ended with status 0, which is
+-- a quit, but for fish also a suspend, and nothing here tells a pane's shell. `heard` is
 -- what the daemon said of the pane since, about another program there. `busy` are the panes whose shell runs a line.
-type Typed = { line: string, phase: "running" | "aside" | "ended" | "unsure", heard: string? }
+type Typed = { line: string, phase: "running" | "aside" | "ended", zero: boolean?, heard: string? }
 export type Watch = {
     states: { [number]: string }, reported: { [number]: boolean }, typed: { [number]: Typed }, busy: { [number]: boolean },
 }
@@ -66,27 +67,26 @@ local function runs(watch: Watch, pane: number, line: string)
     local kept = typed[pane]
     if M.covers(line) then
         typed[pane] = {line = line, phase = "running"}
-    elseif kept and (kept.phase == "aside" or kept.phase == "unsure")
+    elseif kept and (kept.phase == "aside" or kept.zero)
         and ((";" .. line .. " "):match("[;&|]%s*fg[%s;&|]") or line:match("^%s*%%")) then
-        kept.phase = "running"
+        kept.phase, kept.zero = "running", nil
         -- The daemon says nothing while the agent is in the state it last said of the pane, so that one counts from here.
         if kept.heard then watch.states[pane], kept.heard = kept.heard, nil end
     end
 end
 
--- `line` ended with `status` in `pane`, which runs `program`. True when that ended its agent.
-local function rests(watch: Watch, pane: number, program: string?, line: string, status: number): boolean
+-- `line` ended with `status` in `pane`. True when that ended its agent.
+local function rests(watch: Watch, pane: number, line: string, status: number): boolean
     local typed = watch.typed :: { [number]: Typed? }
     if M.covers(line) then typed[pane] = {line = line, phase = "running"} end
     local kept = typed[pane]
     if kept == nil or kept.phase ~= "running" then return false end
     if STOPPED[status] or line:match("[^&]&[!|]?%s*$") then
         kept.phase = "aside"
-    else
-        -- fish ends a suspended line with status 0 too.
-        kept.phase = if status == 0 and (program or ""):match("fish$") then "unsure" else "ended"
+        return false
     end
-    return kept.phase == "ended"
+    kept.phase, kept.zero = "ended", status == 0
+    return true
 end
 
 -- What a pane (`info`, a PaneInfo of Tern) says of its agent. It also takes in what the window's command events did not say,
@@ -100,7 +100,7 @@ function M.pane(watch: Watch, info: any): Pane
     if running then
         runs(watch, info.pane, running.line)
     elseif last and not watch.busy[info.pane] then
-        rests(watch, info.pane, info.program, last.line, last.status)
+        rests(watch, info.pane, last.line, last.status)
     end
     local kept = (watch.typed :: { [number]: Typed? })[info.pane]
     if kept then
@@ -120,11 +120,11 @@ function M.started(watch: Watch, pane: number, line: string)
     runs(watch, pane, line)
 end
 
--- A shell's `line` ended in `pane`, which runs `program`. True when that ended an agent: the daemon says nothing of it.
-function M.finished(watch: Watch, pane: number, program: string?, line: string, status: number): boolean
+-- A shell's `line` ended in `pane`. True when that ended an agent: the daemon says nothing of it.
+function M.finished(watch: Watch, pane: number, line: string, status: number): boolean
     local busy = watch.busy :: { [number]: boolean? }
     busy[pane] = nil
-    return rests(watch, pane, program, line, status)
+    return rests(watch, pane, line, status)
 end
 
 -- Whether a decoded line of `tern events` is an event. A Tern that answers the subscription with an error and ends was not heard.

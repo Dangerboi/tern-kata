@@ -1051,10 +1051,8 @@ tern.on("command_started", function(ev: CommandStartedEvent)
     if programstates.covers(ev.line) then unsent[ev.pane] = nil end
     if next(unsent) ~= nil or programstates.covers(ev.line) then sendStatesSoon() end
 end)
-tern.on("command_finished", function(ev: CommandFinishedEvent, cx: WindowCx)
-    local info = cx.session:pane(ev.pane)
-    local program = if info ~= nil then info.program else nil
-    if programstates.finished(programWatch, ev.pane, program, ev.line, ev.status) then unsent[ev.pane] = {new = "ended"} end
+tern.on("command_finished", function(ev: CommandFinishedEvent)
+    if programstates.finished(programWatch, ev.pane, ev.line, ev.status) then unsent[ev.pane] = {new = "ended"} end
     if next(unsent) ~= nil or programstates.covers(ev.line) then sendStatesSoon() end
 end)
 

@@ -197,7 +197,7 @@ func TestMessageToAnAgentThatLooksExitedIsWrittenAndSaysSo(t *testing.T) {
 	if err := runMessage(message(t, map[string]string{"KATA_AUTHOR": "dana"}, "dana/omp-1", "-m", "hi"), "/w", list, s.send, &out); err != nil || len(s.sent) != 1 {
 		t.Fatalf("err %v, sent %+v", err, s.sent)
 	}
-	if want := "Sent the message to dana/omp-1 on demo#aa11. It looks exited and gets the message when it runs again.\n"; out.String() != want {
+	if want := "Sent the message to dana/omp-1 on demo#aa11. It looks exited, so nobody may read it.\n"; out.String() != want {
 		t.Errorf("output %q", out.String())
 	}
 }

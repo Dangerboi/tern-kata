@@ -92,13 +92,12 @@ end)
 local claude = line("claude")
 
 -- A watch and a zsh pane 4 of it: `run` and `done` are the shell's events, `look` what a relay then reads of the pane.
-local function shell(program: string?)
+local function shell()
     local watch = programstates.watch()
-    local zsh = program or "/bin/zsh"
     local running: string? = nil
     local last: any = nil
     local function look(): string
-        local info = {pane = 4, program = zsh, running = if running then {line = running} else nil, last = last}
+        local info = {pane = 4, running = if running then {line = running} else nil, last = last}
         return relayed(watch, {}, {programstates.pane(watch, info)})
     end
     local function run(typed: string)
@@ -108,7 +107,7 @@ local function shell(program: string?)
     local function done(status_: number): boolean
         local typed = running :: string
         running, last = nil, {line = typed, status = status_}
-        return programstates.finished(watch, 4, zsh, typed, status_)
+        return programstates.finished(watch, 4, typed, status_)
     end
     return watch, run, done, look
 end
@@ -134,7 +133,7 @@ test("a typed agent that was suspended keeps its state, and fg brings it back to
 end)
 
 test("the agent fg brings back is in the state the daemon last said, which it does not repeat", function()
-    local watch, run, done = shell("/bin/bash")
+    local watch, run, done = shell()
     run(line("claude"))
     status(watch, 4, "working")
     done(148)
@@ -149,25 +148,25 @@ test("the agent fg brings back is in the state the daemon last said, which it do
     same(watch.states[4], "waiting_input")
 end)
 
-test("fish does not tell a quit from a suspend, so its agent is not said to be set aside", function()
-    for program, aside in {["/usr/bin/fish"] = false, ["/bin/bash"] = true} do
-        local watch = programstates.watch()
-        programstates.started(watch, 4, line("claude"))
-        programstates.finished(watch, 4, program, line("claude"), if aside then 148 else 0)
-        local pane = programstates.pane(watch, {pane = 4, program = program})
-        same(pane.aside, aside)
-        same(pane.ended, false)
-    end
+test("fish ends a suspended line like a quit, so it reads ended until fg", function()
+    local watch, run, done, look = shell()
+    run(claude)
+    status(watch, 4, "working")
+    same(done(0), true)
+    same(look(), "4:ended")
+    run("fg")
+    same(look(), "4:working")
+    same(done(137), true)
+    run("fg")
+    same(look(), "4:ended")
 end)
 
-test("fish and `&` set a line aside, any other end of it ends the agent", function()
-    local cases: { { any } } = {{"/bin/zsh", 0, "4:ended"}, {"/bin/zsh", 137, "4:ended"}, {"/bin/zsh", 145, "4:"},
-        {"/bin/zsh", 150, "4:"}, {"/usr/bin/fish", 0, "4:"}, {"/usr/bin/fish", 137, "4:ended"}}
-    for _, c in cases do
-        local _, run, done, look = shell(c[1])
+test("a stop status and `&` set a line aside, any other end of it ends the agent", function()
+    for status_, want in {[0] = "4:ended", [137] = "4:ended", [145] = "4:", [150] = "4:"} do
+        local _, run, done, look = shell()
         run(claude)
-        done(c[2])
-        same(look(), c[3])
+        done(status_)
+        same(look(), want)
     end
     for _, typed in {claude .. " &", claude .. "&!"} do
         local _, run, done = shell()
@@ -205,9 +204,9 @@ test("an ended agent comes back only when an agent's line starts, whatever the d
 end)
 
 test("an agent set aside keeps its state while another line runs, and says it is set aside", function()
-    local watch, run, done = shell("/bin/bash")
+    local watch, run, done = shell()
     local function said(): string
-        local info = {pane = 4, program = "/bin/bash"}
+        local info = {pane = 4}
         local agent = programstates.agents(watch, {}, {programstates.pane(watch, info)})[1]
         return `{agent.state} {agent.aside}`
     end
@@ -241,10 +240,10 @@ end)
 test("a window opened later reads the end from the pane, and a stale last line does not undo a start", function()
     local watch = programstates.watch()
     local ended = {line = claude, status = 137}
-    same(programstates.pane(watch, {pane = 4, program = "/bin/zsh", last = ended}).ended, true)
+    same(programstates.pane(watch, {pane = 4, last = ended}).ended, true)
     programstates.started(watch, 4, "fg")
     programstates.started(watch, 4, line("pi"))
-    same(programstates.pane(watch, {pane = 4, program = "/bin/zsh", last = ended}).ended, false)
+    same(programstates.pane(watch, {pane = 4, last = ended}).ended, false)
     -- A block's own program that exited is no guess.
     local exited = programstates.pane(watch, {pane = 5, exited = 1, last = ended})
     same(exited.exited, true)
