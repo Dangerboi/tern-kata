@@ -27,6 +27,7 @@ wait 10000
 # With top tabs the sidebar toggle refuses; with side tabs the sidebar's bundle mounts.
 # Each bundle is opened twice. Tern stops a window's script after 50 ms of real time, which waiting for the CPU can use up on a
 # busy machine, and shows a card with the error (a `p`) in its place: the first opening takes that card too, the second does not.
+# So a script that breaks on its first opening alone passes here, whatever its error; sidebar-create.sh takes only the time limit.
 tabs horizontal
 plugins run plugin.tern-kata.toggle-sidebar
 expect-node ".toast.warn"

@@ -264,13 +264,17 @@ loopback_answers() {
 }
 remote_loopback() { wait_for loopback_answers "$1"; }
 
-# Tern gives a window's script 50 ms of real time to start, draw or update, and shows a card with the error in its place past
+# Tern gives a window's script 50 ms of real time to start and again to draw, and shows a card with the error in its place past
 # that: on a busy machine the wait for the CPU alone can take as long. Presses that card's Reload for the mount of the bundle $1,
-# as a person would. A card with any other error stays, and so fails its step.
+# as a person would, at most twice: a script that is too slow by itself fails its step, as does a card with any other error.
+# An update past the limit fails the part all the same: Tern logs it (check_run_log).
+declare -A starved_reloads=()
 reload_if_starved() {
   local card=".plugin-mount[data-plugin='tern-kata'][data-ui='$1'] .plugin-ui > div" x y
   ctl tree "$card > p" | jq -e '.nodes[0].text // "" | test("exceeded [0-9]+ms")' >/dev/null || return 0
-  read -r x y < <(ctl tree "$card > button" | jq -r '.nodes[0].rect | "\(.[0] + 6) \(.[1] + 6)"')
-  printf '%s: Tern stopped the %s window for its time limit; pressing Reload\n' "${part:-smoke}" "$1" >&2
+  (( ${starved_reloads[$1]:-0} < 2 )) || return 1
+  read -r x y < <(ctl tree "$card > button" | jq -r '.nodes[0].rect // empty | "\(.[0] + 6) \(.[1] + 6)"') || return 1
+  starved_reloads[$1]=$(( ${starved_reloads[$1]:-0} + 1 ))
+  printf '%s: Tern stopped the %s window for its time limit; pressing Reload\n' "$part" "$1" >&2
   ctl click "$x" "$y"
 }

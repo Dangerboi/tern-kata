@@ -191,7 +191,7 @@ ctl focus left
 wait_for tree_has "Abandoned the run."
 b_abandoned() { "$tmp/app/tern-kata" worker status --json 2>/dev/null | jq -e --arg b "$run_b" '.Runs[] | select(.UID == $b and .State == "cancelled")' >/dev/null; }
 wait_for b_abandoned
-mount_none_held() { [[ $(mount_text) != *held* ]]; }
+mount_none_held() { reload_if_starved worker && [[ $(mount_text) != *held* ]]; }
 wait_pushed mount_none_held
 expect_panes 2
 # Open Jobs page shows the Jobs Page of the kata Pane.

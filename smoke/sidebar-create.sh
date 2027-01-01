@@ -64,6 +64,7 @@ selected_word() {
 }
 word_is_selected() { [[ $(ctl state | jq -r '.focused.selection') == qcselword ]]; }
 qc_plus_opens() {
+  reload_if_starved sidebar
   ctl tree "$sidebar_mount .sb-create" | jq -e '.count == 1' >/dev/null || return 1
   read -r x y < <(ctl tree "$sidebar_mount .sb-create" | jq -r '.nodes[0].rect | "\(.[0] + 6) \(.[1] + 6)"')
   ctl click "$x" "$y"
