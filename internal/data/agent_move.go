@@ -20,7 +20,8 @@ import (
 
 // AgentPidSuffix names, beside the prompt file, the runs of the agent's line that may still live, one line each: the pid, the
 // time that process started and the block. Pid 0 is a run whose process is not known: it lives until Tern says its block
-// exited or is gone, and an entry with no line at all stands for one in the entry's block.
+// exited or is gone. An entry with no line stands for one in the entry's block, when the agent was run before (AgentRunSuffix
+// is there) or this run is in another block.
 const AgentPidSuffix = ".pid"
 
 // agentMoveTimeout bounds what a run of an agent's line asks of Tern, and then what it tells the daemon, before the program starts.
@@ -90,7 +91,7 @@ func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string) (
 	ours := entries[i]
 	from := ours.Block
 	var runsIn string
-	recorded, runsIn = g.liveRuns(ctx, recorded, from, block)
+	recorded, runsIn = g.liveRuns(ctx, prompt, recorded, from, block)
 	if from != block {
 		teams, err := ReadTeams(filepath.Join(state, TeamsFile))
 		if err != nil {
@@ -113,7 +114,7 @@ func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string) (
 		if other.PromptFile != "" {
 			theirs, _ = os.ReadFile(other.PromptFile + AgentPidSuffix)
 		}
-		if _, claim.runsIn = g.liveRuns(ctx, theirs, block, block); claim.runsIn != "" {
+		if _, claim.runsIn = g.liveRuns(ctx, other.PromptFile, theirs, block, block); claim.runsIn != "" {
 			claim.heldBy = cmp.Or(other.IssueRef, "another Issue")
 			return claim, nil
 		}
@@ -174,12 +175,16 @@ func moveEntry(e *model.AgentEntry, block string) {
 // block from; here is the block of the run that asks. A suspended process lives; a pid that now belongs to a process started at
 // another time was reused. A run whose process is not known lives while Tern lists its block and not as exited, and while
 // Tern cannot say.
-func (g *Gateway) liveRuns(ctx context.Context, recorded []byte, from, here string) (lines []byte, runsIn string) {
+func (g *Gateway) liveRuns(ctx context.Context, prompt string, recorded []byte, from, here string) (lines []byte, runsIn string) {
 	var pid int
 	var started uint64
 	var in string
 	if _, err := fmt.Sscan(string(recorded), &pid, &started, &in); err != nil {
-		recorded = fmt.Appendf(nil, "0 0 %s\n", from)
+		// An earlier run, by a tern-kata that kept no process, wrote its note; the first run has none yet.
+		recorded = nil
+		if _, ran := os.Stat(prompt + AgentRunSuffix); from != here || ran == nil {
+			recorded = fmt.Appendf(nil, "0 0 %s\n", from)
+		}
 	}
 	for line := range bytes.Lines(recorded) {
 		if _, err := fmt.Sscan(string(line), &pid, &started, &in); err != nil {
@@ -214,15 +219,17 @@ func recordRun(record *os.File, lines []byte, block string) error {
 
 // followAgent points what else names the moved agent's old block at its new one: the Crunch run it leads or works for, the
 // Team that started it, and its Agent record, by which other hosts reach it. The record is published first, within its own time
-// limit; then the old record and what the replaced agents leave are removed, their worktrees left for the Agent card. A daemon
-// that cannot be told the new record, or a removal that cannot be kept for later, is returned.
+// limit; then the old record and what the replaced agents leave are removed, their worktrees left for the Agent card. What
+// could not be written or told, or kept for later, is returned.
 func (g *Gateway) followAgent(ctx context.Context, workspace, state string, claim agentClaim) error {
 	e := claim.entry
 	var err error
 	if claim.from != "" {
-		g.followBlock(state, claim.from, e)
+		if ferr := g.followBlock(state, claim.from, e); ferr != nil {
+			err = fmt.Errorf("the Crunch run or Team was not updated: %w", ferr)
+		}
 		if e.ProjectID != 0 && e.IssueUID != "" {
-			err = g.publishMoved(ctx, workspace, state, e)
+			err = errors.Join(err, g.publishMoved(ctx, workspace, state, e))
 		}
 	}
 	var records []model.AgentEntry
@@ -231,16 +238,43 @@ func (g *Gateway) followAgent(ctx context.Context, workspace, state string, clai
 		old.Block, old.Address = claim.from, claim.address
 		records = append(records, old)
 	}
+	var addresses []model.AgentEntry
 	for _, other := range claim.gone {
 		removePrompt(other.PromptFile)
-		// A replaced agent of the same Issue had the key the moved agent's record has now.
-		if other.IssueUID != e.IssueUID {
+		// A replaced agent of the same Issue had the key the moved agent's record has now: only another address is left of it.
+		switch {
+		case other.IssueUID != e.IssueUID:
 			records = append(records, other)
+		case other.Address != "" && other.Address != e.Address:
+			addresses = append(addresses, other)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, agentMoveTimeout)
 	defer cancel()
-	return errors.Join(err, g.removeAgentRecordsOf(ctx, records))
+	return errors.Join(err, g.removeAgentRecordsOf(ctx, records), g.clearAddresses(ctx, workspace, addresses))
+}
+
+// clearAddresses clears what is left at the address of each entry, its record aside. One of a daemon that cannot be told is
+// held as a removal of no block, which clears the address alone.
+func (g *Gateway) clearAddresses(ctx context.Context, workspace string, entries []model.AgentEntry) error {
+	var held []model.PendingRemoval
+	var errs []error
+	for _, e := range entries {
+		daemon, _, err := g.daemonOf(ctx, workspace)
+		if e.DaemonUID != "" && (err != nil || e.OnOtherDaemon(daemon)) {
+			p := pendingOf(e)
+			p.Block = ""
+			held = append(held, p)
+			continue
+		}
+		if err == nil {
+			err = g.withDaemon(ctx, workspace, func(c *Client) error {
+				return c.ClearAgentAddress(ctx, model.ClearAgentAddress{ProjectID: e.ProjectID, UID: e.IssueUID, Actor: model.AgentAddressActor(e.Address), Address: e.Address})
+			})
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(append(errs, g.holdRemovals(held))...)
 }
 
 // publishMoved publishes the record of the agent of e in the block it moved to.
@@ -263,8 +297,8 @@ func (g *Gateway) publishMoved(ctx context.Context, workspace, state string, e m
 }
 
 // followBlock moves what the Crunch runs and the Teams keep by block from the block from to e's.
-func (g *Gateway) followBlock(state, from string, e model.AgentEntry) {
-	_ = updateCrunchDoc(CrunchFile(state), func(d *crunchDoc) error {
+func (g *Gateway) followBlock(state, from string, e model.AgentEntry) error {
+	crunch := updateCrunchDoc(CrunchFile(state), func(d *crunchDoc) error {
 		changed := false
 		for i := range d.Runs {
 			r := &d.Runs[i]
@@ -275,7 +309,8 @@ func (g *Gateway) followBlock(state, from string, e model.AgentEntry) {
 				r.LeadBlock, r.LeadAddress, r.LeadTeammate, changed = e.Block, e.Address, e.Teammate+"-"+e.Block, true
 				// It was gone only until it ran again here.
 				if r.State == model.CrunchPaused && r.Pause == model.CrunchPauseLeadGone {
-					_ = r.Resume()
+					r.LeadWait = nil
+					_ = runAgain(r, g.now().UTC().Truncate(time.Second))
 				}
 			}
 			for j := range r.Issues {
@@ -294,10 +329,14 @@ func (g *Gateway) followBlock(state, from string, e model.AgentEntry) {
 		}
 		return nil
 	})
+	if errors.Is(crunch, errCrunchUnchanged) {
+		crunch = nil
+	}
 	isChild := func(c model.TeamChild) bool { return c.Block == from && c.UID == e.IssueUID }
 	teamsFile := filepath.Join(state, TeamsFile)
-	if teams, err := ReadTeams(teamsFile); err == nil && slices.ContainsFunc(teams, func(t model.Team) bool { return slices.ContainsFunc(t.Children, isChild) }) {
-		_, _, _ = g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
+	teams, err := ReadTeams(teamsFile)
+	if err == nil && slices.ContainsFunc(teams, func(t model.Team) bool { return slices.ContainsFunc(t.Children, isChild) }) {
+		_, _, err = g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 			for i := range list {
 				for j := range list[i].Children {
 					if isChild(list[i].Children[j]) {
@@ -308,4 +347,5 @@ func (g *Gateway) followBlock(state, from string, e model.AgentEntry) {
 			return list
 		})
 	}
+	return errors.Join(crunch, err)
 }

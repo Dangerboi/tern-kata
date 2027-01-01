@@ -246,6 +246,17 @@ func TestACrunchRunFollowsItsLeadIntoAnotherShell(t *testing.T) {
 			task := h.issue("Worked by an agent of its own", 1)
 			h.edit(func(r *model.CrunchRun) error {
 				r.Issues = append(r.Issues, model.CrunchIssue{UID: task, Ref: "demo#task", Stage: model.CrunchPrepared, LeadBlock: old})
+				return nil
+			})
+			// The lead was told of the waiting work just before it went.
+			h.idle()
+			h.drive(h.gateway)
+			if h.record().NudgedAt == nil {
+				t.Fatal("no nudge")
+			}
+			h.clearMessage(h.record())
+			h.edit(func(r *model.CrunchRun) error {
+				r.LeadWait = &model.CrunchWait{}
 				if pausedFirst {
 					r.PauseFor(model.CrunchPauseLeadGone, "The lead's block is gone.")
 				}
@@ -267,6 +278,15 @@ func TestACrunchRunFollowsItsLeadIntoAnotherShell(t *testing.T) {
 			h.drive(h.gateway)
 			if r = h.record(); r.State != model.CrunchRunning {
 				t.Errorf("the run is %s (%s)", r.State, r.PauseNote)
+			}
+			if !pausedFirst {
+				return
+			}
+			// The resumed lead sits idle: it is told again, and its silence counts from there.
+			h.idle()
+			h.drive(h.gateway)
+			if r = h.record(); !strings.Contains(h.message(r), "crunch-lead next") || r.ToldAt == nil || r.LeadWait != nil {
+				t.Errorf("the lead was not told: %q, told %v, wait %+v", h.message(r), r.ToldAt, r.LeadWait)
 			}
 		})
 	}
@@ -504,6 +524,8 @@ func TestAnotherIssuesAgentInTheBlockIsNotTheAgent(t *testing.T) {
 func TestARefusalOnTernsWordKeepsTheRunItCannotName(t *testing.T) {
 	g, dirs := agentGateway(t)
 	e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
+	// The earlier run left its note, as every run does.
+	writeAgentFile(t, e.PromptFile+AgentRunSuffix, "")
 	blocks := `{"id":31},{"id":55},{"id":66}`
 	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) {
 		return []byte(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[` + blocks + `]}]}]}`), nil
@@ -561,15 +583,104 @@ func TestEveryRunThatHoldsTheLockIsRecorded(t *testing.T) {
 // A held removal is over once an agent of the Issue is in the block again: the record there is its own.
 func TestAHeldRemovalForABlockAnAgentIsBackInIsDropped(t *testing.T) {
 	g, dirs := agentGateway(t)
-	file := seedAgent(t, dirs, model.AgentEntry{Block: "31", IssueUID: "u"})
-	if err := g.holdRemovals([]model.PendingRemoval{{DaemonUID: "d", Block: "31", IssueUID: "u"}, {DaemonUID: "d", Block: "31", IssueUID: "other"}}); err != nil {
+	file := seedAgent(t, dirs, model.AgentEntry{Block: "31", IssueUID: "u", DaemonUID: "d"})
+	// The same block and Issue on another daemon is another record.
+	if err := g.holdRemovals([]model.PendingRemoval{{DaemonUID: "d", Block: "31", IssueUID: "u"}, {DaemonUID: "d", Block: "31", IssueUID: "other"}, {DaemonUID: "x", Block: "31", IssueUID: "u"}}); err != nil {
 		t.Fatal(err)
 	}
 	taken, err := g.claimPending(file, "d", "7", nil)
 	if err != nil || len(taken.removals) != 1 || taken.removals[0].IssueUID != "other" {
 		t.Errorf("taken %+v, %v", taken.removals, err)
 	}
-	if removals, _, err := ReadPending(file); err != nil || len(removals) != 1 {
+	if removals, _, err := ReadPending(file); err != nil || len(removals) != 2 {
 		t.Errorf("held %+v, %v", removals, err)
+	}
+}
+
+// A first run has left no note: nothing says an earlier run could still live.
+func TestAFirstRunKeepsNoUnknownRun(t *testing.T) {
+	g, dirs := agentGateway(t)
+	e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
+	if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "31"); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix); !strings.HasPrefix(string(raw), fmt.Sprintf("%d ", os.Getpid())) {
+		t.Errorf("recorded %q", raw)
+	}
+}
+
+// The replaced agent of the same Issue had another address: what is left there goes, the record is the new agent's.
+func TestAReplacedAgentsOtherAddressIsCleared(t *testing.T) {
+	f := newRecordFixture(t, "")
+	first := f.start(t, model.AgentSplit).Entry
+	other := mapped(t, f.state, model.AgentEntry{Block: "44", IssueUID: f.uid, ProjectID: f.project.ID, Address: "dana/codex-44", Actor: "dana"})
+	sent := as[model.AgentMessageSent](t, run(t, f.gateway, model.SendAgentMessage{Workspace: f.work, ProjectID: f.project.ID, UID: f.uid, Actor: "dana", Address: other.Address, Message: "unread"}))
+	if sent.Err != nil {
+		t.Fatal(sent.Err)
+	}
+	left := func() bool {
+		_, held := issueFixture{kata: f.kata}.issue(t, f.uid).Metadata[model.NotificationKey(other.Address)]
+		return held
+	}
+	if !left() {
+		t.Fatal("no message to clear")
+	}
+	ranLast(t, other.PromptFile, "44", gonePid(t), 1)
+	ranLast(t, first.PromptFile, "31", gonePid(t), 1)
+	if _, _, err := f.gateway.MoveAgent(t.Context(), f.work, first.PromptFile, "44"); err != nil {
+		t.Fatal(err)
+	}
+	if left() {
+		t.Error("the message stayed")
+	}
+	if records := f.records(t); len(records) != 1 || records[0].Address != "dana/omp-44" {
+		t.Errorf("records %+v", records)
+	}
+}
+
+func TestAMoveSaysThatTheCrunchRunWasNotUpdated(t *testing.T) {
+	g, dirs := agentGateway(t)
+	e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
+	ranLast(t, e.PromptFile, "31", gonePid(t), 1)
+	writeAgentFile(t, CrunchFile(dirs.State), "{")
+	if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "44"); err == nil || !strings.Contains(err.Error(), "Crunch run") {
+		t.Errorf("err %v", err)
+	}
+}
+
+// An agent that came back after its removal was claimed keeps its record.
+func TestAClaimedRemovalLooksAgainBeforeItRuns(t *testing.T) {
+	f := newRecordFixture(t, "")
+	first := f.start(t, model.AgentSplit).Entry
+	uid := f.gateway.currentDaemonUID(t.Context())
+	// The first removal is of no agent; while it runs, the second one's agent comes back.
+	if err := f.gateway.holdRemovals([]model.PendingRemoval{
+		{DaemonUID: uid, ProjectID: f.project.ID, IssueUID: first.IssueUID, Block: "9"},
+		{DaemonUID: uid, ProjectID: f.project.ID, IssueUID: first.IssueUID, Block: "31", Address: first.Address},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(f.state, AgentsFile)
+	entry := entryOf(t, f.state, first.PromptFile)
+	if _, err := UpdateAgents(file, func([]model.AgentEntry) []model.AgentEntry { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	hook := func(http.ResponseWriter, *http.Request) bool {
+		if taken, _ := readJSONDoc[agentsDoc](file); len(taken.Pending) == 2 && taken.Pending[1].Claimed() {
+			once.Do(func() {
+				_, _ = UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry { return append(list, entry) })
+			})
+		}
+		return false
+	}
+	f.kata.intercept.Store(&hook)
+	_, err := f.gateway.runPending(t.Context(), f.work, uid, "7")
+	f.kata.intercept.Store(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records := f.records(t); len(records) != 1 {
+		t.Errorf("records %+v", records)
 	}
 }
