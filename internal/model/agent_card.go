@@ -79,6 +79,8 @@ type AgentCardState struct {
 	Cursor   int
 	// Stopping is the block the card asks about stopping; "" while it shows the list.
 	Stopping string
+	// StoppingPrompt is the prompt file of the agent it asks about: another one may take the block while the question is open.
+	StoppingPrompt string
 	// Forgetting is the key of the remote agent's record the card asks about forgetting; "" while it shows the list.
 	Forgetting string
 	// RemovingWorktree is set while the card asks whether to remove the Issue worktree.
@@ -165,7 +167,7 @@ func (m Model) AgentCardMode() Mode {
 
 func (m Model) AgentCardStopTarget() (AgentEntry, bool) {
 	for _, e := range m.AgentMapping {
-		if e.Block == m.AgentCard.Stopping {
+		if e.Block == m.AgentCard.Stopping && e.PromptFile == m.AgentCard.StoppingPrompt {
 			return e, true
 		}
 	}
@@ -189,15 +191,15 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		return m, nil
 	}
 	if m.AgentCard.Stopping != "" {
-		block := m.AgentCard.Stopping
-		m.AgentCard.Stopping = ""
+		block, prompt := m.AgentCard.Stopping, m.AgentCard.StoppingPrompt
+		m.AgentCard.Stopping, m.AgentCard.StoppingPrompt = "", ""
 		if binding.Action == AgentCardStopConfirm {
 			m.AgentCard = AgentCardState{}
 			hold := false
 			if i := slices.IndexFunc(m.AgentMapping, func(e AgentEntry) bool { return e.Block == block }); i >= 0 {
 				hold = m.onOtherDaemon(m.AgentMapping[i])
 			}
-			return m, []Cmd{StopAgent{Connection: m.Connection, Block: block, HoldHandOff: hold}}
+			return m, []Cmd{StopAgent{Connection: m.Connection, Block: block, PromptFile: prompt, HoldHandOff: hold}}
 		}
 		return m, nil
 	}
@@ -292,7 +294,7 @@ func updateLocalAgentKey(m Model, action Action) (Model, []Cmd) {
 			m = m.fail(m.agentCardNotice(AgentCardStop, reason))
 			return m, nil
 		}
-		m.AgentCard.Stopping = rows[cursor].Block
+		m.AgentCard.Stopping, m.AgentCard.StoppingPrompt = rows[cursor].Block, rows[cursor].PromptFile
 	}
 	return m, nil
 }

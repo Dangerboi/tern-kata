@@ -188,6 +188,9 @@ type StopAgent struct {
 	// to kata keeps its hand-off for the agent's daemon.
 	Connection int
 	Block      string
+	// PromptFile is the agent's the person was asked about: another agent's line may have been run in the block since. "" is
+	// whichever agent is there.
+	PromptFile string
 	// HoldHandOff says the Pane takes the agent for another daemon's, so the Gateway keeps the hand-off to a person for that daemon
 	// instead of the Pane writing it. The Pane decides; the Gateway never does.
 	HoldHandOff bool

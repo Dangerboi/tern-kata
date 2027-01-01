@@ -1270,7 +1270,9 @@ func (g *Gateway) stopAgent(ctx context.Context, cmd model.StopAgent) model.Agen
 	if err != nil {
 		return model.AgentStopped{Block: cmd.Block, Err: err}
 	}
-	i := slices.IndexFunc(list, func(e model.AgentEntry) bool { return e.Block == cmd.Block })
+	i := slices.IndexFunc(list, func(e model.AgentEntry) bool {
+		return e.Block == cmd.Block && (cmd.PromptFile == "" || e.PromptFile == cmd.PromptFile)
+	})
 	if i < 0 {
 		return model.AgentStopped{Block: cmd.Block, Agents: list, Gone: true, Connection: cmd.Connection}
 	}

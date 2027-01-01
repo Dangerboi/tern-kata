@@ -307,8 +307,16 @@ func TestXAsksBeforeStoppingAndOnlyYStops(t *testing.T) {
 	if other, cmds := press(asked, "z"); len(cmds) != 0 || other.AgentCard.Stopping != "11" {
 		t.Errorf("another key left the question: cmds %#v, stopping %q", cmds, other.AgentCard.Stopping)
 	}
+	// Another agent's line takes the block while the question is open: the stop still names the one asked about.
+	asked.AgentMapping = slices.Clone(asked.AgentMapping)
+	i := slices.IndexFunc(asked.AgentMapping, func(e model.AgentEntry) bool { return e.Block == "11" })
+	prompt := asked.AgentMapping[i].PromptFile
+	asked.AgentMapping[i].PromptFile = prompt + "-other"
+	if e, found := asked.AgentCardStopTarget(); found {
+		t.Errorf("the question is about %+v now", e)
+	}
 	stopped, cmds := press(asked, "y")
-	if want := []model.Cmd{model.StopAgent{Block: "11"}}; !reflect.DeepEqual(cmds, want) || stopped.AgentCard.Open {
+	if want := []model.Cmd{model.StopAgent{Block: "11", PromptFile: prompt}}; !reflect.DeepEqual(cmds, want) || stopped.AgentCard.Open {
 		t.Errorf("y: cmds %#v, card open %v; want %v and the card closed", cmds, stopped.AgentCard.Open, want)
 	}
 }

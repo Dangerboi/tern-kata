@@ -103,7 +103,7 @@ func runStop(plan LaunchPlan, workspace string, agents []model.IssueAgent, send 
 	// The Gateway holds the hand-off for another daemon's agent for a Pane of that daemon to write; a stop that asked for none must
 	// leave nothing held, or that Pane writes a hand-off the caller never wanted.
 	hold := plan.HandOff && verdict.held(agent.AgentEntry)
-	stopped, ok := send(model.StopAgent{Block: agent.Block, HoldHandOff: hold}).(model.AgentStopped)
+	stopped, ok := send(model.StopAgent{Block: agent.Block, PromptFile: agent.PromptFile, HoldHandOff: hold}).(model.AgentStopped)
 	label := model.AgentLabel(agent.AgentEntry)
 	switch {
 	case !ok:

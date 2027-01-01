@@ -400,6 +400,19 @@ func TestAFinishedAgentsCloseNeedsItsEntryInTheBlock(t *testing.T) {
 	}
 }
 
+// Another agent's line took the shell while the person was asked about stopping the one before.
+func TestAStopReachesOnlyTheAgentThePersonWasAskedAbout(t *testing.T) {
+	g, dirs := agentGateway(t)
+	e := mapped(t, dirs.State, model.AgentEntry{Block: "44"})
+	calls := ternScript(g, map[string]func() ([]byte, error){"close": ternOut("")})
+	if got := as[model.AgentStopped](t, run(t, g, model.StopAgent{Block: "44", PromptFile: e.PromptFile + "x"})); !got.Gone || len(got.Agents) != 1 || len(*calls) != 0 {
+		t.Errorf("another agent's stop: %+v, ran %q", got, *calls)
+	}
+	if got := as[model.AgentStopped](t, run(t, g, model.StopAgent{Block: "44", PromptFile: e.PromptFile})); got.Gone || got.Err != nil || len(got.Agents) != 0 || len(*calls) != 1 {
+		t.Errorf("its own stop: %+v, ran %q", got, *calls)
+	}
+}
+
 func TestAnExitsRepublishTakesTheEntryAsItStands(t *testing.T) {
 	f := newRecordFixture(t, "")
 	stale := f.start(t, model.AgentSplit).Entry
