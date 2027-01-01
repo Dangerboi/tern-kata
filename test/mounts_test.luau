@@ -171,7 +171,7 @@ test("start remounts what a reload dropped, from the toggle and the copy of the 
 end)
 
 -- Tern (seen in 1.0.8) shows a widget bar with nothing else in it only when the tab bar is next drawn, which mounting does not do.
-test("a mount new in the widget bar asks Tern to draw it, an update and a mount elsewhere do not", function()
+test("a mount new in the widget bar or gone from it asks Tern to draw, an update and a mount elsewhere do not", function()
     local f = fake()
     f.kv["mounts.worker"] = true
     f.kv[snapshot.KV_KEY] = { v = 1, worker = { executor = "kept", pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } }
@@ -184,6 +184,8 @@ test("a mount new in the widget bar asks Tern to draw it, an update and a mount 
     c:start()
     c:start()
     eq(table.concat(f.redraws, "|"), "mount worker statusbar.widget worker")
+    c:toggle("worker")
+    eq(#f.redraws, 2)
 end)
 
 test("start with a toggle on and no snapshot anywhere mounts nothing", function()

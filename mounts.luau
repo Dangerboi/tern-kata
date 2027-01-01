@@ -212,6 +212,12 @@ local function spec(self: Controller, def: Def, model: any, instance: number): a
     }
 end
 
+-- Tern (seen in 1.0.8) shows or hides a widget bar that holds only this mount at its next drawing of the tab bar, which a mount or
+-- an unmount from a timer does not ask for: after a plugin reload the widget stayed hidden until a click.
+local function redrawBar(self: Controller, def: Def)
+    if def.slot == "statusbar.widget" then pcall(self._api.redraw) end
+end
+
 -- Mounts a mount, or hands the live one its model. `fresh`, when given, builds the model a new instance is mounted with instead (the
 -- live one was gone).
 local function show(self: Controller, def: Def, model: any, fresh: (() -> any)?): Shown?
@@ -226,9 +232,7 @@ local function show(self: Controller, def: Def, model: any, fresh: (() -> any)?)
     local ok, err = pcall(function() self._api.mount(def.id, spec(self, def, model, instance)) end)
     if ok then
         self._mounted[def.id] = true
-        -- Tern (seen in 1.0.8) draws a widget bar holding only this mount at its next drawing of the tab bar, which a mount from a
-        -- timer does not ask for: after a plugin reload the widget stayed hidden until a click.
-        if def.slot == "statusbar.widget" then self._api.redraw() end
+        redrawBar(self, def)
         local mounted = def.mounted
         if mounted ~= nil then
             self._api.later(function(cx: any)
@@ -247,6 +251,7 @@ local function hide(self: Controller, def: Def)
     self._mounted[def.id] = nil
     nextInstance(self, def.id)
     pcall(function() self._api.unmount(def.id) end)
+    redrawBar(self, def)
 end
 
 -- A state is kept under the host id its push named, or, for a push that named none (a host plugin before ids, or a host that could not
