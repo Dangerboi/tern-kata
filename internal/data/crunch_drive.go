@@ -481,7 +481,8 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 	var beforeAt *time.Time
 	// The nudge is recorded before it is sent, so two drives at once send one.
 	_, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
-		if r.State != run.State || r.Nudged == key && r.NudgedAt != nil && !crunchAged(now, *r.NudgedAt, crunchNudgeAgain) {
+		// A lead that moved meanwhile is told at its new address by the next drive.
+		if r.State != run.State || r.LeadAddress != run.LeadAddress || r.Nudged == key && r.NudgedAt != nil && !crunchAged(now, *r.NudgedAt, crunchNudgeAgain) {
 			return errCrunchUnchanged
 		}
 		before, beforeAt = r.Nudged, r.NudgedAt

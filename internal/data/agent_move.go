@@ -20,8 +20,8 @@ import (
 
 // AgentPidSuffix names, beside the prompt file, the runs of the agent's line that may still live, one line each: the pid, the
 // time that process started and the block. Pid 0 is a run whose process is not known: it lives until Tern says its block
-// exited or is gone. An entry with no line stands for one in the entry's block, when the agent was run before (AgentRunSuffix
-// is there) or this run is in another block.
+// exited or is gone, and always for a run in that same block. An entry with no line stands for one in the entry's block, when the
+// agent was run before (AgentRunSuffix is there) or this run is in another block.
 const AgentPidSuffix = ".pid"
 
 // agentMoveTimeout bounds what a run of an agent's line asks of Tern, and then what it tells the daemon, before the program starts.
@@ -172,9 +172,9 @@ func moveEntry(e *model.AgentEntry, block string) {
 }
 
 // liveRuns is the lines of recorded whose run may still live, and the block of the first, for the agent whose entry is in
-// block from; here is the block of the run that asks, own says it is a run of that agent. A suspended process lives; a pid that now belongs to a process started at
-// another time was reused. A run whose process is not known lives while Tern lists its block and not as exited, and while
-// Tern cannot say.
+// block from; here is the block of the run that asks, own says it is a run of that agent. A suspended process lives; a pid that
+// now belongs to a process started at another time was reused. A run whose process is not known lives in the block here, while
+// Tern lists its block and not as exited, and while Tern cannot say.
 func (g *Gateway) liveRuns(ctx context.Context, prompt string, recorded []byte, from, here string, own bool) (lines []byte, runsIn string) {
 	var pid int
 	var started uint64
@@ -219,8 +219,9 @@ func recordRun(record *os.File, lines []byte, block string) error {
 
 // followAgent points what else names the moved agent's old block at its new one: the Crunch run it leads or works for, the
 // Team that started it, and its Agent record, by which other hosts reach it. The record is published first, within its own time
-// limit; then the old record and what the replaced agents leave are removed, their worktrees left for the Agent card. What
-// could not be written or told, or kept for later, is returned.
+// limit; then the old record and what the replaced agents leave are removed, with what their addresses hold, except for an agent
+// of the same Issue, whose unread message stays there. Worktrees are left for the Agent card. What could not be written or
+// removed is returned.
 func (g *Gateway) followAgent(ctx context.Context, workspace, state string, claim agentClaim) error {
 	e := claim.entry
 	var err error

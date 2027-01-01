@@ -122,6 +122,8 @@ export type Controller = {
     _timers: { [string]: { cancel: (any) -> () } },
     -- The toggled mounts whose bundle failed in this window, off here until their toggle is used (which turns them off, then on).
     _failed: { [string]: boolean },
+    -- Each toggle as last read, for a read that fails.
+    _toggled: { [string]: boolean },
     -- The number of each mount's live (or last) instance; a `closed` or an event of an earlier one is ignored.
     _instance: { [string]: number },
     _pushes: pushqueue.Queue,
@@ -133,7 +135,7 @@ Controller.__index = Controller
 function M.new(api: Api): Controller
     local self: Controller = setmetatable({
         _api = api, _defs = {}, _by_id = {}, _states = {}, _raws = {}, _pane_host = {}, _pane_machine = {}, _pane_seq = {}, _seq = 0, _own_host = nil, _view = { folder = nil, pane = nil, own = nil, machine = nil },
-        _loaded = false, _mounted = {}, _timers = {}, _failed = {}, _instance = {}, _pushes = nil :: any,
+        _loaded = false, _mounted = {}, _timers = {}, _failed = {}, _toggled = {}, _instance = {}, _pushes = nil :: any,
     }, Controller) :: any
     -- The state pushes the link route receives wait here for a timer to read them; forget drops a closed pane's.
     self._pushes = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean): string
@@ -150,7 +152,11 @@ end
 function Controller.enabled(self: Controller, id: string): boolean
     local def = self._by_id[id]
     if def == nil then return false end
-    return def.toggle == nil or self._api.kv.get(def.toggle) == true
+    if def.toggle == nil then return true end
+    -- Tern raises when the store cannot be read, or not within a second.
+    local ok, value = pcall(self._api.kv.get, def.toggle)
+    if ok then self._toggled[id] = value == true end
+    return self._toggled[id] == true
 end
 
 -- Whether this window shows the mount when it has something to show: on, and its bundle has not failed here. `enabled` is the user's
@@ -367,11 +373,11 @@ function Controller.refresh(self: Controller)
     end
 end
 
--- The copy of the snapshot in `tern.kv`, read once, so a window has something to show before the first push.
+-- The copy of the snapshot in `tern.kv`, read until one read works, so a window has something to show before the first push.
 local function load(self: Controller)
     if self._loaded then return end
-    self._loaded = true
     local ok, stored = pcall(self._api.kv.get, snapshot.KV_KEY)
+    self._loaded = ok
     local snap = if ok then snapshot.read(stored) else nil
     if snap == nil then return end
     -- The copy is this machine's own host's: the host half writes it on the machine it runs on.

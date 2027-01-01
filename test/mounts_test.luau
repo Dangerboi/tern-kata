@@ -188,6 +188,25 @@ test("a mount new in the widget bar or gone from it asks Tern to draw, an update
     eq(#f.redraws, 2)
 end)
 
+test("a store that cannot be read at first is read again, and a toggle once read keeps its value while it cannot", function()
+    local f = fake()
+    f.kv["mounts.worker"] = true
+    f.kv[snapshot.KV_KEY] = { v = 1, worker = { executor = "kept", pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } }
+    local get = f.api.kv.get
+    local function broken(_key: string): any error("timed out") end
+    f.api.kv.get = broken
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:start()
+    eq(#f.calls, 0)
+    f.api.kv.get = get
+    c:start()
+    eq(f.live.worker.name, "kept")
+    f.api.kv.get = broken
+    c:refresh()
+    eq(f.live.worker.name, "kept")
+end)
+
 test("start with a toggle on and no snapshot anywhere mounts nothing", function()
     local f = fake()
     f.kv["mounts.worker"] = true

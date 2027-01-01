@@ -661,9 +661,9 @@ func (r *CrunchRun) forgetUnheard() {
 }
 
 // LeadRunsAgain records that the lead's program was started again elsewhere: what it was told or waited for before is void, and a
-// run paused because it was gone goes on.
+// run paused because it was gone, silent or out of reach goes on.
 func (r *CrunchRun) LeadRunsAgain() {
-	if r.State == CrunchPaused && r.Pause == CrunchPauseLeadGone {
+	if r.State == CrunchPaused && (r.Pause == CrunchPauseLeadGone || r.Pause == CrunchPauseLeadSilent || r.Pause == CrunchPauseLeadUnreached) {
 		_ = r.Resume()
 	}
 	r.forgetUnheard()

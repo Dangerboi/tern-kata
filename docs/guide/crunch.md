@@ -275,7 +275,7 @@ The card and `tern-kata crunch status` name the reason. A pause does not use up 
 | GitHub could not be reached for ten minutes while a `--merge` run waited to merge | Check `gh auth status` and your connection. |
 | Three Issues in a row failed for the same reason | Read the reason, which often lies outside the Issues, such as a broken build. The three are tried again after you resume. |
 
-A paused run never ends by itself. Only the pause for a silent lead lifts by itself, with the lead's next command.
+A paused run never ends by itself. Only the pause for a silent lead lifts by itself, with the lead's next command. Running the lead's line again in another shell also lifts a pause for a lead that is gone, silent or cannot be reached.
 
 ## How an Issue ends
 

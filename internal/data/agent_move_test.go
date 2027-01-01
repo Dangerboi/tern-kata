@@ -238,7 +238,8 @@ func TestAMovedTeamChildStillHoldsItsPlace(t *testing.T) {
 }
 
 func TestACrunchRunFollowsItsLeadIntoAnotherShell(t *testing.T) {
-	for name, pausedFirst := range map[string]bool{"while it runs": false, "after it was paused for a gone lead": true} {
+	for name, pausedFirst := range map[string]model.CrunchPause{"while it runs": "", "after it was paused for a gone lead": model.CrunchPauseLeadGone,
+		"after it was paused for a silent lead": model.CrunchPauseLeadSilent, "after it was paused for a lead out of reach": model.CrunchPauseLeadUnreached} {
 		t.Run(name, func(t *testing.T) {
 			h := newDriveHost(t)
 			got := h.begin()
@@ -257,8 +258,8 @@ func TestACrunchRunFollowsItsLeadIntoAnotherShell(t *testing.T) {
 			h.clearMessage(h.record())
 			h.edit(func(r *model.CrunchRun) error {
 				r.LeadWait = &model.CrunchWait{}
-				if pausedFirst {
-					r.PauseFor(model.CrunchPauseLeadGone, "The lead's block is gone.")
+				if pausedFirst != "" {
+					r.PauseFor(pausedFirst, "The lead is not there.")
 				}
 				return nil
 			})
