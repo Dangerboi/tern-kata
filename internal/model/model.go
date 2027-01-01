@@ -708,7 +708,14 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case AgentAttentionWritten:
 		return agentAttentionWritten(m, msg)
 	case AgentAddressCleared:
-		return agentAddressCleared(m, msg), nil
+		m = agentAddressCleared(m, msg)
+		if msg.Err != nil {
+			return m, nil
+		}
+		// The agent may have been run again while the clear was out, and no relay may follow.
+		return sweepGoneAgents(m)
+	case AgentRecordPublished:
+		return agentRecordPublished(m, msg)
 	case AgentRecordForgotten:
 		return agentRecordForgotten(m, msg), nil
 	case AgentJumpMsg:

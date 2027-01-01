@@ -35,6 +35,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A coordinator's child no longer takes another actor's comment for its coordinator's when that comment carries the coordinator's teammate name.
 - A message that names a comment by something other than a comment id no longer puts that text into the command the agent is told to run.
 - A `kata` command that never answers is given up after 30 seconds, so it no longer holds back the agent's later messages and notices.
+- An agent that exited and is run again in its block can be found from other machines at once, not only after the Pane restarts or switches daemons.
 
 ## [0.28.1] - 2026-12-28
 

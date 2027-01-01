@@ -67,6 +67,7 @@ func TestAnAgentStaysUnlessAllThreeConditionsHold(t *testing.T) {
 		{"a Pane without a block", with(func(e *model.AgentEntry) { e.PaneBlock = "" }), closed("a"), idle, ""},
 		{"a working agent", finishedEntry("5", "a"), closed("a"), model.AgentState{Block: "5", State: "working"}, "9"},
 		{"a waiting agent", finishedEntry("5", "a"), closed("a"), model.AgentState{Block: "5", State: "waiting_input"}, "9"},
+		{"an agent guessed to have ended", finishedEntry("5", "a"), closed("a"), model.AgentState{Block: "5", State: model.AgentEnded}, "9"},
 		{"an agent the relay does not list", finishedEntry("5", "a"), closed("a"), model.AgentState{Block: "6", State: "idle"}, "9"},
 	} {
 		m := closePane([]model.Issue{tt.issue}, tt.entry)

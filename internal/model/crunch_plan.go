@@ -377,11 +377,28 @@ func endedBlockerWhy(entry *CrunchIssue) string {
 	return "waits for " + entry.Ref
 }
 
+// CannotCheck records why ref, one the Issue may wait for, could not be checked.
+func (c *CrunchCandidate) CannotCheck(ref, why string) {
+	if c.Unchecked == nil {
+		c.Unchecked = map[string]string{}
+	}
+	c.Unchecked[ref] = why
+}
+
+// unmergedWhy says that the Issue waits for ref to be merged, and why that could not be checked if it could not.
+func (c CrunchCandidate) unmergedWhy(ref string) string {
+	why := "waits for " + ref + " to be merged"
+	if unchecked := c.Unchecked[ref]; unchecked != "" {
+		why += " (" + unchecked + ")"
+	}
+	return why
+}
+
 // childWhy says why a parent is not prepared or started yet: it is worked only after all its children are closed, whether the
 // run works them or not, and after the finished ones are merged.
 func (p *crunchPlanner) childWhy(u int) string {
 	if refs := p.issues[u].UnmergedChildren; len(refs) > 0 {
-		return "waits for " + refs[0] + " to be merged"
+		return p.issues[u].unmergedWhy(refs[0])
 	}
 	if len(p.children[u]) == 0 {
 		return ""
@@ -623,7 +640,7 @@ func (p *crunchPlanner) start(plan *CrunchPlan) (startable bool) {
 			continue
 		}
 		if len(c.Unmerged) > 0 {
-			p.wait(plan, u, "waits for "+c.Unmerged[0]+" to be merged")
+			p.wait(plan, u, c.unmergedWhy(c.Unmerged[0]))
 			continue
 		}
 		files := crunchFiles(t.Files, t.Ref)

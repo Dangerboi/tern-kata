@@ -94,6 +94,27 @@ func (h *driveHost) edit(change func(*model.CrunchRun) error) {
 	}
 }
 
+// later lets d pass with drives looking all along; slept lets it pass without one, as while the machine sleeps.
+func (h *driveHost) later(d time.Duration) {
+	h.t.Helper()
+	h.slept(d)
+	runs, err := ReadCrunchRuns(h.runsFile())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	now := h.clock()
+	for _, run := range runs {
+		if _, err := UpdateCrunchRun(h.runsFile(), run.IssueUID, func(r *model.CrunchRun) error {
+			r.DroveAt = &now
+			return nil
+		}); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
+func (h *driveHost) slept(d time.Duration) { h.headlessHost.later(d) }
+
 func (h *driveHost) kataCall(fn func(context.Context, *Client) error) {
 	h.t.Helper()
 	if err := h.gateway.onCrunchDaemon(context.Background(), h.workspace, fn); err != nil {
@@ -735,7 +756,7 @@ func TestAnotherProjectsBlockerOnlyHasToBeMergedWhereItWasMade(t *testing.T) {
 	gitRepoAt(t, there)
 	gitOutput(t, there, "commit", "-q", "--allow-empty", "-m", "work")
 	closed := crunchBlocker{Ref: "other#x", Commit: gitOutput(t, there, "rev-parse", "HEAD"), Checkout: there}
-	if !(&Gateway{}).crunchHasCode(context.Background(), model.CrunchRun{Project: "demo", Checkout: here}, closed) {
+	if has, _ := (&Gateway{}).crunchHasCode(context.Background(), model.CrunchRun{Project: "demo", Checkout: here}, closed); !has {
 		t.Fatal("looked for in the run's own checkout")
 	}
 }

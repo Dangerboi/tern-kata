@@ -89,6 +89,77 @@ test("an exit no subscription saw is read from the pane, and a window opened aft
     same(relayed(watch, {}, {{pane = 8, line = line("pi"), exited = false}}), "8:")
 end)
 
+local claude = line("claude")
+
+-- A watch and a zsh pane 4 of it: `run` and `done` are the shell's events, `look` what a relay then reads of the pane.
+local function shell()
+    local watch = programstates.watch()
+    local running: string? = nil
+    local last: any = nil
+    local function look(): string
+        local info = {pane = 4, running = if running then {line = running} else nil, last = last}
+        return relayed(watch, {}, {programstates.pane(watch, info)})
+    end
+    local function run(typed: string)
+        running = typed
+        programstates.started(watch, 4, typed)
+    end
+    local function done(status_: number): boolean
+        local typed = running :: string
+        running, last = nil, {line = typed, status = status_}
+        return programstates.finished(watch, 4, typed, status_)
+    end
+    return watch, run, done, look
+end
+
+test("an agent whose line ended with an error or a signal has ended; a stop or status 0 says nothing", function()
+    for status_, want in {[1] = "4:ended", [130] = "4:ended", [137] = "4:ended", [0] = "", [145] = "", [148] = "", [150] = ""} do
+        local _, run, done, look = shell()
+        run(claude)
+        same(done(status_), want ~= "")
+        same(look(), want)
+    end
+    -- A tmux or a wrapper script at the prompt says nothing of the agent inside.
+    local _, run, done, look = shell()
+    run("tmux attach")
+    same(done(1), false)
+    same(look(), "")
+end)
+
+test("an ended agent comes back only when an agent's line starts, whatever the daemon says", function()
+    local watch, run, done, look = shell()
+    run(claude)
+    status(watch, 4, "working")
+    done(137)
+    run("claude")
+    same(programstates.apply(watch, {event = "status_changed", pane = 4, state = "waiting_input"}), nil)
+    same(look(), "4:ended")
+    done(0)
+    same(look(), "4:ended")
+    -- The next agent's line is unknown until its program reports.
+    run(line("codex"))
+    same(look(), "4:")
+    status(watch, 4, "working")
+    same(look(), "4:working")
+    done(137)
+    run(line("omp"))
+    same(look(), "")
+end)
+
+test("an agent that never reported stays unknown after a new subscription", function()
+    local watch = programstates.watch()
+    local listed = {{pane = 5, command = line("claude"), state = "idle"}}
+    status(watch, 5, "idle")
+    table.clear(watch.states)
+    same(relayed(watch, listed, {}), "5:")
+end)
+
+test("only an event of the daemon counts as heard", function()
+    same(programstates.isEvent({event = "status_changed", pane = 4, state = "idle"}), true)
+    same(programstates.isEvent({error = "unknown kind"}), false)
+    same(programstates.isEvent("settings loaded"), false)
+end)
+
 test("another host's pane and another line change nothing", function()
     local watch = programstates.watch()
     same(status(watch, 2 ^ 52 + 4, "working"), nil)

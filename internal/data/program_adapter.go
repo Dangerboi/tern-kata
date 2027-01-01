@@ -20,8 +20,8 @@ type programStart struct {
 	args []string
 	// listens says the agent gets an Agent address, so messages must reach it.
 	listens bool
-	// lead says the agent leads a Crunch run.
-	lead bool
+	// lead says the agent leads a Crunch run, crunch that a run started it, as its lead or for an Issue.
+	lead, crunch bool
 	// prompt is the agent's prompt file, beside which a program may keep its own files.
 	prompt string
 }
@@ -90,14 +90,14 @@ type ompAdapter struct {
 	g *Gateway
 }
 
-// prepareStart gives a Crunch lead its config overlay and a listening agent the extension.
+// prepareStart gives an agent of a Crunch run its config overlay and a listening agent the extension.
 func (ompAdapter) prepareStart(_ context.Context, start programStart) (programLaunch, error) {
 	var launch programLaunch
 	folder := filepath.Join(start.folder, OmpExtensionFolder)
-	if start.lead {
-		config, err := writeCrunchLeadConfig(folder)
+	if start.crunch {
+		config, err := writeCrunchConfig(folder, start.lead)
 		if err != nil {
-			return programLaunch{}, fmt.Errorf("write the Crunch lead's omp config: %w", err)
+			return programLaunch{}, fmt.Errorf("write the Crunch agent's omp config: %w", err)
 		}
 		launch.args = []string{"--config", config}
 	}

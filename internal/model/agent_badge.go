@@ -30,7 +30,7 @@ type IssueAgent struct {
 }
 
 func pressing(state AgentStateWord) int {
-	switch state {
+	switch state.Shown() {
 	case AgentWaitingInput:
 		return 0
 	case AgentWorking:
@@ -76,7 +76,7 @@ func agentWithState(entry AgentEntry, states []AgentState) IssueAgent {
 }
 
 func AgentStateWords(state AgentStateWord) (string, AgentTone) {
-	switch state {
+	switch state.Shown() {
 	case AgentWaitingInput:
 		return AgentWaitingMessage, AgentToneWarning
 	case AgentWorking:
@@ -91,7 +91,7 @@ func AgentStateWords(state AgentStateWord) (string, AgentTone) {
 
 // AgentStateLabel is the state alone, for a label that already says "Agent": no "agent" prefix. A state no relay gave reads as unknown.
 func AgentStateLabel(state AgentStateWord) string {
-	switch state {
+	switch state.Shown() {
 	case AgentWaitingInput:
 		return "waiting for you"
 	case AgentWorking:
@@ -408,9 +408,17 @@ func (m Model) resolveAgent(s AgentState) AgentState {
 // a relay that wants one meanwhile gets it when the answer is in.
 func relayAgents(m Model, msg AgentStatesMsg) (Model, []Cmd) {
 	before := m.Agents.States
-	states := make([]AgentState, len(msg.States))
-	for i, s := range msg.States {
-		states[i] = m.resolveAgent(s)
+	// One entry may be listed twice, by a shell that runs its prompt file again and by the dead block it first ran in: a living
+	// agent wins over an end, and the shell's guessed end over the dead block's exit, which is an earlier run's.
+	states := make([]AgentState, 0, len(msg.States))
+	for _, s := range msg.States {
+		s = m.resolveAgent(s)
+		switch i := slices.IndexFunc(states, func(o AgentState) bool { return o.Block == s.Block }); {
+		case i < 0:
+			states = append(states, s)
+		case s.State.liveness() >= states[i].State.liveness():
+			states[i] = s
+		}
 	}
 	m.Agents = m.Agents.apply(AgentStatesMsg{States: states}, m.agentMapped)
 	var suspects []string
@@ -441,7 +449,7 @@ func relayAgents(m Model, msg AgentStatesMsg) (Model, []Cmd) {
 		if m.Agents.answered(e.Block) && !slices.Contains(m.Agents.recheck, e.Block) {
 			m.Agents.recheck = append(slices.Clone(m.Agents.recheck), e.Block)
 		}
-		moved = moved || m.Agents.answered(e.Block) || m.Agents.enteredFinished(e.Block)
+		moved = moved || m.Agents.answered(e.Block) || m.Agents.enteredFinished(e.Block) || m.Agents.entered(e.Block, AgentEnded)
 	}
 	if len(suspects) == 0 && !unmapped && !moved {
 		return m, nil

@@ -2614,7 +2614,7 @@ func TestACrunchLeadStartsInTheCheckoutWithItsConfigAndRun(t *testing.T) {
 		t.Fatalf("start: %+v", got)
 	}
 	config := filepath.Join(dirs.State, OmpExtensionFolder, "crunch-lead.yml")
-	if text, err := os.ReadFile(config); err != nil || string(text) != "ask:\n  timeout: 600\n" {
+	if text, err := os.ReadFile(config); err != nil || string(text) != "ask:\n  timeout: 600\nfeatures:\n  yieldToAsk: \"off\"\n" {
 		t.Errorf("config %q, %v", text, err)
 	}
 	line := (*calls)[0]

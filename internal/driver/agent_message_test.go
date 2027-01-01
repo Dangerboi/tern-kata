@@ -141,6 +141,14 @@ func TestMessagingIsOffWithAReasonWhenNoAgentCanReceiveIt(t *testing.T) {
 	}
 }
 
+// An end guessed from the agent's shell is shown and no more: the card opens.
+func TestAMessageToAnAgentThatOnlyLooksExitedIsNotRefused(t *testing.T) {
+	out := step(t, messagePane(t, agentRaised(t), []model.AgentState{{Block: "31", State: model.AgentEnded}}, ompAgent), key("m"))
+	if out.State.Model.TopCard() == model.NoCard {
+		t.Errorf("refused: %q", out.State.Model.Notice)
+	}
+}
+
 func TestAMessageGoesToTheNewestWaitingAgentElseTheNewest(t *testing.T) {
 	older, newer := ompAgent, ompAgent
 	newer.Block, newer.Address, newer.StartedAt = "32", "dana/omp-32", ompAgent.StartedAt.Add(time.Minute)

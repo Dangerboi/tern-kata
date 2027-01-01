@@ -53,7 +53,7 @@ func teamSection(m model.Model) []tern.Element {
 // agentStateStyle is the span style of an agent's state word: working is pending, waiting for you is warning, idle and exited are
 // muted, and a state the relay has not given is plain text.
 func agentStateStyle(state model.AgentStateWord) string {
-	switch state {
+	switch state.Shown() {
 	case model.AgentWorking:
 		return string(ui.TonePending)
 	case model.AgentWaitingInput:

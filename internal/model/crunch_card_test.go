@@ -374,6 +374,15 @@ func TestARunThatPausedOrEndedWhileTheCardIsClosedIsNoticed(t *testing.T) {
 			t.Errorf("%s: notice %q, want %q", name, m.Notice, tt.want)
 		}
 	}
+
+	silent := crunchRun(model.CrunchPaused)
+	silent.Pause = model.CrunchPauseLeadSilent
+	m := driving()
+	m.CrunchRuns = []model.CrunchRun{silent}
+	m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{paused}})
+	if want := "The Crunch run on work paused: the model provider's quota is used up."; m.Notice != want {
+		t.Errorf("another reason: notice %q, want %q", m.Notice, want)
+	}
 }
 
 func TestAnswersAfterADaemonSwitchChangeNothing(t *testing.T) {

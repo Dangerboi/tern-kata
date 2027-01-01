@@ -172,7 +172,7 @@ func (m Model) SweepStatus(t BroadcastTarget) (standing SweepStanding, last stri
 		return m.remoteSweepStatus(t), ""
 	}
 	switch state := m.agentState(t.Block); {
-	case state == AgentExited || !m.agentMapped(t.Block):
+	case state.Shown() == AgentExited || !m.agentMapped(t.Block):
 		standing = SweepStanding{true, SweepFinishedExited}
 	case state == AgentIdle && t.Worked && t.Commented:
 		standing = SweepStanding{true, SweepFinishedIdle}

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -154,7 +155,7 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		case CrunchSkipped:
 			skipped = append(skipped, line+why)
 		case CrunchPassed:
-			skipped = append(skipped, line+": another session claimed it first")
+			skipped = append(skipped, line+": "+cmp.Or(oneLine(t.Reason), "another session claimed it first"))
 		}
 	}
 	for _, w := range plan.Waiting {

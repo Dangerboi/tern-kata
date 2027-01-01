@@ -32,6 +32,7 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{ChangeRecurrenceCmd{}, true},
 		{ClearAgentAttention{}, false},
 		{ClearAgentAddress{}, false},
+		{PublishAgentRecord{}, false},
 		{ForgetAgentRecord{}, false},
 		{ReconcileAgents{}, false},
 		{ReadDaemonUID{}, false},

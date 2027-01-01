@@ -188,6 +188,20 @@ func TestMessageToAnAddressWritesFromTheActorWithTheSendersTeammate(t *testing.T
 	}
 }
 
+// An agent typed into a shell that only looks exited gets the message written; the sender is told.
+func TestMessageToAnAgentThatLooksExitedIsWrittenAndSaysSo(t *testing.T) {
+	s := &sender{}
+	var out bytes.Buffer
+	list := running(omp("demo#aa11", "1", "dana/omp-1"))
+	list[0].State = model.AgentEnded
+	if err := runMessage(message(t, map[string]string{"KATA_AUTHOR": "dana"}, "dana/omp-1", "-m", "hi"), "/w", list, s.send, &out); err != nil || len(s.sent) != 1 {
+		t.Fatalf("err %v, sent %+v", err, s.sent)
+	}
+	if want := "Sent the message to dana/omp-1 on demo#aa11. It looks exited: the message may go unread.\n"; out.String() != want {
+		t.Errorf("output %q", out.String())
+	}
+}
+
 func TestMessageFromAnAgentWithoutATeammateNameWritesNothing(t *testing.T) {
 	s := &sender{}
 	var out bytes.Buffer
