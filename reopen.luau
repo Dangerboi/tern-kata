@@ -184,25 +184,24 @@ local function fromWrapper(line: string, escape: string?): string?
     local ws = words(line, escape)
     if ws == nil then return nil end
     if wrapperWords(ws) ~= nil then return line end
-    local first = 1
-    for k, word in ws do
-        local raw = line:sub(word.s, word.e)
-        if raw == "&&" or raw:sub(-1) == ";" then
-            if not BEFORE[(ws[first].text:gsub(";$", ""))] then return nil end
-            first = k + 1
-            local rest: { Word } = table.move(ws, first, #ws, 1, {})
-            if wrapperWords(rest) ~= nil then
-                -- PowerShell calls a quoted path with `&`.
-                for i = if rest[1].text == "&" then 2 else 1, #rest do
-                    local bare = line:sub(rest[i].s, rest[i].e):gsub("'[^']*'", ""):gsub('"[^"]*"', "")
-                    if bare:find("[;|&()<>`\\]") ~= nil or bare:sub(1, 1) == "#" then return nil end
-                end
-                local command = line:sub(rest[1].s)
-                return if command:find("%c") == nil then command else nil
-            end
+    if line:find("%c") ~= nil then return nil end
+    local command: { Word } = {}
+    for _, word in ws do
+        local bare = line:sub(word.s, word.e)
+        if escape ~= nil then bare = bare:gsub((if escape == "\\" then "\\" else "`") .. ".", "") end
+        bare = bare:gsub("'[^']*'", ""):gsub('"[^"]*"', "")
+        local ends = bare == "&&" or bare:sub(-1) == ";"
+        if ends then bare = bare:sub(1, if bare == "&&" then 0 else -2) end
+        -- PowerShell calls a quoted path with `&`.
+        local calls = bare == "&" and escape == "`" and #command == 0
+        if bare:find("[;|&()<>`'\"]") ~= nil and not calls or bare:sub(1, 1) == "#" then return nil end
+        table.insert(command, word)
+        if ends then
+            if not BEFORE[(command[1].text:gsub(";$", ""))] then return nil end
+            command = {}
         end
     end
-    return nil
+    return if wrapperWords(command) ~= nil then line:sub(command[1].s) else nil
 end
 
 -- The command line Tern should run for a reopened chat in place of ev.command, or nil to leave the event alone: for a

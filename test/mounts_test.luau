@@ -227,6 +227,26 @@ test("a repeated push shows the mount once its toggle can be read", function()
     eq(f.live.worker.name, "pushed")
 end)
 
+test("a stored state read late is drawn when the focus moves within its folder", function()
+    local f = fake()
+    f.kv["mounts.worker"] = true
+    f.kv[snapshot.KV_KEY] = { v = 1, worker = { executor = "kept", pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } }
+    local get = f.api.kv.get
+    f.api.kv.get = function(key: string): any
+        if key == snapshot.KV_KEY then error("timed out") end
+        return get(key)
+    end
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:start()
+    c:focus("/work", 4, true)
+    eq(#f.calls, 0)
+    f.api.kv.get = get
+    f.clock.now += 11
+    c:focus("/work", 5, true)
+    eq(f.live.worker.name, "kept")
+end)
+
 test("start with a toggle on and no snapshot anywhere mounts nothing", function()
     local f = fake()
     f.kv["mounts.worker"] = true

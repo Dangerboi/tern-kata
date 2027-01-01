@@ -465,6 +465,7 @@ type crunchPlanJSON struct {
 	LeftOut    []model.CrunchLeft    `json:"left_out"`
 	BelowFloor int                   `json:"below_floor"`
 	Done       bool                  `json:"done"`
+	Message    string                `json:"message,omitempty"`
 }
 
 // writeCrunchJSON prints {"run": ..., "plan": ...}; run is null when the Project has none.
@@ -486,7 +487,7 @@ func writeCrunchJSON(out io.Writer, run *model.CrunchRun, plan model.CrunchPlan)
 	}{run, crunchPlanJSON{
 		Prepare: candidates(plan.Prepare), Check: candidates(plan.Check), Start: candidates(plan.Start), Ask: append([]string{}, plan.Ask...), Holds: holds,
 		Close: candidates(plan.Close), Working: append([]string{}, plan.Working...), Waiting: append([]model.CrunchLeft{}, plan.Waiting...),
-		LeftOut: append([]model.CrunchLeft{}, plan.LeftOut...), BelowFloor: plan.BelowFloor, Done: plan.Done,
+		LeftOut: append([]model.CrunchLeft{}, plan.LeftOut...), BelowFloor: plan.BelowFloor, Done: plan.Done, Message: plan.Message,
 	}})
 	if err != nil {
 		return subcommandError{err}

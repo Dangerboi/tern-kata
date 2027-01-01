@@ -64,7 +64,7 @@ end)
 
 test("a typed line that goes to a folder or clears the screen first comes back as the wrapper's alone", function()
     local line = "tern-kata agent '--ref=p#1' -- omp --append-system-prompt 'a; b && c' -e /x.ts"
-    for _, before in { "clear; ", "cd app && ", "cd '/a b' ; clear && " } do
+    for _, before in { "clear; ", "cd app && ", "cd '/a b'; clear && ", "cd /a\\ b && " } do
         same(reopen.command(event({ command = "omp", line = before .. line })), line)
         same(reopen.command(event({ command = "omp", line = before .. "tern-kata agent --ref=p#1 -- omp @" .. PROMPT })),
             "tern-kata agent --prompt-file=" .. PROMPT .. " --ref=p#1 -- omp")
@@ -90,6 +90,13 @@ test("a typed line with anything else around the wrapper is left to Tern, which 
         "cd app && " .. line .. " `cat x | head`",
         "cd app && " .. line .. " $(cat x)",
         "cd $(a; b) && " .. line,
+        "cd app;omp; " .. line,
+        "cd app&&export KATA_HOME=/x && " .. line,
+        "cd app & omp; " .. line,
+        "cd app || . ./env; " .. line,
+        "cd app\nexport KATA_HOME=/x; " .. line,
+        "cd 'x\\';omp;'y'; " .. line,
+        "cd app && && " .. line,
         "clear; tern-kata agent \\\n --ref=p#1 -- omp",
         "cd app",
         "cd app &&",
