@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dangerboi/tern-kata/internal/filelock"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 )
@@ -209,6 +210,64 @@ func TestOfTwoCopiesThatWaitForAnIdleShellOneTakesTheAgent(t *testing.T) {
 	}
 	if waited[0] != "55" || waited[1] != "55" {
 		t.Errorf("the copies waited for %q", waited)
+	}
+}
+
+func TestACopyThatWaitsFollowsTheAgentToAnotherShell(t *testing.T) {
+	for name, shell55 := range map[string]string{"asleep": `"hibernated":true`, "exited": `"exited":0`, "open": `"hibernated":false`} {
+		t.Run(name, func(t *testing.T) {
+			g, dirs := agentGateway(t)
+			e := mapped(t, dirs.State, model.AgentEntry{Block: "55", MovedFrom: "31"})
+			ranLast(t, e.PromptFile, "55", gonePid(t), 1)
+			ternScript(g, map[string]func() ([]byte, error){"ls": ternOut(
+				`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":31},{"id":55,` + shell55 + `},{"id":66,"hibernated":true}]}]}]}`)})
+			// The person ran the agent in 66 meanwhile, where it is asleep now.
+			runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "31", func(string) {
+				if _, err := UpdateAgents(filepath.Join(dirs.State, AgentsFile), func(list []model.AgentEntry) []model.AgentEntry {
+					list[0].Block = "66"
+					return list
+				}); err != nil {
+					t.Error(err)
+				}
+			})
+			if got := entryOf(t, dirs.State, e.PromptFile); runsIn != "66" || err != nil || got.Block != "66" {
+				t.Errorf("runs in %q, %v, entry in %s", runsIn, err, got.Block)
+			}
+		})
+	}
+}
+
+func TestACopyKeepsWaitingWhileAnotherRunHoldsTheRecord(t *testing.T) {
+	g, dirs := agentGateway(t)
+	e := mapped(t, dirs.State, model.AgentEntry{Block: "55", MovedFrom: "31"})
+	ranLast(t, e.PromptFile, "55", gonePid(t), 1)
+	ternScript(g, map[string]func() ([]byte, error){"ls": ternOut(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":31},{"id":55}]}]}]}`)})
+	wait := agentReturnWait
+	t.Cleanup(func() { agentReturnWait = wait })
+	agentReturnWait = time.Minute
+	var wg sync.WaitGroup
+	runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "31", func(string) {
+		record, err := os.OpenFile(e.PromptFile+AgentPidSuffix, os.O_RDWR, 0o600)
+		if err == nil {
+			err = filelock.Wait(record, agentMoveTimeout)
+		}
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		// Past the wait for the lock of one look.
+		wg.Go(func() {
+			defer record.Close()
+			time.Sleep(agentMoveTimeout + 500*time.Millisecond)
+			if err := recordRun(record, nil, "55"); err != nil {
+				t.Error(err)
+			}
+			filelock.Unlock(record)
+		})
+	})
+	wg.Wait()
+	if got := entryOf(t, dirs.State, e.PromptFile); runsIn != "55" || err != nil || got.Block != "55" {
+		t.Errorf("runs in %q, %v, entry in %s", runsIn, err, got.Block)
 	}
 }
 

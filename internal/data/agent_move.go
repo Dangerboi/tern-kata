@@ -56,7 +56,7 @@ func (g *Gateway) MoveAgent(ctx context.Context, workspace, prompt, block string
 		return "", "", nil //nolint:nilerr // the agent's files are gone: there is nothing to follow
 	}
 	state := filepath.Dir(filepath.Dir(prompt))
-	claim, err := g.claimAgent(ctx, state, prompt, block, claimUnlessReturning)
+	claim, err := g.claimAgent(ctx, state, prompt, block, claimUnlessReturning, "")
 	if claim.returning != "" {
 		if waiting != nil {
 			waiting(claim.returning)
@@ -85,21 +85,23 @@ func (g *Gateway) awaitReturn(ctx context.Context, state, prompt, block, shell s
 		if _, err := os.Stat(prompt); err != nil {
 			return agentClaim{}, nil //nolint:nilerr // stopped meanwhile: there is nothing to claim
 		}
-		if listed.asleep[shell] {
-			return g.claimAgent(ctx, state, prompt, block, claimNot)
+		how := claimUnlessReturning
+		switch {
+		case listed.asleep[shell]:
+			how = claimNot
+		case listed.exited[shell]:
+			how = claimNow
+		default:
+			select {
+			case <-ctx.Done():
+				return agentClaim{}, ctx.Err()
+			case <-time.After(agentReturnPoll):
+			}
+			if _, err := os.Stat(prompt); err != nil {
+				return agentClaim{}, nil //nolint:nilerr // stopped meanwhile: there is nothing to claim
+			}
 		}
-		if listed.exited[shell] {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return agentClaim{}, ctx.Err()
-		case <-time.After(agentReturnPoll):
-		}
-		if _, err := os.Stat(prompt); err != nil {
-			return agentClaim{}, nil //nolint:nilerr // stopped meanwhile: there is nothing to claim
-		}
-		claim, err := g.claimAgent(ctx, state, prompt, block, claimUnlessReturning)
+		claim, err := g.claimAgent(ctx, state, prompt, block, how, shell)
 		switch {
 		case errors.Is(err, errRunsLocked):
 		case claim.returning == "":
@@ -108,7 +110,7 @@ func (g *Gateway) awaitReturn(ctx context.Context, state, prompt, block, shell s
 			shell, ask = claim.returning, time.Time{}
 		}
 	}
-	return g.claimAgent(ctx, state, prompt, block, claimNow)
+	return g.claimAgent(ctx, state, prompt, block, claimNow, "")
 }
 
 // claimHow is what claimAgent does for a copy whose agent no run is known to have, but which may start again in its own block.
@@ -132,15 +134,16 @@ type agentClaim struct {
 }
 
 // claimAgent is MoveAgent's one step: of two runs at once, the lock on the pid file lets the second see the first. Whatever
-// it finds, this run is then on file, unless the agent may be returning elsewhere.
-func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string, how claimHow) (claim agentClaim, err error) {
+// it finds, this run is then on file, unless the agent may be returning elsewhere. how holds for an agent in shell, "" for any:
+// one that went elsewhere since may be returning there.
+func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string, how claimHow, shell string) (claim agentClaim, err error) {
 	record, err := os.OpenFile(prompt+AgentPidSuffix, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return claim, err
 	}
 	defer record.Close()
 	if err := filelock.Wait(record, agentMoveTimeout); err != nil {
-		return claim, errors.Join(errRunsLocked, err)
+		return claim, fmt.Errorf("%w: %w", errRunsLocked, err)
 	}
 	defer filelock.Unlock(record)
 	recorded, err := io.ReadAll(record)
@@ -179,6 +182,9 @@ func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string, h
 			return claim, ErrCoordinatorStays
 		}
 		if runsIn == "" && ranHere {
+			if shell != "" && shell != from {
+				how = claimUnlessReturning
+			}
 			switch how {
 			case claimUnlessReturning:
 				claim.returning = from
