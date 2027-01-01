@@ -45,6 +45,14 @@ func checkGroup(l *LaunchRecord) GroupProof {
 	return GroupProof{State: GroupPresent}
 }
 
+// ProcessStarted says whether pid is a process, a suspended one included, and when it started, 0 where that cannot be told.
+func ProcessStarted(pid int) (ticks uint64, running bool) {
+	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		return 0, false
+	}
+	return startTicks(pid), true
+}
+
 func exitSignal(state interface{ Sys() any }) string {
 	if ws, ok := state.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 		return ws.Signal().String()

@@ -239,6 +239,16 @@ The kata Pane comes back after such a restart too: Tern runs the `tern-kata` com
 
 An agent started on a socket route (a pinned checkout, above) keeps that socket in its command line. After a reboot or `kata daemon stop` its `kata` commands fail until a Pane starts the daemon again: `KATA_SERVER` never starts a daemon.
 
+### Running an agent's line in another shell
+
+The line of an agent tern-kata started can be run again by hand in another Tern shell on the same machine, for example after its own block's program exited. The agent then belongs to that shell: `tern-kata agents`, the Agent card and `message` show it there, its Agent address ends in that shell's block id (`dana/omp-44`), and a Crunch run or a Team that started it follows. It is no background agent any more, so nothing closes the shell on its own; `stop` and `X` close it as they close any agent's block.
+
+The agent does not move while its last run is still there, running or suspended with Ctrl+Z. The new copy starts all the same, says `this agent already runs in block N; this copy gets no messages` and is not listed. For an agent last run by an older tern-kata, that means while its block is open and its program has not exited, or while Tern does not answer. A fork never moves its original.
+
+A shell holds one agent. If the shell you use still has another agent's entry, that agent is dropped from the list when it no longer runs: its own line still starts it later, unlisted and without messages. While it runs or is suspended there, the new copy says `the agent on <issue> still runs in this shell; this copy gets no messages` and nothing changes.
+
+Messages sent to the old address before the move are not delivered. A Team's coordinator keeps working under its old block, because its children write to that address. An agent whose closed block tern-kata has already removed cannot be brought back this way.
+
 ### Agents and sleep
 
 Tern stops an idle `omp` chat, on macOS and Linux (by default since Tern 1.0.6), and starts it again when you type into it. An agent that sleeps misses comments on its children and closes of its children and blockers, so tern-kata pins each agent it starts awake with `tern keep-awake`, in a split, a tab or the background. The kata Pane pins its own block too, until you quit it; quitting also takes off a pin you had set on that block.

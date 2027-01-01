@@ -6,7 +6,8 @@
 -- changes. An agent that is a block's own program exited when its pane says so (`info.exited`, "exited"). One typed into a shell
 -- has no exit of its own: when its line ended with an error or a signal it was not suspended, so it is gone ("ended", shown as
 -- exited). A line that ended with status 0 says nothing: fish ends a suspended one so too. Tern's
--- `cx.agents:list()` has the agent blocks (a block started with a command) but no program typed into a shell; this adds those.
+-- `cx.agents:list()` has the agent blocks (a block started with a command) and omp typed into a shell, but none of these programs
+-- typed into one; this adds those.
 -- internal/data/agent_states.go does the same for the host half, with no window. Plain data, no Tern call, so `luau
 -- test/programstates_test.luau` tests it.
 
@@ -67,7 +68,7 @@ end
 -- A shell began `line` in `pane`. A new agent's line starts with no state of its own: the words kept are an earlier one's.
 function M.started(watch: Watch, pane: number, line: string)
     -- An omp agent's line too: Tern has that one's state.
-    if promptfile.has(line) then (watch.ended :: { [number]: string? })[pane] = nil end
+    if promptfile.has(line) and line:match("%sagent%s.-%s%-%-%s") then (watch.ended :: { [number]: string? })[pane] = nil end
     if not M.covers(line) then return end
     (watch.states :: { [number]: string? })[pane] = nil
     (watch.reported :: { [number]: boolean? })[pane] = nil

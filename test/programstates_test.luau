@@ -136,6 +136,9 @@ test("an ended agent comes back only when an agent's line starts, whatever the d
     same(look(), "4:ended")
     done(0)
     same(look(), "4:ended")
+    -- A line that only names a prompt file starts no agent.
+    run("cat /s/tern-kata/agent-prompts/prompt-7-x.md")
+    same(look(), "4:ended")
     -- The next agent's line is unknown until its program reports.
     run(line("codex"))
     same(look(), "4:")

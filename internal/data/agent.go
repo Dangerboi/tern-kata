@@ -569,6 +569,7 @@ func removePrompt(path string) {
 	_ = os.Remove(path + ClaudeStateSuffix + claudeSessionSuffix)
 	_ = os.Remove(path + AgentSentSuffix)
 	_ = os.Remove(path + AgentRunSuffix)
+	_ = os.Remove(path + AgentPidSuffix)
 	_ = os.Remove(unparkAskFile(path))
 }
 

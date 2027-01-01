@@ -61,6 +61,9 @@ type AgentEntry struct {
 	// Background says the agent belongs in the hidden session; Open says it is out of it right now.
 	Background bool `json:"background"`
 	Open       bool `json:"open"`
+	// Moved says the entry followed its agent into another shell: an exit of any other block that names its prompt file is that
+	// of an earlier run.
+	Moved bool `json:"moved,omitempty"`
 	// Placement is where the agent was started, split or tab; "" in an entry written before it was kept, which reads as a split.
 	Placement AgentPlacement `json:"placement,omitempty"`
 	// Program is the agent's program, "" for omp and in an entry written before it was kept; Runs reads it.
