@@ -63,7 +63,7 @@ func TestTheWrapperTakesTheAgentToTheShellItRunsIn(t *testing.T) {
 	state := t.TempDir()
 	prompt := filepath.Join(state, data.AgentPromptsFolder, "prompt-1.md")
 	putFile(t, prompt, "task")
-	putFile(t, prompt+data.AgentPidSuffix, "999999999 1\n")
+	putFile(t, prompt+data.AgentPidSuffix, "999999999 1 31\n")
 	putFile(t, filepath.Join(state, data.AgentsFile), `{"agents":[{"block":"31","address":"dana/omp-31","prompt_file":"`+prompt+`"}]}`)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestTheWrapperTakesTheAgentToTheShellItRunsIn$")
 	cmd.Env = append(os.Environ(), "TERN_KATA_TEST_MOVE="+prompt, "TERN_PANE=44")
@@ -77,7 +77,7 @@ func TestTheWrapperTakesTheAgentToTheShellItRunsIn(t *testing.T) {
 	}
 	pid, address, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
 	recorded, err := os.ReadFile(prompt + data.AgentPidSuffix)
-	if err != nil || !strings.HasPrefix(string(recorded), pid+" ") || address != entries[0].Address {
+	if err != nil || !strings.HasPrefix(string(recorded), pid+" ") || !strings.HasSuffix(string(recorded), " 44\n") || address != entries[0].Address {
 		t.Errorf("program %q, recorded %q, %v", out, recorded, err)
 	}
 }

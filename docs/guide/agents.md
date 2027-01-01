@@ -243,11 +243,11 @@ An agent started on a socket route (a pinned checkout, above) keeps that socket 
 
 The line of an agent tern-kata started can be run again by hand in another Tern shell on the same machine, for example after its own block's program exited. The agent then belongs to that shell: `tern-kata agents`, the Agent card and `message` show it there, its Agent address ends in that shell's block id (`dana/omp-44`), and a Crunch run or a Team that started it follows. It is no background agent any more, so nothing closes the shell on its own; `stop` and `X` close it as they close any agent's block.
 
-The agent does not move while its last run is still there, running or suspended with Ctrl+Z. The new copy starts all the same, says `this agent already runs in block N; this copy gets no messages` and is not listed. For an agent last run by an older tern-kata, that means while its block is open and its program has not exited, or while Tern does not answer. A fork never moves its original.
+The agent does not move while any run of its line is still there, running or suspended with Ctrl+Z, a copy that was refused included. The new copy starts all the same, says `this agent already runs in block N; this copy gets no messages` and is not listed. For an agent last run by an older tern-kata, that means while its block is open and its program has not exited, or while Tern does not answer. A run is known by the process of `tern-kata agent`, which for omp, Claude Code and pi on Linux and macOS is the program itself; where it waits beside the program (Codex, Windows), ending only that process makes the agent count as gone. A fork never moves its original.
 
-A shell holds one agent. If the shell you use still has another agent's entry, that agent is dropped from the list when it no longer runs: its own line still starts it later, unlisted and without messages. While it runs or is suspended there, the new copy says `the agent on <issue> still runs in this shell; this copy gets no messages` and nothing changes.
+A shell holds one agent. If the shell you use still has another agent's entry and that agent no longer runs, it is removed as when its block closes: its entry, prompt file and record go, and its line cannot be run again with its task. While it runs or is suspended, the new copy says `the agent on <issue> still runs in block N; this copy gets no messages` and nothing changes.
 
-Messages sent to the old address before the move are not delivered. A Team's coordinator keeps working under its old block, because its children write to that address. An agent whose closed block tern-kata has already removed cannot be brought back this way.
+Messages sent to the old address before the move are not delivered. A Team's coordinator does not move: its children write to the address it started with. An agent whose closed block tern-kata has already removed cannot be brought back this way.
 
 ### Agents and sleep
 
@@ -255,7 +255,7 @@ Tern stops an idle `omp` chat, on macOS and Linux (by default since Tern 1.0.6),
 
 - A pinned agent keeps its memory until its block closes. `tern keep-awake <block> off` lets one sleep; `tern ls` lists the block ids of a window (`--window` names another).
 - When Tern refuses the pin the agent starts anyway, and the Notice says so. For a team's child, whoever started it says so: the Pane in a Notice, `tern-kata team` in its output, the plugin's host half in Tern's daemon log.
-- Agents started by an older tern-kata and forks of an agent chat are not pinned: run `tern keep-awake <block> on` for those.
+- Agents started by an older tern-kata, forks of an agent chat and agents whose line you ran in another shell are not pinned in that block: run `tern keep-awake <block> on` for those.
 - A pinned agent also starts at once when Tern restores it after a reboot, where Tern may leave another chat asleep until you look at its tab.
 - You can still put a pinned agent to sleep yourself (`tern hibernate`): it gets messages when it wakes, and misses the comments and closes made while it slept.
 - Claude Code, pi and Codex agents are pinned the same way. Whatever runs their wrapper line again, after a restart or a sleep, continues the session and sends no task again.

@@ -8,13 +8,17 @@ import (
 )
 
 // CloseAgent closes a finished background agent's block with `tern close` and then removes its entry and prompt file.
-type CloseAgent struct{ Block string }
+type CloseAgent struct {
+	Block string
+	// PromptFile is the agent's: a block another agent has come to since is not closed.
+	PromptFile string
+}
 
 func (CloseAgent) cmd() {}
 
 // AgentClosed answers CloseAgent. Agents is agents.json after the entry went; Err carries Tern's words for a close that failed,
-// and then the entry stays. Kept says the entry was open in agents.json as it stands now, or no background agent there, so
-// nothing was closed and Agents is the file as read.
+// and then the entry stays. Kept says agents.json as it stands now has no entry of the agent in the block, or one that is open
+// or no background agent, so nothing was closed and Agents is the file as read.
 type AgentClosed struct {
 	Block  string
 	Agents []AgentEntry
@@ -119,7 +123,7 @@ func closeFinishedAgents(m Model, trigger agentCloseTrigger) (Model, []Cmd) {
 		switch {
 		case status == "closed":
 			m.AgentClose.tried = append(slices.Clone(m.AgentClose.tried), e.Block)
-			cmds = append(cmds, CloseAgent{Block: e.Block})
+			cmds = append(cmds, CloseAgent{Block: e.Block, PromptFile: e.PromptFile})
 		case listed || e.ProjectID == 0 || slices.Contains(m.AgentClose.reading, e.IssueUID) || slices.Contains(m.AgentClose.unreadable, e.IssueUID):
 		case status == "" || trigger == closeOnIssues || (trigger == closeOnRelay && m.Agents.enteredFinished(e.Block)):
 			m.AgentClose.reading = append(slices.Clone(m.AgentClose.reading), e.IssueUID)

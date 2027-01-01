@@ -149,7 +149,7 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 			}
 		}
 	}
-	alive := agentAlive(entries, exited, run.LeadBlock)
+	alive := agentAlive(entries, exited, run.LeadBlock, run.IssueUID)
 	if !alive && (run.State == model.CrunchRunning || run.Pause == model.CrunchPauseLeadSilent) {
 		block := run.LeadBlock
 		saved, err := UpdateCrunchRun(path, uid, func(r *model.CrunchRun) error {

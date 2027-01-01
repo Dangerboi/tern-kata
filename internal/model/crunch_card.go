@@ -245,7 +245,7 @@ func (m Model) CrunchLeadGone(run CrunchRun) bool {
 	if !m.agentsKnown() {
 		return false
 	}
-	return !m.agentMapped(run.LeadBlock) ||
+	return !slices.ContainsFunc(m.AgentMapping, func(e AgentEntry) bool { return e.Block == run.LeadBlock && e.IssueUID == run.IssueUID }) ||
 		slices.ContainsFunc(m.Agents.States, func(s AgentState) bool { return s.Block == run.LeadBlock && s.State == AgentExited })
 }
 

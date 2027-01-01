@@ -380,6 +380,17 @@ func TestATeamOfAnotherDaemonWaitsAndGoesOnWhenThePaneIsBack(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// The coordinator's entry is on the team's parent, as after a start.
+		if _, err := UpdateAgents(h.agentsFile(), func(l []model.AgentEntry) []model.AgentEntry {
+			for i := range l {
+				if l[i].Block == original.CoordinatorBlock {
+					l[i].IssueUID = parent
+				}
+			}
+			return l
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	repoint(b.parent, b.project.ID)
 	h.gateway.install("beta", newLocator(b.kata.target()).locate, "", nil, 1)

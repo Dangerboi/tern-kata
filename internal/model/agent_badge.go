@@ -299,12 +299,33 @@ func (m Model) noteGoneAgents(next []AgentEntry) Model {
 		return m
 	}
 	for _, e := range m.AgentMapping {
-		// An entry that moved to another shell keeps its prompt file: its old block did not go.
+		// An agent is its prompt file's: one whose line was run in another shell has its entry in another block, and one that
+		// run replaced had this block.
 		if e.PaneBlock == m.PaneBlock && !slices.ContainsFunc(next, func(n AgentEntry) bool {
-			return n.Block == e.Block || e.PromptFile != "" && n.PromptFile == e.PromptFile
+			if e.PromptFile == "" {
+				return n.Block == e.Block
+			}
+			return n.PromptFile == e.PromptFile
 		}) &&
 			!slices.ContainsFunc(m.AgentGone, func(g AgentEntry) bool { return g.Block == e.Block }) {
 			m.AgentGone = append(slices.Clone(m.AgentGone), e)
+		}
+	}
+	return m
+}
+
+// forgetReplaced drops what was kept of an agent's block that next gives to another: the state of the block, and for an
+// entry that is now in another block, the panes it was already looked for in.
+func (m Model) forgetReplaced(next []AgentEntry) Model {
+	for _, e := range m.AgentMapping {
+		if e.PromptFile == "" {
+			continue
+		}
+		if i := slices.IndexFunc(next, func(n AgentEntry) bool { return n.PromptFile == e.PromptFile }); i >= 0 && next[i].Block != e.Block {
+			m.Agents.asked = slices.DeleteFunc(slices.Clone(m.Agents.asked), func(k string) bool { return strings.HasPrefix(k, e.PromptFile+"\x00") })
+		}
+		if slices.ContainsFunc(next, func(n AgentEntry) bool { return n.Block == e.Block && n.PromptFile != e.PromptFile }) {
+			m.Agents.States = slices.DeleteFunc(slices.Clone(m.Agents.States), func(s AgentState) bool { return s.Block == e.Block })
 		}
 	}
 	return m
@@ -342,6 +363,7 @@ func agentsRefreshed(m Model, msg AgentsRefreshed) (Model, []Cmd) {
 		next, m = m.keepFresh(msg.Agents, msg.Seq)
 		freed, left = m.freesTeamPlace(next), m.cardAgentLeft(next)
 		m = m.noteGoneAgents(next)
+		m = m.forgetReplaced(next)
 		m.AgentMapping = next
 		m.Agents = m.Agents.trimmed(m.agentMapped)
 	}
@@ -414,16 +436,20 @@ func relayAgents(m Model, msg AgentStatesMsg) (Model, []Cmd) {
 	// One entry may be listed twice, by a shell that runs its prompt file again and by the dead block it first ran in: a living
 	// agent wins over an end, and the shell's guessed end over the dead block's exit, which is an earlier run's.
 	states := make([]AgentState, 0, len(msg.States))
-	var elsewhere []AgentState
+	unmapped := false
 	for _, s := range msg.States {
 		pane := s.Block
 		s = m.resolveAgent(s)
-		if s.Block != pane {
-			if s.State == AgentExited && slices.ContainsFunc(m.AgentMapping, func(e AgentEntry) bool { return e.Moved && e.Block == s.Block }) {
+		if i := slices.IndexFunc(m.AgentMapping, func(e AgentEntry) bool { return e.Block == s.Block }); pane != s.Block && i >= 0 {
+			e := m.AgentMapping[i]
+			if s.State == AgentExited && e.MovedFrom != "" {
 				continue
 			}
-			if s.State.liveness() > AgentEnded.liveness() {
-				elsewhere = append(elsewhere, AgentState{Block: s.Block, Command: pane + " " + string(s.State) + " " + s.Command})
+			// It lives in another pane than its entry's block: the entry may have moved there since it was read. Asked once
+			// for each such pane, until the entry is read in another block.
+			if key := e.PromptFile + "\x00" + pane; s.State.liveness() > AgentEnded.liveness() && !slices.Contains(m.Agents.asked, key) {
+				m.Agents.asked = append(slices.Clone(m.Agents.asked), key)
+				unmapped = true
 			}
 		}
 		switch i := slices.IndexFunc(states, func(o AgentState) bool { return o.Block == s.Block }); {
@@ -438,16 +464,6 @@ func relayAgents(m Model, msg AgentStatesMsg) (Model, []Cmd) {
 	for _, s := range before {
 		if !slices.Contains(m.Agents.Listed, s.Block) && m.agentMapped(s.Block) {
 			suspects = append(suspects, s.Block)
-		}
-	}
-	unmapped := false
-	// An agent that lives in another pane while its entry's block has ended: the entry may have moved there since it was read. A
-	// window that only numbers panes differently lists no end of that block.
-	for _, there := range elsewhere {
-		over := func(s AgentState) bool { return s.Block == there.Block && s.State.liveness() <= AgentEnded.liveness() }
-		if (slices.ContainsFunc(before, over) || slices.ContainsFunc(msg.States, over)) && !slices.Contains(m.Agents.asked, there.Command) {
-			m.Agents.asked = append(slices.Clone(m.Agents.asked), there.Command)
-			unmapped = true
 		}
 	}
 	for _, s := range states {

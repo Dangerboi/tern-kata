@@ -47,7 +47,7 @@ func TestACrunchClaimAndCloseOfAnAgentOfItsOwnAreTheRuns(t *testing.T) {
 func TestACrunchLeadThatOnlyWaitsForItsAgentsIsNotSilent(t *testing.T) {
 	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
 	uid, _, _ := f.working("One")
-	writeAgents(t, f.agents, append(f.entries(), model.AgentEntry{Block: "7", Teammate: "lead", Address: "tester/omp-7", StartedAt: time.Unix(1, 0)})...)
+	writeAgents(t, f.agents, append(f.entries(), model.AgentEntry{Block: "7", IssueUID: f.record().IssueUID, Teammate: "lead", Address: "tester/omp-7", StartedAt: time.Unix(1, 0)})...)
 	start := time.Now()
 	drive := func(after time.Duration) model.CrunchRun {
 		now := start.Add(after)

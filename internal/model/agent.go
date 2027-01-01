@@ -61,9 +61,9 @@ type AgentEntry struct {
 	// Background says the agent belongs in the hidden session; Open says it is out of it right now.
 	Background bool `json:"background"`
 	Open       bool `json:"open"`
-	// Moved says the entry followed its agent into another shell: an exit of any other block that names its prompt file is that
-	// of an earlier run.
-	Moved bool `json:"moved,omitempty"`
+	// MovedFrom is the block the agent was started in while its entry is in another, where its line was run again; "" otherwise.
+	// The exit of any block but the entry's is then that of an earlier run.
+	MovedFrom string `json:"moved_from,omitempty"`
 	// Placement is where the agent was started, split or tab; "" in an entry written before it was kept, which reads as a split.
 	Placement AgentPlacement `json:"placement,omitempty"`
 	// Program is the agent's program, "" for omp and in an entry written before it was kept; Runs reads it.
@@ -433,6 +433,7 @@ func agentsPruned(m Model, msg AgentsPruned) (Model, []Cmd) {
 	m.prunedUID = msg.UID
 	left := m.cardAgentLeft(msg.Agents)
 	next, m := m.keepFresh(msg.Agents, msg.Seq)
+	m = m.forgetReplaced(next)
 	m.AgentMapping = next
 	m.agentsPruned = true
 	m.Agents = m.Agents.trimmed(m.agentMapped)

@@ -24,7 +24,8 @@ func remoteState(state model.AgentStateWord, last string) model.AgentState {
 func TestARemoteRelayGivesTheEntrysBlockItsState(t *testing.T) {
 	m := model.Model{Workspace: "/w", PaneBlock: "9", AgentMapping: []model.AgentEntry{remoteEntry()}}
 	m, cmds := relayed(m, remoteState("working", ""))
-	if len(cmds) != 0 {
+	// It lives under another pane id: agents.json is read once, in case the entry moved.
+	if len(cmds) != 1 {
 		t.Fatalf("cmds %#v", cmds)
 	}
 	if stateOf(m, "5") != "working" {
@@ -50,7 +51,7 @@ func TestARemoteRelayDrivesAttentionGoingBackAndAutoCloseAsALocalOneDoes(t *test
 	finished.PromptFile = remotePrompt
 	closing := closePane([]model.Issue{closed("a")}, finished)
 	_, cmds = relayed(closing, remoteState("idle", ""))
-	if want := []model.CloseAgent{{Block: "5"}}; !reflect.DeepEqual(closes(cmds), want) {
+	if want := []model.CloseAgent{{Block: "5", PromptFile: remotePrompt}}; !reflect.DeepEqual(closes(cmds), want) {
 		t.Errorf("auto-close: %#v", cmds)
 	}
 }
@@ -64,7 +65,8 @@ func TestTwoWindowsWithDifferentIdsNeverDisagreeIntoSuspects(t *testing.T) {
 		if cmds != nil {
 			t.Fatalf("local relay %d: %#v", i, cmds)
 		}
-		if m, cmds = relayed(m, remoteState("idle", "")); cmds != nil {
+		// The other pane id is looked up in agents.json once, not at every relay.
+		if m, cmds = relayed(m, remoteState("idle", "")); cmds != nil && (i > 0 || len(cmds) != 1) {
 			t.Fatalf("remote relay %d: %#v", i, cmds)
 		}
 	}
@@ -94,7 +96,7 @@ func TestAReopenedAgentWhoseLineNamesItsPromptFileByFlagIsStillThatAgent(t *test
 	m := model.Model{Workspace: "/w", PaneBlock: "9", AgentMapping: []model.AgentEntry{remoteEntry()}}
 	reopened := model.AgentState{Block: "1052771002302467", State: "working", Command: "tern-kata agent --prompt-file=" + remotePrompt + " --ref=demo#ab12 -- omp"}
 	m, cmds := relayed(m, reopened)
-	if len(cmds) != 0 {
+	if len(cmds) != 1 {
 		t.Fatalf("cmds %#v", cmds)
 	}
 	if got := stateOf(m, "5"); got != "working" {

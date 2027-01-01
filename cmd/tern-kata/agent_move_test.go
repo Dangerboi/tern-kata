@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,7 +19,7 @@ func TestTheWrapperSaysWhereTheAgentRunsAndLeavesAForkAlone(t *testing.T) {
 	prompt := filepath.Join(state, data.AgentPromptsFolder, "prompt-1.md")
 	putFile(t, prompt, "task")
 	started, _ := worker.ProcessStarted(os.Getpid())
-	record := fmt.Sprintf("%d %d\n", os.Getpid(), started)
+	record := fmt.Sprintf("%d %d 31\n", os.Getpid(), started)
 	putFile(t, prompt+data.AgentPidSuffix, record)
 	agents := filepath.Join(state, data.AgentsFile)
 	const entries = `{"agents":[{"block":"31","prompt_file":"%s"}]}`
@@ -33,7 +36,7 @@ func TestTheWrapperSaysWhereTheAgentRunsAndLeavesAForkAlone(t *testing.T) {
 		"no such program":      {LaunchPlan{Operands: []string{filepath.Join(state, "none")}}, "44", false},
 	} {
 		var out strings.Builder
-		moveAgentHere(c.plan, prompt, c.block, data.NewGateway(data.LocateWithKata), &out)
+		moveAgentHere(c.plan, prompt, c.block, os.Environ(), data.NewGateway(data.LocateWithKata), &out)
 		want := ""
 		if c.says {
 			want = "tern-kata: this agent already runs in block 31; this copy gets no messages.\n"
@@ -63,11 +66,38 @@ func TestTheWrapperNamesTheIssueWhoseAgentStillHoldsTheShell(t *testing.T) {
 	ours, other := prompt("prompt-1.md"), prompt("prompt-2.md")
 	putFile(t, ours, "task")
 	started, _ := worker.ProcessStarted(os.Getpid())
-	putFile(t, other+data.AgentPidSuffix, fmt.Sprintf("%d %d\n", os.Getpid(), started))
+	putFile(t, other+data.AgentPidSuffix, fmt.Sprintf("%d %d 44\n", os.Getpid(), started))
 	putFile(t, filepath.Join(state, data.AgentsFile), fmt.Sprintf(`{"agents":[{"block":"44","prompt_file":"%s"},{"block":"44","issue_ref":"demo#other","prompt_file":"%s"}]}`, ours, other))
 	var out strings.Builder
-	moveAgentHere(LaunchPlan{Operands: []string{os.Args[0]}}, ours, "44", data.NewGateway(data.LocateWithKata), &out)
-	if want := "tern-kata: the agent on demo#other still runs in this shell; this copy gets no messages.\n"; out.String() != want {
+	moveAgentHere(LaunchPlan{Operands: []string{os.Args[0]}}, ours, "44", os.Environ(), data.NewGateway(data.LocateWithKata), &out)
+	if want := "tern-kata: the agent on demo#other still runs in block 44; this copy gets no messages.\n"; out.String() != want {
 		t.Errorf("said %q", out.String())
+	}
+}
+
+// The daemon is the one the program's environment names, and one that cannot be told costs one line.
+func TestTheWrapperTellsTheAgentsDaemonAndSaysWhenItCannot(t *testing.T) {
+	isolateConfig(t)
+	t.Setenv("KATA_SERVER", "http://shell.invalid")
+	state := t.TempDir()
+	prompt := filepath.ToSlash(filepath.Join(state, data.AgentPromptsFolder, "prompt-1.md"))
+	putFile(t, prompt, "task")
+	putFile(t, prompt+data.AgentPidSuffix, "999999999 1 31\n")
+	putFile(t, filepath.Join(state, data.AgentsFile), fmt.Sprintf(`{"agents":[{"block":"31","issue_uid":"u","project_id":1,"prompt_file":"%s"}]}`, prompt))
+	var asked []string
+	gateway := data.NewGateway(func(context.Context, string) (data.Target, error) {
+		asked = append(asked, os.Getenv("KATA_SERVER"))
+		return data.Target{}, errors.New("no daemon")
+	})
+	var out strings.Builder
+	moveAgentHere(LaunchPlan{Operands: []string{os.Args[0]}}, prompt, "44", []string{"KATA_SERVER=http://agent.invalid"}, gateway, &out)
+	if len(asked) == 0 || slices.ContainsFunc(asked, func(s string) bool { return s != "http://agent.invalid" }) {
+		t.Errorf("asked %q", asked)
+	}
+	if !strings.HasPrefix(out.String(), "tern-kata: this agent may miss messages: its record was not published: ") || strings.Count(out.String(), "\n") != 1 {
+		t.Errorf("said %q", out.String())
+	}
+	if got := os.Getenv("KATA_SERVER"); got != "http://shell.invalid" {
+		t.Errorf("the environment stayed %q", got)
 	}
 }

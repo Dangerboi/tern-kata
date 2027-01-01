@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,10 +15,10 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/worker"
 )
 
-// ranLast records the process the agent of prompt was last run by.
-func ranLast(t *testing.T, prompt string, pid int, started uint64) {
+// ranLast records the one process that ran the agent of prompt, and in which block.
+func ranLast(t *testing.T, prompt, block string, pid int, started uint64) {
 	t.Helper()
-	if err := os.WriteFile(prompt+AgentPidSuffix, fmt.Appendf(nil, "%d %d\n", pid, started), 0o600); err != nil {
+	if err := os.WriteFile(prompt+AgentPidSuffix, fmt.Appendf(nil, "%d %d %s\n", pid, started, block), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -71,7 +72,7 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 	})
 	move := func(block string) {
 		t.Helper()
-		ranLast(t, e.PromptFile, gonePid(t), 1)
+		ranLast(t, e.PromptFile, "31", gonePid(t), 1)
 		if runsIn, heldBy, err := f.gateway.MoveAgent(t.Context(), f.work, e.PromptFile, block); runsIn != "" || heldBy != "" || err != nil {
 			t.Fatalf("runs in %q, %v", runsIn, err)
 		}
@@ -79,7 +80,7 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 	move("44")
 
 	got := entryOf(t, f.state, e.PromptFile)
-	if got.Block != "44" || got.Address != "dana/omp-44" || got.Background || got.Open || !got.Moved || got.Placement != model.AgentTab {
+	if got.Block != "44" || got.Address != "dana/omp-44" || got.Background || got.Open || got.MovedFrom != "31" || got.Placement != model.AgentTab {
 		t.Fatalf("entry %+v", got)
 	}
 	if records := f.records(t); len(records) != 1 || records[0].Block != "44" || records[0].Address != "dana/omp-44" {
@@ -89,12 +90,12 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 		t.Fatalf("recorded %q", raw)
 	}
 	// The shell is the person's: nothing closes it on its own, and the person's stop does.
-	if closed := as[model.AgentClosed](t, run(t, f.gateway, model.CloseAgent{Block: "44"})); !closed.Kept {
+	if closed := as[model.AgentClosed](t, run(t, f.gateway, model.CloseAgent{Block: "44", PromptFile: e.PromptFile})); !closed.Kept {
 		t.Fatalf("closed %+v", closed)
 	}
 	move("55")
 	move("31")
-	if got := entryOf(t, f.state, e.PromptFile); got.Block != "31" || got.Address != "dana/omp-31" {
+	if got := entryOf(t, f.state, e.PromptFile); got.Block != "31" || got.Address != "dana/omp-31" || got.MovedFrom != "" {
 		t.Fatalf("moved back %+v", got)
 	}
 	if records := f.records(t); len(records) != 1 || records[0].Block != "31" {
@@ -141,10 +142,10 @@ func TestAnAgentsEntryMovesOnlyWhenItsLastRunIsGone(t *testing.T) {
 			ternScript(g, map[string]func() ([]byte, error){"ls": ls})
 			switch c.pid {
 			case -1:
-				ranLast(t, e.PromptFile, gonePid(t), 1)
+				ranLast(t, e.PromptFile, "31", gonePid(t), 1)
 			case 0:
 			default:
-				ranLast(t, e.PromptFile, c.pid, c.started)
+				ranLast(t, e.PromptFile, "31", c.pid, c.started)
 			}
 			before, _ := os.ReadFile(e.PromptFile + AgentPidSuffix)
 			runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "44")
@@ -156,7 +157,7 @@ func TestAnAgentsEntryMovesOnlyWhenItsLastRunIsGone(t *testing.T) {
 			switch {
 			case c.moves && (runsIn != "" || got.Block != "44" || got.Address != ""):
 				t.Fatalf("runs in %q, entry %+v", runsIn, got)
-			case !c.moves && (runsIn != "31" || got.Block != "31" || got.Moved || string(after) != string(before)):
+			case !c.moves && (runsIn != "31" || got.Block != "31" || got.MovedFrom != "" || !strings.HasPrefix(string(after), string(before))):
 				t.Fatalf("runs in %q, entry %+v, record %q then %q", runsIn, got, before, after)
 			}
 		})
@@ -181,7 +182,7 @@ func TestARunInTheAgentsOwnShellOnlyRecordsItsProcess(t *testing.T) {
 			t.Errorf("%s: recorded %q", name, raw)
 		}
 	}
-	if got := entryOf(t, dirs.State, e.PromptFile); got.Moved || !got.Background {
+	if got := entryOf(t, dirs.State, e.PromptFile); got.MovedFrom != "" || !got.Background {
 		t.Errorf("entry %+v", got)
 	}
 }
@@ -191,7 +192,7 @@ func TestOfTwoRunsStartedAtOnceOnlyOneTakesTheAgent(t *testing.T) {
 	for range 20 {
 		_ = os.Remove(filepath.Join(dirs.State, AgentsFile))
 		e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
-		ranLast(t, e.PromptFile, gonePid(t), 1)
+		ranLast(t, e.PromptFile, "31", gonePid(t), 1)
 		var wg sync.WaitGroup
 		blocks := []string{"44", "45"}
 		runsIn := make([]string, len(blocks))
@@ -221,7 +222,7 @@ func TestAMovedTeamChildStillHoldsItsPlace(t *testing.T) {
 			e = entry
 		}
 	}
-	ranLast(t, e.PromptFile, gonePid(t), 1)
+	ranLast(t, e.PromptFile, "31", gonePid(t), 1)
 	runs := h.runCount()
 	if _, _, err := h.gateway.MoveAgent(t.Context(), h.workspace, e.PromptFile, "900"); err != nil {
 		t.Fatal(err)
@@ -249,7 +250,7 @@ func TestACrunchRunFollowsItsLeadIntoAnotherShell(t *testing.T) {
 				}
 				return nil
 			})
-			ranLast(t, got.Lead.PromptFile, gonePid(t), 1)
+			ranLast(t, got.Lead.PromptFile, "31", gonePid(t), 1)
 			if _, _, err := h.gateway.MoveAgent(t.Context(), h.workspace, got.Lead.PromptFile, "900"); err != nil {
 				t.Fatal(err)
 			}
@@ -295,15 +296,14 @@ func TestABlockHoldsOneAgentsEntry(t *testing.T) {
 			g, dirs := agentGateway(t)
 			other := mapped(t, dirs.State, model.AgentEntry{Block: "44", IssueRef: "demo#other"})
 			ours := mapped(t, dirs.State, model.AgentEntry{Block: c.from, IssueRef: "demo#ours"})
-			ranLast(t, ours.PromptFile, gonePid(t), 1)
+			ranLast(t, ours.PromptFile, "31", gonePid(t), 1)
 			if c.alive {
-				ranLast(t, other.PromptFile, os.Getpid(), now)
+				ranLast(t, other.PromptFile, "44", os.Getpid(), now)
 			} else {
-				ranLast(t, other.PromptFile, gonePid(t), 1)
+				ranLast(t, other.PromptFile, "44", gonePid(t), 1)
 			}
-			before, _ := os.ReadFile(ours.PromptFile + AgentPidSuffix)
 			runsIn, heldBy, err := g.MoveAgent(t.Context(), "", ours.PromptFile, "44")
-			if err != nil || runsIn != "" {
+			if err != nil || (runsIn != "") != c.alive {
 				t.Fatalf("runs in %q, %v", runsIn, err)
 			}
 			entries, err := ReadAgents(filepath.Join(dirs.State, AgentsFile))
@@ -311,8 +311,7 @@ func TestABlockHoldsOneAgentsEntry(t *testing.T) {
 				t.Fatal(err)
 			}
 			if c.alive {
-				after, _ := os.ReadFile(ours.PromptFile + AgentPidSuffix)
-				if heldBy != "demo#other" || len(entries) != 2 || entryOf(t, dirs.State, ours.PromptFile).Block != c.from || string(after) != string(before) {
+				if heldBy != "demo#other" || len(entries) != 2 || entryOf(t, dirs.State, ours.PromptFile).Block != c.from {
 					t.Fatalf("held by %q, entries %+v", heldBy, entries)
 				}
 				return
@@ -320,15 +319,9 @@ func TestABlockHoldsOneAgentsEntry(t *testing.T) {
 			if heldBy != "" || len(entries) != 1 || entries[0].PromptFile != ours.PromptFile || entries[0].Block != "44" {
 				t.Fatalf("held by %q, entries %+v", heldBy, entries)
 			}
-			// The replaced agent's line runs on unlisted, and takes nothing back.
-			if _, err := os.Stat(other.PromptFile); err != nil {
-				t.Errorf("its prompt file went: %v", err)
-			}
-			if _, _, err := g.MoveAgent(t.Context(), "", other.PromptFile, "44"); err != nil {
-				t.Fatal(err)
-			}
-			if left, _ := ReadAgents(filepath.Join(dirs.State, AgentsFile)); len(left) != 1 || left[0].PromptFile != ours.PromptFile {
-				t.Errorf("entries %+v", left)
+			// The replaced agent is gone for good, as after its block closed.
+			if _, err := os.Stat(other.PromptFile); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("its prompt file stayed: %v", err)
 			}
 		})
 	}
@@ -349,8 +342,8 @@ func TestStopAfterAnAgentReplacedAnotherReachesOnlyIt(t *testing.T) {
 	if otherRecords() != 1 {
 		t.Fatal("no record to remove")
 	}
-	ranLast(t, other.PromptFile, gonePid(t), 1)
-	ranLast(t, first.PromptFile, gonePid(t), 1)
+	ranLast(t, other.PromptFile, "44", gonePid(t), 1)
+	ranLast(t, first.PromptFile, "31", gonePid(t), 1)
 	if _, _, err := f.gateway.MoveAgent(t.Context(), f.work, first.PromptFile, "44"); err != nil {
 		t.Fatal(err)
 	}
@@ -363,5 +356,139 @@ func TestStopAfterAnAgentReplacedAnotherReachesOnlyIt(t *testing.T) {
 	}
 	if len(f.records(t)) != 0 {
 		t.Errorf("records %+v", f.records(t))
+	}
+}
+
+// A stale Pane's close of a block the agent left, or that another agent has.
+func TestAFinishedAgentsCloseNeedsItsEntryInTheBlock(t *testing.T) {
+	g, dirs := agentGateway(t)
+	e := mapped(t, dirs.State, model.AgentEntry{Block: "44", Background: true})
+	calls := ternScript(g, map[string]func() ([]byte, error){"close": ternOut("")})
+	for name, cmd := range map[string]model.CloseAgent{
+		"no entry in the block": {Block: "31", PromptFile: e.PromptFile},
+		"another agent's block": {Block: "44", PromptFile: e.PromptFile + "x"},
+	} {
+		if got := as[model.AgentClosed](t, run(t, g, cmd)); !got.Kept || len(*calls) != 0 {
+			t.Errorf("%s: %+v, ran %q", name, got, *calls)
+		}
+	}
+}
+
+func TestAnExitsRepublishTakesTheEntryAsItStands(t *testing.T) {
+	f := newRecordFixture(t, "")
+	stale := f.start(t, model.AgentSplit).Entry
+	ranLast(t, stale.PromptFile, "31", gonePid(t), 1)
+	if _, _, err := f.gateway.MoveAgent(t.Context(), f.work, stale.PromptFile, "44"); err != nil {
+		t.Fatal(err)
+	}
+	published := as[model.AgentRecordPublished](t, run(t, f.gateway, model.PublishAgentRecord{Workspace: f.work, Entry: stale}))
+	if published.Err != nil {
+		t.Fatal(published.Err)
+	}
+	if records := f.records(t); len(records) != 1 || records[0].Block != "44" {
+		t.Errorf("records %+v", records)
+	}
+}
+
+// The runs a line was given stay on file while they live: a second one in the same shell, and one that was refused.
+func TestEveryLivingRunOfAnAgentKeepsIt(t *testing.T) {
+	now, _ := worker.ProcessStarted(os.Getpid())
+	for name, second := range map[string]string{"run again in its shell": "31", "refused in another shell": "55"} {
+		t.Run(name, func(t *testing.T) {
+			g, dirs := agentGateway(t)
+			e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
+			// This process stands for the run that is suspended, then for the second one.
+			ranLast(t, e.PromptFile, "31", os.Getpid(), now)
+			if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, second); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(e.PromptFile + AgentPidSuffix)
+			if err != nil || strings.Count(string(raw), "\n") != 2 || !strings.HasSuffix(string(raw), " "+second+"\n") {
+				t.Fatalf("recorded %q, %v", raw, err)
+			}
+			// The second run has ended, the first lives on.
+			first, _, _ := strings.Cut(string(raw), "\n")
+			if err := os.WriteFile(e.PromptFile+AgentPidSuffix, fmt.Appendf(nil, "%s\n%d 1 %s\n", first, gonePid(t), second), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "66"); err != nil || runsIn != "31" {
+				t.Errorf("runs in %q, %v", runsIn, err)
+			}
+			if raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix); strings.Count(string(raw), "\n") != 2 {
+				t.Errorf("the ended run stayed: %q", raw)
+			}
+		})
+	}
+}
+
+// Another agent comes to the shell between the look and the write.
+func TestAnAgentThatTookTheShellMeanwhileKeepsIt(t *testing.T) {
+	g, dirs := agentGateway(t)
+	ours := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
+	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) {
+		mapped(t, dirs.State, model.AgentEntry{Block: "44", IssueRef: "demo#other"})
+		return lsOf("44"), nil
+	}})
+	runsIn, heldBy, err := g.MoveAgent(t.Context(), "", ours.PromptFile, "44")
+	if err != nil || heldBy != "demo#other" || runsIn != "44" || entryOf(t, dirs.State, ours.PromptFile).Block != "31" {
+		t.Errorf("runs in %q, held by %q, %v", runsIn, heldBy, err)
+	}
+}
+
+func TestAReplacedAgentGoesAsOneWhoseBlockClosed(t *testing.T) {
+	g, dirs := agentGateway(t)
+	other := mapped(t, dirs.State, model.AgentEntry{Block: "44", IssueUID: "u-other", ProjectID: 1, DaemonUID: "another-daemon"})
+	secret := writeAgentFile(t, other.PromptFile+agentTokenSuffix, "secret")
+	ranLast(t, other.PromptFile, "44", gonePid(t), 1)
+	ours := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
+	ranLast(t, ours.PromptFile, "31", gonePid(t), 1)
+	if _, _, err := g.MoveAgent(t.Context(), "", ours.PromptFile, "44"); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := readJSONDoc[agentsDoc](filepath.Join(dirs.State, AgentsFile))
+	if err != nil || len(doc.Exits) != 1 || doc.Exits[0].Entry.IssueUID != "u-other" || len(doc.Pending) != 1 || doc.Pending[0].IssueUID != "u-other" {
+		t.Errorf("held %+v %+v, %v", doc.Exits, doc.Pending, err)
+	}
+	if _, err := os.Stat(secret); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the secret file stayed: %v", err)
+	}
+}
+
+func TestATeamsCoordinatorDoesNotFollowItsLine(t *testing.T) {
+	h := newTeamHost(t, 1)
+	h.startTeam(1)
+	coordinator := h.team().CoordinatorBlock
+	entries, err := ReadAgents(h.agentsFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := entries[slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.Block == coordinator })]
+	ranLast(t, e.PromptFile, coordinator, gonePid(t), 1)
+	runsIn, heldBy, err := h.gateway.MoveAgent(t.Context(), h.workspace, e.PromptFile, "900")
+	if err != nil || runsIn != "" || heldBy != "" {
+		t.Fatalf("%q %q %v", runsIn, heldBy, err)
+	}
+	if got := entryOf(t, h.dirs.State, e.PromptFile); got.Block != coordinator || got.Address != e.Address {
+		t.Errorf("entry %+v", got)
+	}
+}
+
+// A block another Issue's agent has now is not the lead's or the child's.
+func TestAnotherIssuesAgentInTheBlockIsNotTheAgent(t *testing.T) {
+	h := newDriveHost(t)
+	lead := h.begin().Lead
+	if _, err := UpdateAgents(filepath.Join(h.dirs.State, AgentsFile), func(list []model.AgentEntry) []model.AgentEntry {
+		for i := range list {
+			if list[i].Block == lead.Block {
+				list[i].IssueUID = "another"
+			}
+		}
+		return list
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.drive(h.gateway)
+	if run := h.record(); run.Pause != model.CrunchPauseLeadGone {
+		t.Errorf("the run is %s (%s)", run.State, run.Pause)
 	}
 }

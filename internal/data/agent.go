@@ -1215,7 +1215,8 @@ func (g *Gateway) closeAgent(ctx context.Context, cmd model.CloseAgent) model.Ag
 	if err != nil {
 		return model.AgentClosed{Block: cmd.Block, Err: fmt.Errorf("cannot tell whether the agent is a background agent: %w", err)}
 	}
-	if slices.ContainsFunc(list, func(e model.AgentEntry) bool { return e.Block == cmd.Block && (e.Open || !e.Background) }) {
+	// An agent with no entry in the block is not there: its line was run in another shell, and this block may be the person's.
+	if i := slices.IndexFunc(list, func(e model.AgentEntry) bool { return e.Block == cmd.Block && e.PromptFile == cmd.PromptFile }); i < 0 || list[i].Open || !list[i].Background {
 		return model.AgentClosed{Block: cmd.Block, Agents: list, Kept: true}
 	}
 	agents, err := g.closeAndForget(ctx, file, cmd.Block)
