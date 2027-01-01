@@ -12,7 +12,8 @@ local promptfile = require("./promptfile")
 
 local M = {}
 
--- `bare` is what of the word stands outside quotes and is not escaped: what the shell may read as its own syntax.
+-- `bare` is what of the word stands outside quotes and is not escaped, so what the shell may read as its own syntax, with a `_` for
+-- each quoted or escaped part. A `$'...'`, inside which bash and zsh escape as `words` does not know, leaves a backtick.
 type Word = { s: number, e: number, text: string, bare: string }
 
 -- The flags a fork's line loses. A fork runs in a block of its own, so the Agent address the wrapper builds from TERN_PANE is
@@ -64,6 +65,7 @@ local function words(line: string, escape: string?): { Word }?
                     local close = line:find("'", i + 1, true)
                     if close == nil then return nil end
                     text ..= line:sub(i + 1, close - 1)
+                    bare ..= if bare:sub(-1) == "$" then "`" else "_"
                     i = close + 1
                 elseif c == '"' then
                     i += 1
@@ -78,9 +80,11 @@ local function words(line: string, escape: string?): { Word }?
                         text ..= d
                         i += 1
                     end
+                    bare ..= "_"
                     i += 1
                 elseif escape ~= nil and c == escape and i < n then
                     text ..= line:sub(i + 1, i + 1)
+                    bare ..= "_"
                     i += 2
                 else
                     text ..= c
@@ -193,10 +197,10 @@ local function fromWrapper(line: string, shell: string): string?
     local command: { Word } = {}
     for _, word in ws do
         local bare = word.bare
-        local ends = bare == "&&" or bare:sub(-1) == ";" and line:sub(word.e, word.e) == ";"
+        local ends = bare == "&&" or bare:sub(-1) == ";"
         if ends then bare = bare:sub(1, if bare == "&&" then 0 else -2) end
         -- PowerShell calls a quoted path with `&`.
-        local calls = bare == "&" and escape == "`" and #command == 0
+        local calls = bare:find("^&_*$") ~= nil and escape == "`" and #command == 0
         if bare:find("[;|&()<>`]") ~= nil and not calls or bare:sub(1, 1) == "#" then return nil end
         table.insert(command, word)
         if ends then

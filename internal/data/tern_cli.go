@@ -308,19 +308,19 @@ const liveBlocksMaxAge = 10 * time.Second
 
 const liveBlocksTimeout = 30 * time.Second
 
-// liveBlocksCache guards live, the blocks the last `tern ls --json` listed, at, when it was asked, and flight, the ask now running.
+// liveBlocksCache guards what the last `tern ls --json` listed, at, when it was asked, and flight, the ask now running.
 type liveBlocksCache struct {
-	mu     sync.Mutex
-	live   map[string]bool
-	exited map[string]bool
+	mu sync.Mutex
+	blockListing
 	at     time.Time
 	flight *lsFlight
 }
 
-// blockListing is every block Tern lists, and those among them whose program exited.
+// blockListing is every block Tern lists, and those among them whose program exited and whose agent Tern put to sleep.
 type blockListing struct {
 	live   map[string]bool
 	exited map[string]bool
+	asleep map[string]bool
 }
 
 type lsFlight struct {
@@ -344,7 +344,7 @@ func (g *Gateway) blockListing(ctx context.Context, fresh bool) (listed blockLis
 	c := &g.liveCache
 	c.mu.Lock()
 	if !fresh && c.live != nil && g.now().Sub(c.at) < liveBlocksMaxAge {
-		listed = blockListing{live: c.live, exited: c.exited}
+		listed = c.blockListing
 		c.mu.Unlock()
 		return listed, true, nil
 	}
@@ -373,7 +373,7 @@ func (g *Gateway) runLiveBlocks(ctx context.Context, f *lsFlight) {
 	c := &g.liveCache
 	c.mu.Lock()
 	if f.err == nil && !f.begun.Before(c.at) {
-		c.live, c.exited, c.at = f.listed.live, f.listed.exited, f.begun
+		c.blockListing, c.at = f.listed, f.begun
 	}
 	if c.flight == f {
 		c.flight = nil
@@ -384,7 +384,7 @@ func (g *Gateway) runLiveBlocks(ctx context.Context, f *lsFlight) {
 
 // askBlocks is every block Tern holds in any open window: in a session, or parked. A block that exited but still shows
 // (kept open) counts as live, as it did in `tern ls`, for its entry and badge are the agent's record until the block closes;
-// exited names those blocks.
+// exited names those blocks. asleep names those whose program Tern ended for now, to start it again when they are next used.
 func (g *Gateway) askBlocks(ctx context.Context) (blockListing, error) {
 	listings, err := g.windowListings(ctx)
 	if err != nil {
@@ -392,7 +392,11 @@ func (g *Gateway) askBlocks(ctx context.Context) (blockListing, error) {
 	}
 	live := map[string]bool{}
 	exited := map[string]bool{}
+	asleep := map[string]bool{}
 	for _, l := range listings {
+		for _, b := range l.asleep {
+			asleep[b] = true
+		}
 		for _, b := range l.exited {
 			exited[b] = true
 		}
@@ -405,5 +409,5 @@ func (g *Gateway) askBlocks(ctx context.Context) (blockListing, error) {
 			}
 		}
 	}
-	return blockListing{live: live, exited: exited}, nil
+	return blockListing{live: live, exited: exited, asleep: asleep}, nil
 }

@@ -97,6 +97,9 @@ test("a typed line with anything else around the wrapper is left to Tern, which 
         "cd app\nexport KATA_HOME=/x; " .. line,
         "cd 'x\\';omp;'y'; " .. line,
         "cd 'x\\';omp;'y\\' && " .. line,
+        "cd app &&\"./with-env\" " .. line,
+        "cd app;\\; " .. line,
+        "cd $'x\\'';echo it\\'s && " .. line,
         "cd \"Tom's app\";\"./Tom's setup.sh\" && " .. line,
         "cd app && " .. line .. " \"it's\";echo\"it's\"",
         "cd app && && " .. line,
@@ -110,6 +113,10 @@ end)
 
 test("quotes and apostrophes in a folder's name do not hide the wrapper, and fish's own escape is left to Tern", function()
     local line = "tern-kata agent '--ref=p#1' -- omp"
+    local pattern = line .. " 'match ^foo$'"
+    same(reopen.command(event({ command = "omp", line = "cd app && " .. pattern })), pattern)
+    same(reopen.command(event({ command = "omp", line = "clear; &'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp", shell = "pwsh.exe" })),
+        "&'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp")
     for _, before in { "cd \"Tom's app\" && ", "cd 'C:\\code\\' && ", "cd \"$(git rev-parse --show-toplevel)\" && " } do
         same(reopen.command(event({ command = "omp", line = before .. line })), line)
     end
