@@ -113,6 +113,10 @@ end)
 
 test("quotes and apostrophes in a folder's name do not hide the wrapper, and fish's own escape is left to Tern", function()
     local line = "tern-kata agent '--ref=p#1' -- omp"
+    local pattern = line .. " 'match ^foo$'"
+    same(reopen.command(event({ command = "omp", line = "cd app && " .. pattern })), pattern)
+    same(reopen.command(event({ command = "omp", line = "clear; &'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp", shell = "pwsh.exe" })),
+        "&'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp")
     for _, before in { "cd \"Tom's app\" && ", "cd 'C:\\code\\' && ", "cd \"$(git rev-parse --show-toplevel)\" && " } do
         same(reopen.command(event({ command = "omp", line = before .. line })), line)
     end

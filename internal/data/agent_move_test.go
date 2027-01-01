@@ -78,7 +78,7 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 	move := func(block string) {
 		t.Helper()
 		ranLast(t, e.PromptFile, "31", gonePid(t), 1)
-		if runsIn, heldBy, err := f.gateway.MoveAgent(t.Context(), f.work, e.PromptFile, block); runsIn != "" || heldBy != "" || err != nil {
+		if runsIn, heldBy, err := f.gateway.MoveAgent(t.Context(), f.work, e.PromptFile, block, nil); runsIn != "" || heldBy != "" || err != nil {
 			t.Fatalf("runs in %q, %v", runsIn, err)
 		}
 	}
@@ -99,7 +99,7 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 		t.Fatalf("closed %+v", closed)
 	}
 	move("55")
-	shell55 = ""
+	shell55 = `,{"id":55,"exited":0}`
 	move("31")
 	if got := entryOf(t, f.state, e.PromptFile); got.Block != "31" || got.Address != "dana/omp-31" || got.MovedFrom != "" {
 		t.Fatalf("moved back %+v", got)
@@ -133,7 +133,7 @@ func TestAfterARestartTheAgentStaysInTheShellThatStartsItAgain(t *testing.T) {
 		"the shell starts it while Tern does not answer":        {copyIn: "31", starts: true, wait: time.Minute, stays: true},
 		"it sleeps in the shell":                                {copyIn: "31", blocks: `{"id":31},{"id":55,"hibernated":true}`, wait: time.Minute, stays: true},
 		"the shell sits at its prompt":                          {copyIn: "31", blocks: open, wait: 50 * time.Millisecond},
-		"the shell was closed":                                  {copyIn: "31", blocks: `{"id":31}`, wait: time.Minute},
+		"the shell was closed":                                  {copyIn: "31", blocks: `{"id":31}`, wait: 50 * time.Millisecond},
 		"the shell's program exited":                            {copyIn: "31", blocks: `{"id":31},{"id":55,"exited":0}`, wait: time.Minute},
 		"the shell does not start it, and Tern does not answer": {copyIn: "31", wait: 50 * time.Millisecond},
 	} {
@@ -157,12 +157,12 @@ func TestAfterARestartTheAgentStaysInTheShellThatStartsItAgain(t *testing.T) {
 			if c.starts {
 				wg.Go(func() {
 					<-looked
-					if runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "55"); runsIn != "" || err != nil {
+					if runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "55", nil); runsIn != "" || err != nil {
 						t.Errorf("the shell's own copy: runs in %q, %v", runsIn, err)
 					}
 				})
 			}
-			runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, c.copyIn)
+			runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, c.copyIn, nil)
 			wg.Wait()
 			want, told := c.copyIn, ""
 			if c.stays {
@@ -175,6 +175,53 @@ func TestAfterARestartTheAgentStaysInTheShellThatStartsItAgain(t *testing.T) {
 				t.Errorf("recorded %q", raw)
 			}
 		})
+	}
+}
+
+func TestOfTwoCopiesThatWaitForAnIdleShellOneTakesTheAgent(t *testing.T) {
+	wait, poll := agentReturnWait, agentReturnPoll
+	t.Cleanup(func() { agentReturnWait, agentReturnPoll = wait, poll })
+	agentReturnWait, agentReturnPoll = 50*time.Millisecond, 5*time.Millisecond
+	g, dirs := agentGateway(t)
+	e := mapped(t, dirs.State, model.AgentEntry{Block: "55", MovedFrom: "31"})
+	ended := gonePid(t)
+	if err := os.WriteFile(e.PromptFile+AgentPidSuffix, fmt.Appendf(nil, "%d 1 55\n%d 1 44\n", ended, ended), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ternScript(g, map[string]func() ([]byte, error){"ls": ternOut(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":31},{"id":44},{"id":55}]}]}]}`)})
+	blocks, runsIn, waited := []string{"31", "44"}, make([]string, 2), make([]string, 2)
+	var wg sync.WaitGroup
+	for i, block := range blocks {
+		wg.Go(func() {
+			runsIn[i], _, _ = g.MoveAgent(t.Context(), "", e.PromptFile, block, func(shell string) { waited[i] = shell })
+		})
+	}
+	wg.Wait()
+	got := entryOf(t, dirs.State, e.PromptFile).Block
+	if !(got == "31" && runsIn[0] == "" && runsIn[1] == "31" || got == "44" && runsIn[1] == "" && runsIn[0] == "44") {
+		t.Errorf("entry in %s, the copies were told %q", got, runsIn)
+	}
+	if !slices.Contains(waited, "55") {
+		t.Errorf("no copy said that it waits for the shell: %q", waited)
+	}
+}
+
+func TestACopyThatWaitsForAnAgentThePersonStopsClaimsNothing(t *testing.T) {
+	g, dirs := agentGateway(t)
+	e := mapped(t, dirs.State, model.AgentEntry{Block: "55", MovedFrom: "31"})
+	ranLast(t, e.PromptFile, "55", gonePid(t), 1)
+	ternScript(g, map[string]func() ([]byte, error){"ls": ternOut(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":31},{"id":55}]}]}]}`)})
+	runsIn, heldBy, err := g.MoveAgent(t.Context(), "", e.PromptFile, "31", func(string) {
+		removePrompt(e.PromptFile)
+		if _, err := UpdateAgents(filepath.Join(dirs.State, AgentsFile), func([]model.AgentEntry) []model.AgentEntry { return nil }); err != nil {
+			t.Error(err)
+		}
+	})
+	if runsIn != "" || heldBy != "" || err != nil {
+		t.Errorf("runs in %q, held by %q, %v", runsIn, heldBy, err)
+	}
+	if _, err := os.Stat(e.PromptFile + AgentPidSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the process record came back: %v", err)
 	}
 }
 
@@ -216,7 +263,7 @@ func TestAnAgentsEntryMovesOnlyWhenItsLastRunIsGone(t *testing.T) {
 				ranLast(t, e.PromptFile, "31", c.pid, c.started)
 			}
 			before, _ := os.ReadFile(e.PromptFile + AgentPidSuffix)
-			runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "44")
+			runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "44", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -243,7 +290,7 @@ func TestARunInTheAgentsOwnShellOnlyRecordsItsProcess(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if runsIn, _, err := g.MoveAgent(t.Context(), "", prompt, block); runsIn != "" || err != nil {
+		if runsIn, _, err := g.MoveAgent(t.Context(), "", prompt, block, nil); runsIn != "" || err != nil {
 			t.Fatalf("%s: %q, %v", name, runsIn, err)
 		}
 		if raw, _ := os.ReadFile(prompt + AgentPidSuffix); !strings.Contains(string(raw), fmt.Sprintf("%d ", os.Getpid())) {
@@ -265,7 +312,7 @@ func TestOfTwoRunsStartedAtOnceOnlyOneTakesTheAgent(t *testing.T) {
 		blocks := []string{"44", "45"}
 		runsIn := make([]string, len(blocks))
 		for i, block := range blocks {
-			wg.Go(func() { runsIn[i], _, _ = g.MoveAgent(t.Context(), "", e.PromptFile, block) })
+			wg.Go(func() { runsIn[i], _, _ = g.MoveAgent(t.Context(), "", e.PromptFile, block, nil) })
 		}
 		wg.Wait()
 		got := entryOf(t, dirs.State, e.PromptFile).Block
@@ -292,7 +339,7 @@ func TestAMovedTeamChildStillHoldsItsPlace(t *testing.T) {
 	}
 	ranLast(t, e.PromptFile, "31", gonePid(t), 1)
 	runs := h.runCount()
-	if _, _, err := h.gateway.MoveAgent(t.Context(), h.workspace, e.PromptFile, "900"); err != nil {
+	if _, _, err := h.gateway.MoveAgent(t.Context(), h.workspace, e.PromptFile, "900", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.team().Children[0].Block; got != "900" {
@@ -331,7 +378,7 @@ func TestACrunchRunFollowsItsLeadIntoAnotherShell(t *testing.T) {
 				return nil
 			})
 			ranLast(t, got.Lead.PromptFile, "31", gonePid(t), 1)
-			if _, _, err := h.gateway.MoveAgent(t.Context(), h.workspace, got.Lead.PromptFile, "900"); err != nil {
+			if _, _, err := h.gateway.MoveAgent(t.Context(), h.workspace, got.Lead.PromptFile, "900", nil); err != nil {
 				t.Fatal(err)
 			}
 			h.setLs("7", "900")
@@ -383,7 +430,7 @@ func TestABlockHoldsOneAgentsEntry(t *testing.T) {
 			default:
 				ranLast(t, other.PromptFile, "44", gonePid(t), 1)
 			}
-			runsIn, heldBy, err := g.MoveAgent(t.Context(), "", ours.PromptFile, "44")
+			runsIn, heldBy, err := g.MoveAgent(t.Context(), "", ours.PromptFile, "44", nil)
 			if err != nil || (runsIn != "") != c.alive {
 				t.Fatalf("runs in %q, %v", runsIn, err)
 			}
@@ -434,7 +481,7 @@ func TestStopAfterAnAgentReplacedAnotherReachesOnlyIt(t *testing.T) {
 		return false
 	}
 	f.kata.intercept.Store(&hook)
-	if _, _, err := f.gateway.MoveAgent(t.Context(), f.work, first.PromptFile, "44"); err != nil {
+	if _, _, err := f.gateway.MoveAgent(t.Context(), f.work, first.PromptFile, "44", nil); err != nil {
 		t.Fatal(err)
 	}
 	f.kata.intercept.Store(nil)
@@ -485,7 +532,7 @@ func TestAnExitsRepublishTakesTheEntryAsItStands(t *testing.T) {
 	f := newRecordFixture(t, "")
 	stale := f.start(t, model.AgentSplit).Entry
 	ranLast(t, stale.PromptFile, "31", gonePid(t), 1)
-	if _, _, err := f.gateway.MoveAgent(t.Context(), f.work, stale.PromptFile, "44"); err != nil {
+	if _, _, err := f.gateway.MoveAgent(t.Context(), f.work, stale.PromptFile, "44", nil); err != nil {
 		t.Fatal(err)
 	}
 	published := as[model.AgentRecordPublished](t, run(t, f.gateway, model.PublishAgentRecord{Workspace: f.work, Entry: stale}))
@@ -506,7 +553,7 @@ func TestEveryLivingRunOfAnAgentKeepsIt(t *testing.T) {
 			e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
 			// This process stands for the run that is suspended, then for the second one.
 			ranLast(t, e.PromptFile, "31", os.Getpid(), now)
-			if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, second); err != nil {
+			if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, second, nil); err != nil {
 				t.Fatal(err)
 			}
 			raw, err := os.ReadFile(e.PromptFile + AgentPidSuffix)
@@ -518,7 +565,7 @@ func TestEveryLivingRunOfAnAgentKeepsIt(t *testing.T) {
 			if err := os.WriteFile(e.PromptFile+AgentPidSuffix, fmt.Appendf(nil, "%s\n%d 1 %s\n", first, gonePid(t), second), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "66"); err != nil || runsIn != "31" {
+			if runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "66", nil); err != nil || runsIn != "31" {
 				t.Errorf("runs in %q, %v", runsIn, err)
 			}
 			if raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix); strings.Count(string(raw), "\n") != 2 {
@@ -536,7 +583,7 @@ func TestAnAgentThatTookTheShellMeanwhileKeepsIt(t *testing.T) {
 		mapped(t, dirs.State, model.AgentEntry{Block: "44", IssueRef: "demo#other"})
 		return lsOf("44"), nil
 	}})
-	runsIn, heldBy, err := g.MoveAgent(t.Context(), "", ours.PromptFile, "44")
+	runsIn, heldBy, err := g.MoveAgent(t.Context(), "", ours.PromptFile, "44", nil)
 	if err != nil || heldBy != "demo#other" || runsIn != "44" || entryOf(t, dirs.State, ours.PromptFile).Block != "31" {
 		t.Errorf("runs in %q, held by %q, %v", runsIn, heldBy, err)
 	}
@@ -549,7 +596,7 @@ func TestAReplacedAgentsEntryFilesAndRecordGo(t *testing.T) {
 	ranLast(t, other.PromptFile, "44", gonePid(t), 1)
 	ours := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
 	ranLast(t, ours.PromptFile, "31", gonePid(t), 1)
-	if _, _, err := g.MoveAgent(t.Context(), "", ours.PromptFile, "44"); err != nil {
+	if _, _, err := g.MoveAgent(t.Context(), "", ours.PromptFile, "44", nil); err != nil {
 		t.Fatal(err)
 	}
 	doc, err := readJSONDoc[agentsDoc](filepath.Join(dirs.State, AgentsFile))
@@ -571,7 +618,7 @@ func TestATeamsCoordinatorDoesNotFollowItsLine(t *testing.T) {
 	}
 	e := entries[slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.Block == coordinator })]
 	ranLast(t, e.PromptFile, coordinator, gonePid(t), 1)
-	runsIn, heldBy, err := h.gateway.MoveAgent(t.Context(), h.workspace, e.PromptFile, "900")
+	runsIn, heldBy, err := h.gateway.MoveAgent(t.Context(), h.workspace, e.PromptFile, "900", nil)
 	if !errors.Is(err, ErrCoordinatorStays) || runsIn != coordinator || heldBy != "" {
 		t.Fatalf("%q %q %v", runsIn, heldBy, err)
 	}
@@ -615,7 +662,7 @@ func TestARefusalOnTernsWordKeepsTheRunItCannotName(t *testing.T) {
 	}})
 	move := func(block, want string) {
 		t.Helper()
-		if runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, block); err != nil || runsIn != want {
+		if runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, block, nil); err != nil || runsIn != want {
 			t.Fatalf("run in %s: runs in %q, %v", block, runsIn, err)
 		}
 	}
@@ -655,7 +702,7 @@ func TestEveryRunThatHoldsTheLockIsRecorded(t *testing.T) {
 	g, dirs := agentGateway(t)
 	e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
 	writeAgentFile(t, filepath.Join(dirs.State, AgentsFile), "{")
-	if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "44"); err == nil {
+	if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "44", nil); err == nil {
 		t.Fatal("agents.json was read")
 	}
 	if raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix); !strings.HasPrefix(string(raw), fmt.Sprintf("%d ", os.Getpid())) {
@@ -684,7 +731,7 @@ func TestAHeldRemovalForABlockAnAgentIsBackInIsDropped(t *testing.T) {
 func TestAFirstRunKeepsNoUnknownRun(t *testing.T) {
 	g, dirs := agentGateway(t)
 	e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
-	if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "31"); err != nil {
+	if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "31", nil); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix); !strings.HasPrefix(string(raw), fmt.Sprintf("%d ", os.Getpid())) {
@@ -697,7 +744,7 @@ func TestAMoveSaysThatTheCrunchRunWasNotUpdated(t *testing.T) {
 	e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
 	ranLast(t, e.PromptFile, "31", gonePid(t), 1)
 	writeAgentFile(t, CrunchFile(dirs.State), "{")
-	if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "44"); err == nil || !strings.Contains(err.Error(), "Crunch run") {
+	if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "44", nil); err == nil || !strings.Contains(err.Error(), "Crunch run") {
 		t.Errorf("err %v", err)
 	}
 }

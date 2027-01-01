@@ -54,7 +54,9 @@ func moveAgentHere(plan LaunchPlan, prompt, block string, environ []string, gate
 	defer useKataEnv(os.Environ())
 	useKataEnv(environ)
 	cwd, _ := os.Getwd()
-	runsIn, heldBy, err := gateway.WithWorkspace(cwd).MoveAgent(context.Background(), cwd, prompt, block)
+	runsIn, heldBy, err := gateway.WithWorkspace(cwd).MoveAgent(context.Background(), cwd, prompt, block, func(shell string) {
+		fmt.Fprintf(out, "tern-kata: this agent was last in block %s; waiting up to 10 seconds for it to start there.\n", printable(shell))
+	})
 	switch {
 	case errors.Is(err, data.ErrCoordinatorStays):
 		fmt.Fprintf(out, "tern-kata: a Team's coordinator does not move from block %s; this copy gets no messages.\n", printable(runsIn))
