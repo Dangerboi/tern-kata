@@ -38,7 +38,7 @@ func TestTheCleanupAfterABackgroundAgentIsClosedRemovesItsFinishedWorktree(t *te
 		t.Fatalf("start: %+v", got)
 	}
 	f.live = append(f.live, got.Entry.Block)
-	if closed := as[model.AgentClosed](t, run(t, f.gateway, model.CloseAgent{Block: got.Entry.Block})); closed.Err != nil || closed.Kept {
+	if closed := as[model.AgentClosed](t, run(t, f.gateway, model.CloseAgent{Block: got.Entry.Block, PromptFile: got.Entry.PromptFile})); closed.Err != nil || closed.Kept {
 		t.Fatalf("close %+v", closed)
 	}
 	if _, err := os.Stat(got.Entry.Worktree); !os.IsNotExist(err) {

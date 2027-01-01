@@ -413,8 +413,8 @@ type teamRefused string
 
 func (e teamRefused) Error() string { return string(e) }
 
-func agentAlive(entries []model.AgentEntry, exited []string, block string) bool {
-	return block != "" && slices.ContainsFunc(entries, func(e model.AgentEntry) bool { return e.Block == block }) && !slices.Contains(exited, block)
+func agentAlive(entries []model.AgentEntry, exited []string, block, uid string) bool {
+	return block != "" && slices.ContainsFunc(entries, func(e model.AgentEntry) bool { return e.Block == block && e.IssueUID == uid }) && !slices.Contains(exited, block)
 }
 
 func issueHasAgent(entries []model.AgentEntry, exited []string, uid string) bool {
@@ -426,7 +426,7 @@ func issueHasAgent(entries []model.AgentEntry, exited []string, uid string) bool
 func countRunning(t model.Team, entries []model.AgentEntry, exited []string, now time.Time) int {
 	n := 0
 	for _, c := range t.Children {
-		if c.Block == "" && !c.ClaimExpired(now) || c.Block != "" && agentAlive(entries, exited, c.Block) {
+		if c.Block == "" && !c.ClaimExpired(now) || c.Block != "" && agentAlive(entries, exited, c.Block, c.UID) {
 			n++
 		}
 	}
@@ -521,7 +521,7 @@ func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 		return err
 	}
 	now := g.now()
-	if t.State != model.TeamStopping && !agentAlive(entries, cmd.Exited, t.CoordinatorBlock) {
+	if t.State != model.TeamStopping && !agentAlive(entries, cmd.Exited, t.CoordinatorBlock, t.ParentUID) {
 		after, _, err := g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 			if i := teamIndex(list, uid); i >= 0 {
 				list[i].State = model.TeamStopping

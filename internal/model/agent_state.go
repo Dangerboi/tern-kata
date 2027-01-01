@@ -96,6 +96,9 @@ type AgentStatesRelay struct {
 	// recheck holds the blocks of this Pane's agents that no entry calls background and whose user answered them: when agents.json
 	// is read again, one that another Pane has since sent to the background goes back at once.
 	recheck []string
+	// elsewhere is where the last relays showed an agent alive in another pane than its entry's block, by prompt file, pane
+	// and state, so that only a change of it has agents.json read again.
+	elsewhere []string
 }
 
 func (r AgentStatesRelay) apply(msg AgentStatesMsg, mapped func(block string) bool) AgentStatesRelay {

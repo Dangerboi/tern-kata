@@ -179,7 +179,11 @@ func TestAnAgentsRecordGoesWhereItsEntryGoes(t *testing.T) {
 			}
 		}},
 		"a background agent ending": {model.AgentBackground, func(t *testing.T, f *recordFixture) {
-			if closed := as[model.AgentClosed](t, run(t, f.gateway, model.CloseAgent{Block: "31"})); closed.Err != nil || closed.Kept {
+			entries, err := ReadAgents(filepath.Join(f.state, AgentsFile))
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("entries %+v, %v", entries, err)
+			}
+			if closed := as[model.AgentClosed](t, run(t, f.gateway, model.CloseAgent{Block: "31", PromptFile: entries[0].PromptFile})); closed.Err != nil || closed.Kept {
 				t.Fatalf("close %+v", closed)
 			}
 		}},

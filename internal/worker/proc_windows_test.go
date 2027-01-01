@@ -104,3 +104,22 @@ func TestAChildThatAsksToBreakAwayIsRefusedOrEndsWithItsRunsJob(t *testing.T) {
 		}
 	}
 }
+
+func TestAProcessRunsUntilItHasEnded(t *testing.T) {
+	cmd := exec.Command("cmd", "/c", "pause")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if started, running := ProcessStarted(cmd.Process.Pid); !running || started == 0 {
+		t.Errorf("running: %d %v", started, running)
+	}
+	_ = stdin.Close()
+	_ = cmd.Wait()
+	if _, running := ProcessStarted(cmd.Process.Pid); running {
+		t.Error("an ended process runs")
+	}
+}

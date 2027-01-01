@@ -93,6 +93,28 @@ func join(pid int) (*LaunchRecord, error) {
 	return l, nil
 }
 
+// ProcessStarted says whether pid is a running process, and when it started, 0 where that cannot be told.
+func ProcessStarted(pid int) (ticks uint64, running bool) {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		// A process of another user is there all the same.
+		return 0, errors.Is(err, windows.ERROR_ACCESS_DENIED)
+	}
+	defer windows.CloseHandle(process)
+	var code uint32
+	if windows.GetExitCodeProcess(process, &code) == nil && code != stillActive {
+		return 0, false
+	}
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(process, &created, &exited, &kernel, &user) != nil {
+		return 0, true
+	}
+	return uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime), true
+}
+
+// stillActive is the exit code of a process that has not ended (STILL_ACTIVE).
+const stillActive = 259
+
 // resumeThreads starts the suspended process. Go keeps no handle to its main thread, so the threads are found by owner.
 func resumeThreads(pid int) error {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)

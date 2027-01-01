@@ -8,13 +8,17 @@ import (
 )
 
 // CloseAgent closes a finished background agent's block with `tern close` and then removes its entry and prompt file.
-type CloseAgent struct{ Block string }
+type CloseAgent struct {
+	Block string
+	// PromptFile is the agent's: a block another agent has come to since is not closed.
+	PromptFile string
+}
 
 func (CloseAgent) cmd() {}
 
 // AgentClosed answers CloseAgent. Agents is agents.json after the entry went; Err carries Tern's words for a close that failed,
-// and then the entry stays. Kept says the entry was open in agents.json as it stands now, or no background agent there, so
-// nothing was closed and Agents is the file as read.
+// and then the entry stays. Kept says agents.json as it stands now has no entry of the agent in the block, or one that is open
+// or no background agent, so nothing was closed and Agents is the file as read.
 type AgentClosed struct {
 	Block  string
 	Agents []AgentEntry
@@ -119,7 +123,7 @@ func closeFinishedAgents(m Model, trigger agentCloseTrigger) (Model, []Cmd) {
 		switch {
 		case status == "closed":
 			m.AgentClose.tried = append(slices.Clone(m.AgentClose.tried), e.Block)
-			cmds = append(cmds, CloseAgent{Block: e.Block})
+			cmds = append(cmds, CloseAgent{Block: e.Block, PromptFile: e.PromptFile})
 		case listed || e.ProjectID == 0 || slices.Contains(m.AgentClose.reading, e.IssueUID) || slices.Contains(m.AgentClose.unreadable, e.IssueUID):
 		case status == "" || trigger == closeOnIssues || (trigger == closeOnRelay && m.Agents.enteredFinished(e.Block)):
 			m.AgentClose.reading = append(slices.Clone(m.AgentClose.reading), e.IssueUID)
@@ -167,7 +171,7 @@ func agentClosed(m Model, msg AgentClosed) (Model, []Cmd) {
 	}
 	freed, left := m.freesTeamPlace(msg.Agents), m.cardAgentLeft(msg.Agents)
 	m = m.noteGoneAgents(msg.Agents)
-	m.AgentMapping = msg.Agents
+	m = m.remap(msg.Agents)
 	m, raised := raiseAgentAttention(m, false)
 	if freed {
 		var driven []Cmd
@@ -184,6 +188,9 @@ type StopAgent struct {
 	// to kata keeps its hand-off for the agent's daemon.
 	Connection int
 	Block      string
+	// PromptFile is the agent's the person was asked about: another agent's line may have been run in the block since. "" is
+	// whichever agent is there.
+	PromptFile string
 	// HoldHandOff says the Pane takes the agent for another daemon's, so the Gateway keeps the hand-off to a person for that daemon
 	// instead of the Pane writing it. The Pane decides; the Gateway never does.
 	HoldHandOff bool
@@ -283,7 +290,7 @@ func agentStopped(m Model, msg AgentStopped) (Model, []Cmd) {
 	}
 	freed := m.freesTeamPlace(msg.Agents)
 	m = m.noteGoneAgents(msg.Agents)
-	m.AgentMapping = msg.Agents
+	m = m.remap(msg.Agents)
 	m.Agents = m.Agents.trimmed(m.agentMapped)
 	m = m.say("Stopped " + stopped + ".")
 	var worktree []Cmd

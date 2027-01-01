@@ -174,6 +174,13 @@ func sameExit(a, b model.PendingExit) bool {
 	return a.Entry.DaemonUID == b.Entry.DaemonUID && a.Entry.Block == b.Entry.Block
 }
 
+// agentBack says the agent whose record p removes is in agents.json again: the record of its block is then that agent's.
+func agentBack(entries []model.AgentEntry, p model.PendingRemoval) bool {
+	return slices.ContainsFunc(entries, func(e model.AgentEntry) bool {
+		return e.Block == p.Block && e.IssueUID == p.IssueUID && !model.OtherDaemon(e.DaemonUID, p.DaemonUID)
+	})
+}
+
 // claimPending claims what is held for the daemon with instance uid, under the file's guard: each item stays in agents.json, marked
 // with the claiming Pane's block and the time, so that only one Pane runs it and a Pane that dies loses nothing. Another Pane takes it
 // once the claimer's block is no longer live (live, nil when Tern could not be asked) or the claim is old (model.Claim.Takeable).
@@ -184,7 +191,7 @@ func (g *Gateway) claimPending(file, uid, by string, live map[string]bool) (pend
 		probe := doc
 		probe.Pending, probe.HandOffs, probe.Exits = slices.Clone(doc.Pending), slices.Clone(doc.HandOffs), slices.Clone(doc.Exits)
 		probe.Clears, probe.Branches = slices.Clone(doc.Clears), slices.Clone(doc.Branches)
-		if claimInto(&probe, uid, by, live, now).empty() {
+		if claimInto(&probe, uid, by, live, now).empty() && len(probe.Pending) == len(doc.Pending) {
 			return pendingWork{}, nil
 		}
 	}
@@ -196,6 +203,10 @@ func (g *Gateway) claimPending(file, uid, by string, live map[string]bool) (pend
 // claimInto marks what is takeable in d for the daemon uid as claimed by the Pane with block by, and returns it.
 func claimInto(d *agentsDoc, uid, by string, live map[string]bool, now time.Time) pendingWork {
 	var w pendingWork
+	// An agent that is in the block again has the record a held removal names: the removal is over.
+	d.Pending = slices.DeleteFunc(d.Pending, func(p model.PendingRemoval) bool {
+		return agentBack(d.Agents, p)
+	})
 	for i := range d.Pending {
 		if p := &d.Pending[i]; p.DaemonUID == uid && p.Takeable(now, live, blockID) {
 			p.Take(by, now)
@@ -411,6 +422,11 @@ func (g *Gateway) runPending(ctx context.Context, workspace, uid, paneBlock stri
 			failed.removals = w.removals
 		} else {
 			for _, p := range w.removals {
+				// It may have come back since the claim.
+				if entries, err := ReadAgents(file); err == nil && agentBack(entries, p) {
+					done.removals = append(done.removals, p)
+					continue
+				}
 				err := g.withDaemon(ctx, workspace, func(c *Client) error {
 					if p.Address != "" {
 						if err := c.ClearAgentAddress(ctx, model.ClearAgentAddress{ProjectID: p.ProjectID, UID: p.IssueUID, Actor: model.AgentAddressActor(p.Address), Address: p.Address}); err != nil && !gone(err) {

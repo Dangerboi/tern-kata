@@ -361,6 +361,18 @@ func (g *Gateway) crunchLeadEntry(ctx context.Context, run model.CrunchRun) (mod
 	return entries[i], listed.live[run.LeadBlock] && !listed.exited[run.LeadBlock], nil
 }
 
+// runAgain resumes r at now: what its lead was last told counts no more, and the lead is given its two minutes before it is
+// nudged.
+func runAgain(r *model.CrunchRun, now time.Time) error {
+	if err := r.Resume(); err != nil {
+		return err
+	}
+	tellAnew(r, now)
+	return nil
+}
+
+func tellAnew(r *model.CrunchRun, now time.Time) { r.Nudged, r.NudgedAt, r.LeadSeen = "", nil, &now }
+
 // resumeCrunch runs a paused run again. It does not look whether an outage or a provider error that paused it is over: the next
 // call that fails says so again.
 func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path string, run model.CrunchRun) model.CrunchStarted {
@@ -385,12 +397,10 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 	// the run is paused again while that lead is still being started.
 	resumed, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
 		pause, note = r.Pause, r.PauseNote
-		if err := r.Resume(); err != nil {
+		now := g.now().UTC().Truncate(time.Second)
+		if err := runAgain(r, now); err != nil {
 			return err
 		}
-		now := g.now().UTC().Truncate(time.Second)
-		// The lead is given its two minutes to read what it is told before it is nudged.
-		r.Nudged, r.NudgedAt, r.LeadSeen = "", nil, &now
 		r.Inbox = cmp.Or(cmd.Inbox, r.Inbox)
 		starting = r.LeadStarting != nil && !crunchAged(now, *r.LeadStarting, model.TeamPendingMaxAge)
 		replace = !alive && !starting && r.LeadBlock == run.LeadBlock

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -749,7 +750,16 @@ func init() {
 		dirs, derr := g.workerDirs()
 		file, ferr := g.agentsFile()
 		if published.Err = errors.Join(serr, derr, ferr); published.Err == nil {
-			_, published.Err = g.publishAgent(ctx, cmd.Workspace, agentDirs{config: dirs.Config, state: state}, file, cmd.Entry)
+			var entries []model.AgentEntry
+			if entries, published.Err = ReadAgents(file); published.Err != nil {
+				return published
+			}
+			// The entry as it stands: an agent run in another shell since has another block and record.
+			if i := slices.IndexFunc(entries, func(e model.AgentEntry) bool {
+				return e.PromptFile == cmd.Entry.PromptFile && e.Block == cmd.Entry.Block
+			}); i >= 0 {
+				_, published.Err = g.publishAgent(ctx, cmd.Workspace, agentDirs{config: dirs.Config, state: state}, file, entries[i])
+			}
 		}
 		return published
 	})

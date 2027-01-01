@@ -479,6 +479,12 @@ func sweepGoneAgents(m Model, gone ...AgentEntry) (Model, []Cmd) {
 		if _, noted := clears[e.Block]; project == 0 || noted || m.onOtherDaemon(e) {
 			return
 		}
+		// A replaced agent's address or record that the agent now in its block has is not this Pane's to clear.
+		if slices.ContainsFunc(m.AgentMapping, func(o AgentEntry) bool {
+			return o.PromptFile != e.PromptFile && (e.Address != "" && o.Address == e.Address || o.Block == e.Block && o.IssueUID == e.IssueUID)
+		}) {
+			return
+		}
 		clears[e.Block] = clearAsked
 		cmds = append(cmds, ClearAgentAddress{Connection: m.Connection, Workspace: m.Workspace, ProjectID: project, UID: e.IssueUID, Actor: m.Actor, Block: e.Block, Address: e.Address})
 	}

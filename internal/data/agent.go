@@ -569,6 +569,7 @@ func removePrompt(path string) {
 	_ = os.Remove(path + ClaudeStateSuffix + claudeSessionSuffix)
 	_ = os.Remove(path + AgentSentSuffix)
 	_ = os.Remove(path + AgentRunSuffix)
+	_ = os.Remove(path + AgentPidSuffix)
 	_ = os.Remove(unparkAskFile(path))
 }
 
@@ -1214,7 +1215,8 @@ func (g *Gateway) closeAgent(ctx context.Context, cmd model.CloseAgent) model.Ag
 	if err != nil {
 		return model.AgentClosed{Block: cmd.Block, Err: fmt.Errorf("cannot tell whether the agent is a background agent: %w", err)}
 	}
-	if slices.ContainsFunc(list, func(e model.AgentEntry) bool { return e.Block == cmd.Block && (e.Open || !e.Background) }) {
+	// An agent with no entry in the block is not there: its line was run in another shell, and this block may be the person's.
+	if i := slices.IndexFunc(list, func(e model.AgentEntry) bool { return e.Block == cmd.Block && e.PromptFile == cmd.PromptFile }); i < 0 || list[i].Open || !list[i].Background {
 		return model.AgentClosed{Block: cmd.Block, Agents: list, Kept: true}
 	}
 	agents, err := g.closeAndForget(ctx, file, cmd.Block)
@@ -1268,7 +1270,9 @@ func (g *Gateway) stopAgent(ctx context.Context, cmd model.StopAgent) model.Agen
 	if err != nil {
 		return model.AgentStopped{Block: cmd.Block, Err: err}
 	}
-	i := slices.IndexFunc(list, func(e model.AgentEntry) bool { return e.Block == cmd.Block })
+	i := slices.IndexFunc(list, func(e model.AgentEntry) bool {
+		return e.Block == cmd.Block && (cmd.PromptFile == "" || e.PromptFile == cmd.PromptFile)
+	})
 	if i < 0 {
 		return model.AgentStopped{Block: cmd.Block, Agents: list, Gone: true, Connection: cmd.Connection}
 	}
