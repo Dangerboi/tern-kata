@@ -165,7 +165,7 @@ func (g *Gateway) tellCrunchAnswered(ctx context.Context, file, workspace, runUI
 	}
 	var notes []string
 	if run.LeadAddress != "" {
-		sent, err := g.tellCrunchLead(ctx, workspace, run, fmt.Sprintf("Answered on the Crunch page: %s. Run `%s next` and go on.", strings.Join(ids, ", "), crunchLeadCmd))
+		sent, err := g.tellCrunchLead(ctx, workspace, run, crunchAnswered(ids))
 		switch {
 		case err != nil:
 			notes = append(notes, fmt.Sprintf("The lead could not be told: %v.", err))

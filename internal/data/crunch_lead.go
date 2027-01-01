@@ -610,8 +610,43 @@ func (c *crunchCall) checkDesigns() ([]string, error) {
 	return lines, nil
 }
 
+// takeMessage clears the run's own message from the lead's address: left there, it keeps an agent's report and the run's next
+// message out. Anyone else's message stays. The line returned tells the lead which it was, "" when the address holds none. A
+// message that cannot be read or cleared now is left for the lead's following `next`.
+func (c *crunchCall) takeMessage() string {
+	address := c.run.LeadAddress
+	if address == "" {
+		return ""
+	}
+	key, line := model.NotificationKey(address), ""
+	_ = c.kata(func(ctx context.Context, k *Client) error {
+		raw, held, err := k.readSlot(ctx, c.run.ProjectID, c.run.IssueUID, key)
+		if err != nil || !held {
+			return err
+		}
+		slot, err := model.ReadNotificationSlot(key, raw)
+		if err != nil {
+			return err
+		}
+		shown := heldMessage(model.AgentMessageSent{}, key, raw)
+		if !crunchOwnMessage(c.run, slot.Message) {
+			line = fmt.Sprintf("Your address still holds a message from %s: %q. No other message reaches you before you clear it. Once you have handled it: `kata notify %s --to %s --clear`\n",
+				shown.UnreadFrom, shown.Unread, c.run.IssueRef, address)
+			return nil
+		}
+		changed, err := k.clearSlot(ctx, c.run.ProjectID, c.run.IssueUID, c.run.Actor, key, raw)
+		if err == nil && !changed {
+			line = fmt.Sprintf("The run's message to you is cleared, so do not clear it yourself: %q\n", shown.Unread)
+		}
+		return err
+	})
+	return line
+}
+
 func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 	var none model.CrunchPlan
+	// Before the plan is made: what the run writes from here on may be about something this plan does not hold.
+	message := c.takeMessage()
 	if err := c.settle(); err != nil {
 		return "", none, err
 	}
@@ -655,6 +690,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		news = append(news, ref+" is prepared again and not counted: the earlier lead had done nothing on it.")
 	}
 	var b strings.Builder
+	b.WriteString(message)
 	for _, line := range news {
 		b.WriteString(line + "\n")
 	}

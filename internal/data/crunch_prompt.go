@@ -141,7 +141,7 @@ func CrunchLeadPrompt(cmd model.StartAgent, sender string, messageFrom []string,
 	}
 	fmt.Fprintf(&b, "- When it reports, check the report against the design's `Acceptance`. If it falls short, do not run `finish` until it reports again: when it has closed the Issue, run `kata reopen <ref> --comment \"<gap>\"` and then `%s start <ref> --again%s`, and %s; else name the gap to it.\n", crunchLeadCmd, again, gap)
 	fmt.Fprintf(&b, "- Every Issue that was closed waits for you: read its report, then accept it with `%s finish <ref>`, or send it back with `kata reopen <ref> --comment \"<gap>\"` and `%s start <ref> --again%s`. The run does not end before. Neither is needed for one the person closed, or one you closed yourself while preparing.\n", crunchLeadCmd, crunchLeadCmd, again)
-	fmt.Fprintf(&b, "- Answer a message that says there is work by running `%s next`. A lead that runs no command for 30 minutes after one reached it counts as gone silent: a running run is paused, a stopped one ends without you.\n", crunchLeadCmd)
+	fmt.Fprintf(&b, "- Answer a message that says there is work by running `%s next`, which clears that message too. A lead that runs no command for 30 minutes after one reached it counts as gone silent: a running run is paused, a stopped one ends without you.\n", crunchLeadCmd)
 	b.WriteString("- When the report holds:\n")
 	fmt.Fprintf(&b, "  - `%s finish <ref> --commit <sha> --test \"<command>\"` records it; for one already closed, `finish <ref>` is enough. A refusal says what is missing: send the agent back for it.\n", crunchLeadCmd)
 	fmt.Fprintf(&b, "  - `%s fail <ref> --reason <word> --message T` when the try failed. It is the Issue's one try; use the same word for the same cause.\n", crunchLeadCmd)

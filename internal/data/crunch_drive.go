@@ -501,7 +501,7 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 	if run.LeadAddress == "" {
 		err = errors.New("the lead has no address to be told at: close its terminal")
 	} else {
-		sent, err = g.tellCrunchLead(ctx, workspace, run, fmt.Sprintf("Crunch on %s has work waiting for you. Run `tern-kata crunch-lead next`.", run.IssueRef))
+		sent, err = g.tellCrunchLead(ctx, workspace, run, crunchWorkWaits(run))
 	}
 	// Without an error a message is with the lead, this one or an earlier one it has not cleared: its silence is counted from here.
 	unreached := ""
