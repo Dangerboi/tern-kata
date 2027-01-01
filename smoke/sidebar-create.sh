@@ -19,7 +19,7 @@ sidebar_mount="#sidebar .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'
 sb_count() { ctl tree "$sidebar_mount" | jq '.count'; }
 sb_gone() { [[ $(sb_count) == 0 ]]; }
 sb_text() { ctl tree "$sidebar_mount $1" | jq -r '[.nodes[].text] | join("|")'; }
-sb_reads() { [[ $(sb_text "$1") == "$2" ]]; }
+sb_reads() { reload_if_starved sidebar && [[ $(sb_text "$1") == "$2" ]]; }
 sb_has_title() { [[ "|$(sb_text .sb-title)|" == *"|$1|"* ]]; }
 sb_at() { run_in_shell "cd $1"; wait_for focused_cwd_is "$1"; }
 printf 'palette "Toggle Kata sidebar"\nkey Enter\n' >"$tmp/toggle-sidebar.ctl"
@@ -48,7 +48,7 @@ sb_has_title 'Plugin third Issue' || die "sidebar rows: $(sb_text .sb-title)"
 # The modal is a layer: Tern draws it outside its mount's node, so the checks start at its own root.
 qc_mount=".qc"
 qc_count() { ctl tree "$qc_mount" | jq '.count'; }
-qc_open() { [[ $(qc_count) == 1 ]]; }
+qc_open() { reload_if_starved create && [[ $(qc_count) == 1 ]]; }
 qc_gone() { [[ $(qc_count) == 0 ]]; }
 qc_text() { ctl tree "$qc_mount $1" | jq -r '[.nodes[].text] | join("|")'; }
 printf 'palette "New kata Issue"\nkey Enter\n' >"$tmp/qc-open.ctl"

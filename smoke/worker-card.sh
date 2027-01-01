@@ -15,7 +15,7 @@ wait_for worker_up
 worker_mount="#widgetbar .plugin-mount[data-plugin='tern-kata'][data-ui='worker']"
 mount_count() { ctl tree "$worker_mount" | jq '.count'; }
 mount_text() { ctl tree "$worker_mount .wk-text" | jq -r '.nodes[0].text // ""'; }
-mount_reads() { [[ $(mount_text) == "$1" ]]; }
+mount_reads() { reload_if_starved worker && [[ $(mount_text) == "$1" ]]; }
 mount_gone() { [[ $(mount_count) == 0 ]]; }
 card_rows() { ctl tree "$worker_mount .wk-run" | jq '.count'; }
 card_open() { [[ $(ctl tree "$worker_mount .wk-card" | jq '.count') == 1 ]]; }
