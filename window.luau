@@ -627,6 +627,7 @@ local controller = mounts.new({
     end,
     log = function(text: string) tern.log.warn(text) end,
     later = function(run: (cx: any) -> ()) tern.timer(1, run) end,
+    redraw = function() tern.chrome.refresh() end,
     read_push = function(c: mounts.Controller, pane: number, url: string, cx: any, mayDecode: boolean): string
         return pushread.read(c, pushEnv, pane, url, cx, mayDecode)
     end,

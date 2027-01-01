@@ -44,6 +44,8 @@ export type Api = {
     log: (text: string) -> (),
     -- Runs a function once soon, outside the caller's budget, with the context Tern gives it (`tern.timer(1, run)`).
     later: (run: (cx: any) -> ()) -> (),
+    -- Has Tern draw the tab bar again (`tern.chrome.refresh`), and the widget bar with it.
+    redraw: () -> (),
     -- Reads one state push of `pane` (pushread.luau) and says what it cost: "decoded", "placed" or "deferred" (pushqueue.luau).
     read_push: (controller: Controller, pane: number, url: string, cx: any, may_decode: boolean) -> string,
 }
@@ -224,6 +226,9 @@ local function show(self: Controller, def: Def, model: any, fresh: (() -> any)?)
     local ok, err = pcall(function() self._api.mount(def.id, spec(self, def, model, instance)) end)
     if ok then
         self._mounted[def.id] = true
+        -- Tern (seen in 1.0.8) draws a widget bar holding only this mount at its next drawing of the tab bar, which a mount from a
+        -- timer does not ask for: after a plugin reload the widget stayed hidden until a click.
+        if def.slot == "statusbar.widget" then self._api.redraw() end
         local mounted = def.mounted
         if mounted ~= nil then
             self._api.later(function(cx: any)
