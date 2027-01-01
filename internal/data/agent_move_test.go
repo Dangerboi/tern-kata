@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -98,14 +99,6 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 		t.Fatalf("closed %+v", closed)
 	}
 	move("55")
-	// Tern runs the line again in the start block after a restart: the agent stays in its shell while that is open.
-	ranLast(t, e.PromptFile, "55", gonePid(t), 1)
-	if runsIn, _, err := f.gateway.MoveAgent(t.Context(), f.work, e.PromptFile, "31"); runsIn != "55" || err != nil {
-		t.Fatalf("the start block's copy runs in %q, %v", runsIn, err)
-	}
-	if got := entryOf(t, f.state, e.PromptFile); got.Block != "55" || got.Address != "dana/omp-55" {
-		t.Fatalf("taken from its shell: %+v", got)
-	}
 	shell55 = ""
 	move("31")
 	if got := entryOf(t, f.state, e.PromptFile); got.Block != "31" || got.Address != "dana/omp-31" || got.MovedFrom != "" {
@@ -120,6 +113,68 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 	}
 	if _, err := os.Stat(e.PromptFile + AgentPidSuffix); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the process record stayed: %v", err)
+	}
+}
+
+func TestAfterARestartTheAgentStaysInTheShellThatStartsItAgain(t *testing.T) {
+	wait, poll := agentReturnWait, agentReturnPoll
+	t.Cleanup(func() { agentReturnWait, agentReturnPoll = wait, poll })
+	agentReturnPoll = 5 * time.Millisecond
+	const open = `{"id":31},{"id":44},{"id":55}`
+	for name, c := range map[string]struct {
+		copyIn string        // the block whose copy starts first; the entry is in 55, and the agent was started in 31
+		blocks string        // what Tern lists; "" when it does not answer
+		starts bool          // the shell starts the agent again too
+		wait   time.Duration // how long the copy may wait
+		stays  bool
+	}{
+		"the shell starts it a moment later":                    {copyIn: "31", blocks: open, starts: true, wait: time.Minute, stays: true},
+		"a refused copy of a third shell starts first":          {copyIn: "44", blocks: open, starts: true, wait: time.Minute, stays: true},
+		"the shell starts it while Tern does not answer":        {copyIn: "31", starts: true, wait: time.Minute, stays: true},
+		"it sleeps in the shell":                                {copyIn: "31", blocks: `{"id":31},{"id":55,"hibernated":true}`, wait: time.Minute, stays: true},
+		"the shell sits at its prompt":                          {copyIn: "31", blocks: open, wait: 50 * time.Millisecond},
+		"the shell was closed":                                  {copyIn: "31", blocks: `{"id":31}`, wait: time.Minute},
+		"the shell's program exited":                            {copyIn: "31", blocks: `{"id":31},{"id":55,"exited":0}`, wait: time.Minute},
+		"the shell does not start it, and Tern does not answer": {copyIn: "31", wait: 50 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agentReturnWait = c.wait
+			g, dirs := agentGateway(t)
+			e := mapped(t, dirs.State, model.AgentEntry{Block: "55", MovedFrom: "31"})
+			ended := gonePid(t)
+			if err := os.WriteFile(e.PromptFile+AgentPidSuffix, fmt.Appendf(nil, "%d 1 55\n%d 1 44\n", ended, ended), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			looked := make(chan struct{}, 1000)
+			ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) {
+				looked <- struct{}{}
+				if c.blocks == "" {
+					return nil, errors.New("no window")
+				}
+				return []byte(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[` + c.blocks + `]}]}]}`), nil
+			}})
+			var wg sync.WaitGroup
+			if c.starts {
+				wg.Go(func() {
+					<-looked
+					if runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "55"); runsIn != "" || err != nil {
+						t.Errorf("the shell's own copy: runs in %q, %v", runsIn, err)
+					}
+				})
+			}
+			runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, c.copyIn)
+			wg.Wait()
+			want, told := c.copyIn, ""
+			if c.stays {
+				want, told = "55", "55"
+			}
+			if got := entryOf(t, dirs.State, e.PromptFile); err != nil || runsIn != told || got.Block != want {
+				t.Errorf("runs in %q, %v, entry in %s; want %s", runsIn, err, got.Block, want)
+			}
+			if raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix); !ranIn(raw, c.copyIn) || strings.Count(string(raw), " "+c.copyIn+"\n") != 1 {
+				t.Errorf("recorded %q", raw)
+			}
+		})
 	}
 }
 

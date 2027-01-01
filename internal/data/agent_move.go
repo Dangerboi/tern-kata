@@ -27,13 +27,21 @@ const AgentPidSuffix = ".pid"
 // agentMoveTimeout bounds what a run of an agent's line asks of Tern, and then what it tells the daemon, before the program starts.
 const agentMoveTimeout = 3 * time.Second
 
+// agentReturnWait is how long a copy of an agent's line that Tern may have started again leaves the agent to the shell it is in, whose
+// own copy may be about to start. agentReturnPoll is how often it looks.
+var (
+	agentReturnWait = 10 * time.Second
+	agentReturnPoll = 250 * time.Millisecond
+)
+
 // ErrCoordinatorStays is MoveAgent's word that the agent is a Team's coordinator, which keeps its block.
 var ErrCoordinatorStays = errors.New("a Team's coordinator does not move")
 
 // MoveAgent is `tern-kata agent` starting, in block, the program of the agent whose prompt file is prompt. It records this
 // process as one that runs the agent (the Unix wrapper execs the program, elsewhere it waits for it). An entry of another block
-// follows when no run of the line lives; else it stays and runsIn is the block the agent runs in. It also stays in the shell it
-// moved to, while that is open, when the block it was started in runs it again, as Tern does after a restart. A block has one entry, as
+// follows when no run of the line lives; else it stays and runsIn is the block the agent runs in. After a restart Tern starts the
+// line again in each block that had it, in any order: a copy in another block than the entry's first lets that one start
+// (awaitReturn). A block has one entry, as
 // after a start: another agent's goes, with its files and record, when no run of its line lives, else the entry stays and
 // heldBy names its Issue. A Team's coordinator is not moved (ErrCoordinatorStays, runsIn its block): its children write to the
 // address it started with. workspace is where the daemon is reached from.
@@ -43,26 +51,68 @@ func (g *Gateway) MoveAgent(ctx context.Context, workspace, prompt, block string
 		return "", "", nil //nolint:nilerr // the agent's files are gone: there is nothing to follow
 	}
 	state := filepath.Dir(filepath.Dir(prompt))
-	claim, err := g.claimAgent(ctx, state, prompt, block)
+	claim, err := g.claimAgent(ctx, state, prompt, block, claimUnlessReturning)
+	if claim.returning != "" {
+		claim, err = g.awaitReturn(ctx, state, prompt, block, claim.returning)
+	}
 	if claim.from != "" || len(claim.gone) > 0 {
 		err = errors.Join(err, g.followAgent(ctx, workspace, state, claim))
 	}
 	return claim.runsIn, claim.heldBy, err
 }
 
+// awaitReturn claims the agent for a copy in block once it is known whether the agent starts again in shell, where its entry is.
+// It stays there when Tern has it asleep there, or when it starts there in time. The pid file is not locked meanwhile.
+func (g *Gateway) awaitReturn(ctx context.Context, state, prompt, block, shell string) (agentClaim, error) {
+	known := false
+	for deadline := time.Now().Add(agentReturnWait); time.Now().Before(deadline); {
+		if !known {
+			asked, cancel := context.WithTimeout(ctx, agentMoveTimeout)
+			listed, _, err := g.blockListing(asked, true)
+			cancel()
+			known = err == nil && len(listed.live) > 0
+			if known && listed.asleep[shell] {
+				return g.claimAgent(ctx, state, prompt, block, claimNot)
+			}
+			if known && (!listed.live[shell] || listed.exited[shell]) {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return agentClaim{}, ctx.Err()
+		case <-time.After(agentReturnPoll):
+		}
+		if claim, err := g.claimAgent(ctx, state, prompt, block, claimUnlessReturning); claim.returning == "" {
+			return claim, err
+		}
+	}
+	return g.claimAgent(ctx, state, prompt, block, claimNow)
+}
+
+// claimHow is what claimAgent does for a copy whose agent no run is known to have, but which may start again in its own block.
+type claimHow int
+
+const (
+	claimUnlessReturning claimHow = iota // nothing, and say so
+	claimNow                             // take the agent
+	claimNot                             // leave the agent there
+)
+
 // agentClaim is what claimAgent did: entry is the agent's as it is now, from the block it left ("" when it did not move) with
 // the address it had there, and gone the entries of agents that no longer run in the block it is in. runsIn and heldBy are
-// MoveAgent's.
+// MoveAgent's. returning is the block the agent may start again in: then nothing was done, and this run is not on file.
 type agentClaim struct {
 	entry          model.AgentEntry
 	from, address  string
 	gone           []model.AgentEntry
 	runsIn, heldBy string
+	returning      string
 }
 
 // claimAgent is MoveAgent's one step: of two runs at once, the lock on the pid file lets the second see the first. Whatever
-// it finds, this run is then on file.
-func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string) (claim agentClaim, err error) {
+// it finds, this run is then on file, unless the agent may be returning elsewhere.
+func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string, how claimHow) (claim agentClaim, err error) {
 	record, err := os.OpenFile(prompt+AgentPidSuffix, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return claim, err
@@ -76,7 +126,11 @@ func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string) (
 	if err != nil {
 		return claim, err
 	}
-	defer func() { err = errors.Join(err, recordRun(record, recorded, block)) }()
+	defer func() {
+		if claim.returning == "" {
+			err = errors.Join(err, recordRun(record, recorded, block))
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, agentMoveTimeout)
 	defer cancel()
 	agentsFile := filepath.Join(state, AgentsFile)
@@ -92,6 +146,7 @@ func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string) (
 	ours := entries[i]
 	from := ours.Block
 	var runsIn string
+	ranHere := ours.MovedFrom == block || ranIn(recorded, block)
 	recorded, runsIn = g.liveRuns(ctx, prompt, recorded, from, block, true)
 	if from != block {
 		teams, err := ReadTeams(filepath.Join(state, TeamsFile))
@@ -102,9 +157,14 @@ func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string) (
 			claim.runsIn = from
 			return claim, ErrCoordinatorStays
 		}
-		// After a restart no run lives, and the two blocks start at once: the shell is where the person went on.
-		if runsIn == "" && ours.MovedFrom == block && g.mayRunIn(ctx, from) {
-			runsIn = from
+		if runsIn == "" && ranHere {
+			switch how {
+			case claimUnlessReturning:
+				claim.returning = from
+				return claim, nil
+			case claimNot:
+				runsIn = from
+			}
 		}
 		if claim.runsIn = runsIn; runsIn != "" {
 			return claim, nil
@@ -201,7 +261,8 @@ func (g *Gateway) liveRuns(ctx context.Context, prompt string, recorded []byte, 
 			now, running := worker.ProcessStarted(pid)
 			lives = running && (started == 0 || now == 0 || now == started)
 		case !lives:
-			lives = g.mayRunIn(ctx, in)
+			listed, _, err := g.blockListing(ctx, true)
+			lives = err != nil || len(listed.live) == 0 || listed.live[in] && !listed.exited[in]
 		}
 		if lives {
 			lines, runsIn = append(lines, line...), cmp.Or(runsIn, in)
@@ -210,10 +271,14 @@ func (g *Gateway) liveRuns(ctx context.Context, prompt string, recorded []byte, 
 	return lines, runsIn
 }
 
-// mayRunIn says whether block may still run a program: Tern lists it and not as exited, or cannot say.
-func (g *Gateway) mayRunIn(ctx context.Context, block string) bool {
-	listed, _, err := g.blockListing(ctx, true)
-	return err != nil || len(listed.live) == 0 || listed.live[block] && !listed.exited[block]
+// ranIn says whether one of the recorded runs was in block.
+func ranIn(recorded []byte, block string) bool {
+	for line := range bytes.Lines(recorded) {
+		if fields := bytes.Fields(line); len(fields) == 3 && string(fields[2]) == block {
+			return true
+		}
+	}
+	return false
 }
 
 // recordRun writes lines, the runs that may still live, and this process.
