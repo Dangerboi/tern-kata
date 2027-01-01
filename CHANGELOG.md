@@ -45,7 +45,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
-- A scheduled job that skips missed runs no longer runs twice, or for the occurrence before, when it is due at the very moment its Issue's scheduled date is reached. This could happen on a busy machine.
+- A scheduled job no longer runs twice when it is due at the very moment its Issue's scheduled date is reached, unless it catches up on every missed run. This could happen on a busy machine.
 
 #### Worker widget
 

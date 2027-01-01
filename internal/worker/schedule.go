@@ -326,7 +326,8 @@ func (w *Worker) newProjectSchedule(ps *projectState) *projectSchedule {
 	return &projectSchedule{
 		store: fileCheckpoints{dir: filepath.Join(w.opt.Dirs.ProjectDir(ps.project.UID), "schedule"), log: log},
 		admit: func(ctx context.Context, jobUID string, at time.Time) (string, bool, error) {
-			return w.runOccurrence(ctx, name, jobUID, at, ps.sched.plannedAt)
+			// The run's own look at the Issue reads the clock, which may have been set back since the plan.
+			return w.runOccurrence(ctx, name, jobUID, at, minTime(ps.sched.plannedAt, w.clock.Now()))
 		},
 		issueDate:     func(job cronjob.Job) (time.Time, bool) { return w.issueDate(ps, job) },
 		stopped:       w.halted.Load,

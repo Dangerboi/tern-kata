@@ -66,12 +66,11 @@ func (w *Worker) overlapGate(projectUID, jobUID string) *sync.Mutex {
 
 // RunOccurrence prepares the run of one scheduled occurrence of a job in a served Project and starts it. The same
 // occurrence always maps to the same run uid; when that run already has a journal, it is returned and created is false.
-// The Project schedule uses this entry point.
 func (w *Worker) RunOccurrence(ctx context.Context, project, jobUID string, occurrence time.Time) (runUID string, created bool, err error) {
 	return w.runOccurrence(ctx, project, jobUID, occurrence, w.clock.Now())
 }
 
-// runOccurrence is RunOccurrence for a schedule planned at asOf, the time at which the job's Issue has to be ready.
+// runOccurrence is RunOccurrence for the Project schedule, planned at asOf: the job's Issue has to be ready at that time.
 func (w *Worker) runOccurrence(ctx context.Context, project, jobUID string, occurrence, asOf time.Time) (runUID string, created bool, err error) {
 	ps := w.projectNamed(project)
 	if ps == nil {

@@ -387,15 +387,21 @@ func TestASkipJobWhoseIssueBecomesReadyInTheMiddleOfARoundRunsOnlyTheOccurrenceO
 		return req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/issues/")
 	}
 	remove := h.kata.Intercept(issueRead, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-		once.Do(func() {
-			h.advanceTo(instant)
-			close(passed)
-		})
+		if !h.clock.Now().Before(instant.Add(-time.Second)) {
+			once.Do(func() {
+				h.advanceTo(instant)
+				close(passed)
+			})
+		}
 		next.ServeHTTP(w, r)
 	})
 	defer remove()
 	h.advanceTo(instant.Add(-time.Second)) // the next round begins
-	<-passed
+	select {
+	case <-passed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no round looked at the Issue")
+	}
 	runs := h.waitRuns(job, 1)
 	h.quiet(job, 1)
 	if want := worker.OccurrenceKey(instant); runs[0].OccurrenceKey != want {
