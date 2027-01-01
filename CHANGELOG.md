@@ -39,6 +39,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - An agent whose line you run again in another shell is listed there and gets its messages, instead of staying tied to its old block.
   - While its earlier run is still running or suspended, the new copy says so and gets no messages.
 
+#### Worker widget
+
+- The worker widget shows again right after a plugin reload when nothing else is in the widget bar, not only at your next click (seen with Tern 1.0.8).
+
 ## [0.28.1] - 2026-12-28
 
 ### Fixed
