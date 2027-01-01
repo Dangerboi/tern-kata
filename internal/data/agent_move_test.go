@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -188,12 +189,17 @@ func TestOfTwoCopiesThatWaitForAnIdleShellOneTakesTheAgent(t *testing.T) {
 	if err := os.WriteFile(e.PromptFile+AgentPidSuffix, fmt.Appendf(nil, "%d 1 55\n%d 1 44\n", ended, ended), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ternScript(g, map[string]func() ([]byte, error){"ls": ternOut(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":31},{"id":44},{"id":55}]}]}]}`)})
+	g.runTern = func(context.Context, []string) ([]byte, error) { return nil, errors.New("no window") }
 	blocks, runsIn, waited := []string{"31", "44"}, make([]string, 2), make([]string, 2)
-	var wg sync.WaitGroup
+	var wg, both sync.WaitGroup
+	both.Add(len(blocks))
 	for i, block := range blocks {
 		wg.Go(func() {
-			runsIn[i], _, _ = g.MoveAgent(t.Context(), "", e.PromptFile, block, func(shell string) { waited[i] = shell })
+			runsIn[i], _, _ = g.MoveAgent(t.Context(), "", e.PromptFile, block, func(shell string) {
+				waited[i] = shell
+				both.Done()
+				both.Wait()
+			})
 		})
 	}
 	wg.Wait()
@@ -201,8 +207,8 @@ func TestOfTwoCopiesThatWaitForAnIdleShellOneTakesTheAgent(t *testing.T) {
 	if !(got == "31" && runsIn[0] == "" && runsIn[1] == "31" || got == "44" && runsIn[1] == "" && runsIn[0] == "44") {
 		t.Errorf("entry in %s, the copies were told %q", got, runsIn)
 	}
-	if !slices.Contains(waited, "55") {
-		t.Errorf("no copy said that it waits for the shell: %q", waited)
+	if waited[0] != "55" || waited[1] != "55" {
+		t.Errorf("the copies waited for %q", waited)
 	}
 }
 

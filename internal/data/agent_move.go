@@ -28,11 +28,15 @@ const AgentPidSuffix = ".pid"
 const agentMoveTimeout = 3 * time.Second
 
 // agentReturnWait is how long a copy of an agent's line that Tern may have started again leaves the agent to the shell it is in, whose
-// own copy may be about to start. agentReturnPoll is how often it looks.
+// own copy may be about to start. agentReturnPoll is how often it looks for that copy, agentReturnAsk how often it asks Tern.
 var (
 	agentReturnWait = 10 * time.Second
 	agentReturnPoll = 250 * time.Millisecond
+	agentReturnAsk  = time.Second
 )
+
+// errRunsLocked is claimAgent's word that another run kept the pid file locked, so that nothing was looked at.
+var errRunsLocked = errors.New("the agent's runs are locked")
 
 // ErrCoordinatorStays is MoveAgent's word that the agent is a Team's coordinator, which keeps its block.
 var ErrCoordinatorStays = errors.New("a Team's coordinator does not move")
@@ -67,21 +71,25 @@ func (g *Gateway) MoveAgent(ctx context.Context, workspace, prompt, block string
 
 // awaitReturn claims the agent for a copy in block once it is known whether the agent starts again in shell, where its entry is.
 // It stays there when Tern has it asleep there, or when it starts there in time. The pid file is not locked meanwhile. A shell
-// Tern does not list may be in a window that is not back yet, so it is asked for again.
+// Tern does not list may be in a window that is not back yet.
 func (g *Gateway) awaitReturn(ctx context.Context, state, prompt, block, shell string) (agentClaim, error) {
-	known := false
+	var ask time.Time
 	for deadline := time.Now().Add(agentReturnWait); time.Now().Before(deadline); {
-		if !known {
+		var listed blockListing
+		if !time.Now().Before(ask) {
 			asked, cancel := context.WithTimeout(ctx, min(agentMoveTimeout, time.Until(deadline)))
-			listed, _, err := g.blockListing(asked, true)
+			listed, _, _ = g.blockListing(asked, true)
 			cancel()
-			known = err == nil && listed.live[shell]
-			if known && listed.asleep[shell] {
-				return g.claimAgent(ctx, state, prompt, block, claimNot)
-			}
-			if known && listed.exited[shell] {
-				break
-			}
+			ask = time.Now().Add(agentReturnAsk)
+		}
+		if _, err := os.Stat(prompt); err != nil {
+			return agentClaim{}, nil //nolint:nilerr // stopped meanwhile: there is nothing to claim
+		}
+		if listed.asleep[shell] {
+			return g.claimAgent(ctx, state, prompt, block, claimNot)
+		}
+		if listed.exited[shell] {
+			break
 		}
 		select {
 		case <-ctx.Done():
@@ -92,8 +100,12 @@ func (g *Gateway) awaitReturn(ctx context.Context, state, prompt, block, shell s
 			return agentClaim{}, nil //nolint:nilerr // stopped meanwhile: there is nothing to claim
 		}
 		claim, err := g.claimAgent(ctx, state, prompt, block, claimUnlessReturning)
-		if claim.returning == "" && !errors.Is(err, filelock.ErrTimeout) {
+		switch {
+		case errors.Is(err, errRunsLocked):
+		case claim.returning == "":
 			return claim, err
+		case claim.returning != shell:
+			shell, ask = claim.returning, time.Time{}
 		}
 	}
 	return g.claimAgent(ctx, state, prompt, block, claimNow)
@@ -128,7 +140,7 @@ func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string, h
 	}
 	defer record.Close()
 	if err := filelock.Wait(record, agentMoveTimeout); err != nil {
-		return claim, err
+		return claim, errors.Join(errRunsLocked, err)
 	}
 	defer filelock.Unlock(record)
 	recorded, err := io.ReadAll(record)
