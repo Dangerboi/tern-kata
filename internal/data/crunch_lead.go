@@ -610,7 +610,50 @@ func (c *crunchCall) checkDesigns() ([]string, error) {
 	return lines, nil
 }
 
+// takeMessage clears the run's own message from the lead's address: left there, it keeps an agent's report and the run's next
+// message out. Anyone else's message stays. The line returned tells the lead which it was, "" when the address holds none. It
+// names another sender without the text: what of it reaches the lead is for the lead's program to decide. A message that cannot be
+// read from Kata or cleared now is left for the lead's following `next`.
+func (c *crunchCall) takeMessage() string {
+	address := c.run.LeadAddress
+	if address == "" {
+		return ""
+	}
+	key, line := model.NotificationKey(address), ""
+	_ = c.kata(func(ctx context.Context, k *Client) error {
+		raw, held, err := k.readSlot(ctx, c.run.ProjectID, c.run.IssueUID, key)
+		if err != nil || !held {
+			return err
+		}
+		slot, slotErr := model.ReadNotificationSlot(key, raw)
+		if slotErr != nil || slot.Teammate != "" || !crunchOwnMessage(c.run, slot.Message) {
+			from := "somebody"
+			if slotErr == nil {
+				from = model.PlainText(strings.TrimSuffix(slot.From+"/"+slot.Teammate, "/"))
+			}
+			line = fmt.Sprintf("Your address still holds a message from %q, and no other message reaches you before it is cleared. Once you have handled it, or when it has still not reached you at your following `next`, run `kata notify %s --to %s --clear`.\n",
+				from, c.run.IssueRef, address)
+			return nil
+		}
+		shown := heldMessage(model.AgentMessageSent{}, key, raw)
+		changed, err := k.clearSlot(ctx, c.run.ProjectID, c.run.IssueUID, c.run.Actor, key, raw)
+		if err == nil && !changed {
+			line = fmt.Sprintf("The run's message to you is cleared, so do not clear it yourself: %q\n", shown.Unread)
+		}
+		return err
+	})
+	return line
+}
+
 func (c *crunchCall) next() (string, model.CrunchPlan, error) {
+	// Before the plan is made: what the run writes from here on may be about something this plan does not hold.
+	message := c.takeMessage()
+	text, plan, err := c.nextSteps()
+	plan.Message = strings.TrimSpace(message)
+	return message + text, plan, err
+}
+
+func (c *crunchCall) nextSteps() (string, model.CrunchPlan, error) {
 	var none model.CrunchPlan
 	if err := c.settle(); err != nil {
 		return "", none, err

@@ -38,6 +38,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - An agent that exited and is run again in its block can be found from other machines at once, not only after the Pane restarts or switches daemons.
 - An agent whose line you run again in another shell is listed there and gets its messages, instead of staying tied to its old block.
   - While its earlier run is still running or suspended, the new copy says so and gets no messages.
+- An omp agent whose line you typed after a `cd` or `clear` (`cd app && tern-kata agent …`, with a space after the `;` or around the `&&`) keeps its messages when Tern opens it again after a restart. Before, it came back as a plain `omp`.
+- An agent whose line you ran in another shell stays there after a Tern restart when its old block is still open. Before, the copy Tern starts again in the old block could take its messages.
 
 #### Worker widget
 

@@ -413,6 +413,54 @@ func TestACrunchLeadIsNudgedOnceAndOnlyWithSomethingToDo(t *testing.T) {
 	}
 }
 
+func TestACrunchLeadsNextClearsTheRunsOwnMessageAndNoOther(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Urgent", 1)
+	h.begin()
+	h.idle()
+	h.drive(h.gateway)
+	told := h.record()
+	if h.message(told) == "" {
+		t.Fatalf("no message to clear: %+v", told)
+	}
+	if text := h.next(); !strings.HasPrefix(text, "The run's message to you is cleared") {
+		t.Fatalf("next does not say the message is cleared: %s", text)
+	}
+	if held := h.message(told); held != "" {
+		t.Fatalf("the run's message is still held: %s", held)
+	}
+
+	// An agent's report lands now. It is the lead's to clear.
+	h.kataCall(func(ctx context.Context, c *Client) error {
+		sent, err := c.SendAgentMessage(ctx, model.SendAgentMessage{ProjectID: told.ProjectID, UID: told.IssueUID, Actor: "worker",
+			Teammate: "omp-9", Address: told.LeadAddress, Message: "Done with it."})
+		if err == nil && sent.Held != "" {
+			t.Errorf("the report was refused: %s", sent.Held)
+		}
+		return err
+	})
+	text := h.next()
+	if want := "kata notify " + told.IssueRef + " --to " + told.LeadAddress + " --clear"; !strings.Contains(text, "/omp-9\", and no other") || strings.Contains(text, "Done with it.") || !strings.Contains(text, want) {
+		t.Fatalf("next does not name the report and %q: %s", want, text)
+	}
+	if held := h.message(told); !strings.Contains(held, "Done with it.") {
+		t.Fatalf("the report is gone: %q", held)
+	}
+
+	h.clearMessage(told)
+	h.later(11 * time.Minute)
+	h.drive(h.gateway)
+	if h.message(h.record()) == "" {
+		t.Fatal("the lead was not told again")
+	}
+	h.next()
+	h.later(11 * time.Minute)
+	h.drive(h.gateway)
+	if h.message(h.record()) == "" {
+		t.Fatal("after a next the lead was not told again")
+	}
+}
+
 func TestACrunchLeadIsToldAtOnceOfAnIssueOnlyItCanMoveOn(t *testing.T) {
 	for name, prepare := range map[string]func(r *model.CrunchRun, uid string) error{
 		"no worktree": func(*model.CrunchRun, string) error { return nil },

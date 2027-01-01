@@ -62,6 +62,67 @@ test("anything else is left alone", function()
     same(reopen.command(event({ command = "my-tern-kata agent --ref=p#1 -- omp @" .. PROMPT })), nil)
 end)
 
+test("a typed line that goes to a folder or clears the screen first comes back as the wrapper's alone", function()
+    local line = "tern-kata agent '--ref=p#1' -- omp --append-system-prompt 'a; b && c' -e /x.ts"
+    for _, before in { "clear; ", "cd app && ", "cd '/a b'; clear && ", "cd /a\\ b && " } do
+        same(reopen.command(event({ command = "omp", line = before .. line })), line)
+        same(reopen.command(event({ command = "omp", line = before .. "tern-kata agent --ref=p#1 -- omp @" .. PROMPT })),
+            "tern-kata agent --prompt-file=" .. PROMPT .. " --ref=p#1 -- omp")
+        same(reopen.command(event({ command = "omp", line = before .. "tern-kata agent --ref=p#1 -- omp @" .. PROMPT, how = "fork" })),
+            "tern-kata agent --ref=p#1 -- omp")
+    end
+    same(reopen.command(event({ command = "omp", line = "clear; & 'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp", shell = "pwsh.exe" })),
+        "& 'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp")
+end)
+
+test("a typed line with anything else around the wrapper is left to Tern, which resumes the chat", function()
+    local line = "tern-kata agent --ref=p#1 -- omp -e /x.ts"
+    for _, typed in {
+        "omp; " .. line,
+        "export KATA_HOME=/x; " .. line,
+        ". ./env && " .. line,
+        "(cd app && " .. line .. ")",
+        "cd app && " .. line .. "; omp",
+        "cd app && " .. line .. ";echo done",
+        "cd app && " .. line .. " # again",
+        "cd app && " .. line .. " &",
+        "cd app && " .. line .. " | tee log",
+        "cd app && " .. line .. " `cat x | head`",
+        "cd app && " .. line .. " $(cat x)",
+        "cd $(a; b) && " .. line,
+        "cd app;omp; " .. line,
+        "cd app&&export KATA_HOME=/x && " .. line,
+        "cd app & omp; " .. line,
+        "cd app || . ./env; " .. line,
+        "cd app\nexport KATA_HOME=/x; " .. line,
+        "cd 'x\\';omp;'y'; " .. line,
+        "cd 'x\\';omp;'y\\' && " .. line,
+        "cd \"Tom's app\";\"./Tom's setup.sh\" && " .. line,
+        "cd app && " .. line .. " \"it's\";echo\"it's\"",
+        "cd app && && " .. line,
+        "clear; tern-kata agent \\\n --ref=p#1 -- omp",
+        "cd app",
+        "cd app &&",
+    } do
+        same(reopen.command(event({ command = "omp", line = typed })), nil)
+    end
+end)
+
+test("quotes and apostrophes in a folder's name do not hide the wrapper, and fish's own escape is left to Tern", function()
+    local line = "tern-kata agent '--ref=p#1' -- omp"
+    for _, before in { "cd \"Tom's app\" && ", "cd 'C:\\code\\' && ", "cd \"$(git rev-parse --show-toplevel)\" && " } do
+        same(reopen.command(event({ command = "omp", line = before .. line })), line)
+    end
+    same(reopen.command(event({ command = "omp", line = "cd 'a\\'b'; omp; cd c\\'d && " .. line, shell = "/usr/bin/fish" })), nil)
+end)
+
+test("a typed line that starts with the wrapper is never cut", function()
+    for _, rest in { " $(cat x; echo y)", " `cat x | head`", " 2>&1", " &>log", " 'a; b'" } do
+        local line = "tern-kata agent --ref=p#1 -- omp" .. rest
+        same(reopen.command(event({ command = "omp", line = line })), line)
+    end
+end)
+
 test("a malformed event does not raise", function()
     same(reopen.command(nil), nil)
     same(reopen.command({}), nil)

@@ -481,7 +481,8 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 	var beforeAt *time.Time
 	// The nudge is recorded before it is sent, so two drives at once send one.
 	_, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
-		if r.State != run.State || r.Nudged == key && r.NudgedAt != nil && !crunchAged(now, *r.NudgedAt, crunchNudgeAgain) {
+		// A lead that moved meanwhile is told at its new address by the next drive.
+		if r.State != run.State || r.LeadAddress != run.LeadAddress || r.Nudged == key && r.NudgedAt != nil && !crunchAged(now, *r.NudgedAt, crunchNudgeAgain) {
 			return errCrunchUnchanged
 		}
 		before, beforeAt = r.Nudged, r.NudgedAt
@@ -501,7 +502,7 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 	if run.LeadAddress == "" {
 		err = errors.New("the lead has no address to be told at: close its terminal")
 	} else {
-		sent, err = g.tellCrunchLead(ctx, workspace, run, fmt.Sprintf("Crunch on %s has work waiting for you. Run `tern-kata crunch-lead next`.", run.IssueRef))
+		sent, err = g.tellCrunchLead(ctx, workspace, run, crunchWorkWaits(run))
 	}
 	// Without an error a message is with the lead, this one or an earlier one it has not cleared: its silence is counted from here.
 	unreached := ""

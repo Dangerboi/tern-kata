@@ -109,6 +109,25 @@ func (g *Gateway) publishCrunchState(ctx context.Context, run model.CrunchRun) {
 	})
 }
 
+// The run's own messages to its lead. Each asks for `crunch-lead next` and nothing else, which therefore clears it.
+func crunchWorkWaits(run model.CrunchRun) string {
+	return fmt.Sprintf("Crunch on %s has work waiting for you. Run `%s next`.", run.IssueRef, crunchLeadCmd)
+}
+
+func crunchRunsAgain(run model.CrunchRun) string {
+	return fmt.Sprintf("Crunch on %s is running again. Run `%s next`.", run.IssueRef, crunchLeadCmd)
+}
+
+const crunchAnsweredStart = "Answered on the Crunch page: "
+
+func crunchAnswered(ids []string) string {
+	return fmt.Sprintf("%s%s. Run `%s next` and go on.", crunchAnsweredStart, strings.Join(ids, ", "), crunchLeadCmd)
+}
+
+func crunchOwnMessage(run model.CrunchRun, text string) bool {
+	return text == crunchWorkWaits(run) || text == crunchRunsAgain(run) || strings.HasPrefix(text, crunchAnsweredStart)
+}
+
 // tellCrunchLead writes message to the lead's address on the run's Issue from the person, as Team's end message is written.
 func (g *Gateway) tellCrunchLead(ctx context.Context, workspace string, run model.CrunchRun, message string) (model.AgentMessageSent, error) {
 	var sent model.AgentMessageSent
@@ -427,7 +446,7 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 	case starting:
 		out.Note = "A lead is being started already, so no other one was."
 	case !replace:
-		sent, err := g.tellCrunchLead(ctx, cmd.Workspace, resumed, fmt.Sprintf("Crunch on %s is running again. Run `tern-kata crunch-lead next`.", resumed.IssueRef))
+		sent, err := g.tellCrunchLead(ctx, cmd.Workspace, resumed, crunchRunsAgain(resumed))
 		switch {
 		case err != nil:
 			out.Note = "The lead could not be told: " + model.Reason(err) + "."

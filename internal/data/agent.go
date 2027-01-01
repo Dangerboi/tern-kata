@@ -1274,7 +1274,7 @@ func (g *Gateway) stopAgent(ctx context.Context, cmd model.StopAgent) model.Agen
 		return e.Block == cmd.Block && (cmd.PromptFile == "" || e.PromptFile == cmd.PromptFile)
 	})
 	if i < 0 {
-		return model.AgentStopped{Block: cmd.Block, Agents: list, Gone: true, Connection: cmd.Connection}
+		return model.AgentStopped{Block: cmd.Block, Agents: list, Gone: true, PromptFile: cmd.PromptFile, Connection: cmd.Connection}
 	}
 	stopped := list[i]
 	agents, err := g.closeAndForget(withConnection(ctx, cmd.Connection), file, cmd.Block)

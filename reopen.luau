@@ -12,7 +12,8 @@ local promptfile = require("./promptfile")
 
 local M = {}
 
-type Word = { s: number, e: number, text: string }
+-- `bare` is what of the word stands outside quotes and is not escaped: what the shell may read as its own syntax.
+type Word = { s: number, e: number, text: string, bare: string }
 
 -- The flags a fork's line loses. A fork runs in a block of its own, so the Agent address the wrapper builds from TERN_PANE is
 -- the fork's own and the address flags stay; `--coordinating` goes, so a team keeps one coordinator, and `--crunch` goes, so a
@@ -56,7 +57,7 @@ local function words(line: string, escape: string?): { Word }?
             i += 1
         else
             local start = i
-            local text = ""
+            local text, bare = "", ""
             while i <= n and not line:sub(i, i):find("^%s") do
                 local c = line:sub(i, i)
                 if c == "'" then
@@ -83,10 +84,11 @@ local function words(line: string, escape: string?): { Word }?
                     i += 2
                 else
                     text ..= c
+                    bare ..= c
                     i += 1
                 end
             end
-            table.insert(out, { s = start, e = i - 1, text = text })
+            table.insert(out, { s = start, e = i - 1, text = text, bare = bare })
         end
     end
     return out
@@ -174,6 +176,37 @@ local function blockText(pane: any): string?
     return nil
 end
 
+-- The commands a person may type before the wrapper on its line. They need not run again: Tern opens the chat in its folder.
+local BEFORE: { [string]: boolean } = { cd = true, clear = true, cls = true }
+
+-- A line typed at a shell from the wrapper on. One that starts with the wrapper stays whole. One with a `cd` or `clear` before it
+-- loses those, if nothing but the wrapper's own words follows. Nil for any other: Tern then resumes the chat as a plain `omp`, which
+-- is better than a line cut wrongly, whose chat is lost.
+local function fromWrapper(line: string, shell: string): string?
+    local escape = escapeOf(shell)
+    local ws = words(line, escape)
+    if ws == nil then return nil end
+    if wrapperWords(ws) ~= nil then return line end
+    if line:find("%c") ~= nil then return nil end
+    -- fish escapes `\'` inside single quotes, which `words` does not know.
+    if baseName(shell) == "fish" and line:find("'", 1, true) ~= nil and line:find("\\", 1, true) ~= nil then return nil end
+    local command: { Word } = {}
+    for _, word in ws do
+        local bare = word.bare
+        local ends = bare == "&&" or bare:sub(-1) == ";" and line:sub(word.e, word.e) == ";"
+        if ends then bare = bare:sub(1, if bare == "&&" then 0 else -2) end
+        -- PowerShell calls a quoted path with `&`.
+        local calls = bare == "&" and escape == "`" and #command == 0
+        if bare:find("[;|&()<>`]") ~= nil and not calls or bare:sub(1, 1) == "#" then return nil end
+        table.insert(command, word)
+        if ends then
+            if not BEFORE[(command[1].text:gsub(";$", ""))] then return nil end
+            command = {}
+        end
+    end
+    return if wrapperWords(command) ~= nil then line:sub(command[1].s) else nil
+end
+
 -- The command line Tern should run for a reopened chat in place of ev.command, or nil to leave the event alone: for a
 -- tern-kata agent wrapper in ev.command (an agent Pane's own command) or ev.line (the line typed at a shell, where
 -- ev.command is the bare `omp`). Never raises: the hook is a synchronous filter under a 50 ms budget.
@@ -183,7 +216,8 @@ function M.command(ev: any): string?
         local fork = ev.how == "fork"
         local forkedFrom: string? = nil
         if fork then forkedFrom = blockText(ev.pane) end
-        for _, source in { ev.command, ev.line } do
+        local typed = if type(ev.line) == "string" then fromWrapper(ev.line, ev.shell) else nil
+        for _, source in { ev.command, typed or false } do
             if type(source) == "string" then
                 local line = rewrite(source, ev.shell, fork, forkedFrom)
                 if line ~= nil then

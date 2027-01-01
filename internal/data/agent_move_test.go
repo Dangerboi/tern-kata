@@ -67,8 +67,11 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 	f := newRecordFixture(t, "")
 	e := f.start(t, model.AgentBackground).Entry
 	// The start block's program has exited and the block stays open.
+	shell55 := `,{"id":55}`
 	ternScript(f.gateway, map[string]func() ([]byte, error){
-		"ls":    ternOut(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":7},{"id":31,"exited":1},{"id":44},{"id":55}]}]}]}`),
+		"ls": func() ([]byte, error) {
+			return []byte(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":7},{"id":31,"exited":1},{"id":44}` + shell55 + `]}]}]}`), nil
+		},
 		"close": ternOut(""),
 	})
 	move := func(block string) {
@@ -95,6 +98,15 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 		t.Fatalf("closed %+v", closed)
 	}
 	move("55")
+	// Tern runs the line again in the start block after a restart: the agent stays in its shell while that is open.
+	ranLast(t, e.PromptFile, "55", gonePid(t), 1)
+	if runsIn, _, err := f.gateway.MoveAgent(t.Context(), f.work, e.PromptFile, "31"); runsIn != "55" || err != nil {
+		t.Fatalf("the start block's copy runs in %q, %v", runsIn, err)
+	}
+	if got := entryOf(t, f.state, e.PromptFile); got.Block != "55" || got.Address != "dana/omp-55" {
+		t.Fatalf("taken from its shell: %+v", got)
+	}
+	shell55 = ""
 	move("31")
 	if got := entryOf(t, f.state, e.PromptFile); got.Block != "31" || got.Address != "dana/omp-31" || got.MovedFrom != "" {
 		t.Fatalf("moved back %+v", got)
@@ -238,7 +250,8 @@ func TestAMovedTeamChildStillHoldsItsPlace(t *testing.T) {
 }
 
 func TestACrunchRunFollowsItsLeadIntoAnotherShell(t *testing.T) {
-	for name, pausedFirst := range map[string]bool{"while it runs": false, "after it was paused for a gone lead": true} {
+	for name, pausedFirst := range map[string]model.CrunchPause{"while it runs": "", "after it was paused for a gone lead": model.CrunchPauseLeadGone,
+		"after it was paused for a silent lead": model.CrunchPauseLeadSilent, "after it was paused for a lead out of reach": model.CrunchPauseLeadUnreached} {
 		t.Run(name, func(t *testing.T) {
 			h := newDriveHost(t)
 			got := h.begin()
@@ -257,8 +270,8 @@ func TestACrunchRunFollowsItsLeadIntoAnotherShell(t *testing.T) {
 			h.clearMessage(h.record())
 			h.edit(func(r *model.CrunchRun) error {
 				r.LeadWait = &model.CrunchWait{}
-				if pausedFirst {
-					r.PauseFor(model.CrunchPauseLeadGone, "The lead's block is gone.")
+				if pausedFirst != "" {
+					r.PauseFor(pausedFirst, "The lead is not there.")
 				}
 				return nil
 			})
@@ -405,7 +418,7 @@ func TestAStopReachesOnlyTheAgentThePersonWasAskedAbout(t *testing.T) {
 	g, dirs := agentGateway(t)
 	e := mapped(t, dirs.State, model.AgentEntry{Block: "44"})
 	calls := ternScript(g, map[string]func() ([]byte, error){"close": ternOut("")})
-	if got := as[model.AgentStopped](t, run(t, g, model.StopAgent{Block: "44", PromptFile: e.PromptFile + "x"})); !got.Gone || len(got.Agents) != 1 || len(*calls) != 0 {
+	if got := as[model.AgentStopped](t, run(t, g, model.StopAgent{Block: "44", PromptFile: e.PromptFile + "x"})); !got.Gone || got.PromptFile != e.PromptFile+"x" || len(got.Agents) != 1 || len(*calls) != 0 {
 		t.Errorf("another agent's stop: %+v, ran %q", got, *calls)
 	}
 	if got := as[model.AgentStopped](t, run(t, g, model.StopAgent{Block: "44", PromptFile: e.PromptFile})); got.Gone || got.Err != nil || len(got.Agents) != 0 || len(*calls) != 1 {

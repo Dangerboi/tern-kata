@@ -376,7 +376,17 @@ func TestStoppingAgentOfAClosedIssueRaisesNothing(t *testing.T) {
 func TestStopAnsweredForAnAgentAlreadyGoneWritesNoHandOff(t *testing.T) {
 	m := openCard("open", st("11", model.AgentWorking, ""))
 	rest := slices.Delete(slices.Clone(m.AgentMapping), 0, 1)
-	_, cmds := model.Update(m, model.AgentStopped{Block: "11", Agents: rest, Gone: true})
+	after, cmds := model.Update(m, model.AgentStopped{Block: "11", Agents: rest, Gone: true})
+	if !strings.HasPrefix(after.Notice, "Nothing was stopped: ") || !strings.Contains(after.Notice, model.AgentLabel(m.AgentMapping[0])) {
+		t.Errorf("notice %q", after.Notice)
+	}
+	// Another agent has the block by now: it is not named.
+	m.AgentMapping = slices.Clone(m.AgentMapping)
+	m.AgentMapping[0].Teammate = "newcomer"
+	after, _ = model.Update(m, model.AgentStopped{Block: "11", Agents: m.AgentMapping, Gone: true, PromptFile: "/p/before.md"})
+	if !strings.HasPrefix(after.Notice, "Nothing was stopped: ") || strings.Contains(after.Notice, "newcomer") {
+		t.Errorf("notice %q names the agent in the block now", after.Notice)
+	}
 	for _, c := range cmds {
 		if _, is := c.(model.HandOffAgent); is {
 			t.Errorf("cmds %#v hold a hand-off for an agent already gone", cmds)

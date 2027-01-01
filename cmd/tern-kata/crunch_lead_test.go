@@ -153,10 +153,10 @@ func TestCrunchLeadPrintsARefusalAsAFailureAndTheStateAsJSON(t *testing.T) {
 	if err == nil || exitStatus(err) != 1 || err.Error() != "aa11 is not under Start." || out != "" {
 		t.Errorf("printed %q, error %v", out, err)
 	}
-	answered := model.CrunchLeadAnswered{Text: "words", Run: model.CrunchRun{IssueRef: "demo#r1"}, Plan: model.CrunchPlan{Done: true}}
+	answered := model.CrunchLeadAnswered{Text: "words", Run: model.CrunchRun{IssueRef: "demo#r1"}, Plan: model.CrunchPlan{Done: true, Message: "cleared"}}
 	for _, verb := range []string{"state", "next"} {
 		_, out, err := runLead(t, crunchLeadEnv, "", answered, verb, "--json")
-		if err != nil || !strings.HasPrefix(out, `{"run":{`) || !strings.Contains(out, `"issue_ref":"demo#r1"`) || !strings.Contains(out, `"done":true`) || strings.Contains(out, "words") {
+		if err != nil || !strings.HasPrefix(out, `{"run":{`) || !strings.Contains(out, `"issue_ref":"demo#r1"`) || !strings.Contains(out, `"done":true`) || !strings.Contains(out, `"message":"cleared"`) || strings.Contains(out, "words") {
 			t.Errorf("%s: printed %q, %v", verb, out, err)
 		}
 	}

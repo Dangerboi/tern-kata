@@ -199,7 +199,8 @@ type StopAgent struct {
 func (StopAgent) cmd() {}
 
 // AgentStopped answers StopAgent. Agents is agents.json after the entry went; Err carries Tern's words for a close that failed, and
-// then the entry stays. Gone says the entry was already gone from agents.json, so nothing was stopped.
+// then the entry stays. Gone says the entry was already gone from agents.json, so nothing was stopped; PromptFile then echoes the
+// command's, for its block may hold another agent by now.
 type AgentStopped struct {
 	// Connection is the connection the stop was asked on: an answer from an older one builds no hand-off (the Gateway kept it).
 	Connection int
@@ -208,6 +209,7 @@ type AgentStopped struct {
 	Block       string
 	Agents      []AgentEntry
 	Gone        bool
+	PromptFile  string
 	Err         error
 }
 
@@ -273,7 +275,7 @@ func agentStopped(m Model, msg AgentStopped) (Model, []Cmd) {
 	}
 	var entry *AgentEntry
 	for i, e := range m.AgentMapping {
-		if e.Block == msg.Block {
+		if e.Block == msg.Block && (msg.PromptFile == "" || e.PromptFile == msg.PromptFile) {
 			entry = &m.AgentMapping[i]
 		}
 	}
@@ -292,7 +294,11 @@ func agentStopped(m Model, msg AgentStopped) (Model, []Cmd) {
 	m = m.noteGoneAgents(msg.Agents)
 	m = m.remap(msg.Agents)
 	m.Agents = m.Agents.trimmed(m.agentMapped)
-	m = m.say("Stopped " + stopped + ".")
+	if msg.Gone {
+		m = m.say("Nothing was stopped: " + stopped + " was already gone.")
+	} else {
+		m = m.say("Stopped " + stopped + ".")
+	}
 	var worktree []Cmd
 	if entry != nil {
 		m, worktree = askIssueWorktreeAfter(m, entry.IssueUID, "")

@@ -20,8 +20,8 @@ import (
 
 // AgentPidSuffix names, beside the prompt file, the runs of the agent's line that may still live, one line each: the pid, the
 // time that process started and the block. Pid 0 is a run whose process is not known: it lives until Tern says its block
-// exited or is gone. An entry with no line stands for one in the entry's block, when the agent was run before (AgentRunSuffix
-// is there) or this run is in another block.
+// exited or is gone, and always for a run in that same block. An entry with no line stands for one in the entry's block, when the
+// agent was run before (AgentRunSuffix is there) or this run is in another block.
 const AgentPidSuffix = ".pid"
 
 // agentMoveTimeout bounds what a run of an agent's line asks of Tern, and then what it tells the daemon, before the program starts.
@@ -32,7 +32,8 @@ var ErrCoordinatorStays = errors.New("a Team's coordinator does not move")
 
 // MoveAgent is `tern-kata agent` starting, in block, the program of the agent whose prompt file is prompt. It records this
 // process as one that runs the agent (the Unix wrapper execs the program, elsewhere it waits for it). An entry of another block
-// follows when no run of the line lives; else it stays and runsIn is the block the agent runs in. A block has one entry, as
+// follows when no run of the line lives; else it stays and runsIn is the block the agent runs in. It also stays in the shell it
+// moved to, while that is open, when the block it was started in runs it again, as Tern does after a restart. A block has one entry, as
 // after a start: another agent's goes, with its files and record, when no run of its line lives, else the entry stays and
 // heldBy names its Issue. A Team's coordinator is not moved (ErrCoordinatorStays, runsIn its block): its children write to the
 // address it started with. workspace is where the daemon is reached from.
@@ -100,6 +101,10 @@ func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string) (
 		if slices.ContainsFunc(teams, func(t model.Team) bool { return t.CoordinatorBlock == from && t.ParentUID == ours.IssueUID }) {
 			claim.runsIn = from
 			return claim, ErrCoordinatorStays
+		}
+		// After a restart no run lives, and the two blocks start at once: the shell is where the person went on.
+		if runsIn == "" && ours.MovedFrom == block && g.mayRunIn(ctx, from) {
+			runsIn = from
 		}
 		if claim.runsIn = runsIn; runsIn != "" {
 			return claim, nil
@@ -172,9 +177,9 @@ func moveEntry(e *model.AgentEntry, block string) {
 }
 
 // liveRuns is the lines of recorded whose run may still live, and the block of the first, for the agent whose entry is in
-// block from; here is the block of the run that asks, own says it is a run of that agent. A suspended process lives; a pid that now belongs to a process started at
-// another time was reused. A run whose process is not known lives while Tern lists its block and not as exited, and while
-// Tern cannot say.
+// block from; here is the block of the run that asks, own says it is a run of that agent. A suspended process lives; a pid that
+// now belongs to a process started at another time was reused. A run whose process is not known lives in the block here, while
+// Tern lists its block and not as exited, and while Tern cannot say.
 func (g *Gateway) liveRuns(ctx context.Context, prompt string, recorded []byte, from, here string, own bool) (lines []byte, runsIn string) {
 	var pid int
 	var started uint64
@@ -196,14 +201,19 @@ func (g *Gateway) liveRuns(ctx context.Context, prompt string, recorded []byte, 
 			now, running := worker.ProcessStarted(pid)
 			lives = running && (started == 0 || now == 0 || now == started)
 		case !lives:
-			listed, _, err := g.blockListing(ctx, true)
-			lives = err != nil || len(listed.live) == 0 || listed.live[in] && !listed.exited[in]
+			lives = g.mayRunIn(ctx, in)
 		}
 		if lives {
 			lines, runsIn = append(lines, line...), cmp.Or(runsIn, in)
 		}
 	}
 	return lines, runsIn
+}
+
+// mayRunIn says whether block may still run a program: Tern lists it and not as exited, or cannot say.
+func (g *Gateway) mayRunIn(ctx context.Context, block string) bool {
+	listed, _, err := g.blockListing(ctx, true)
+	return err != nil || len(listed.live) == 0 || listed.live[block] && !listed.exited[block]
 }
 
 // recordRun writes lines, the runs that may still live, and this process.
@@ -219,8 +229,9 @@ func recordRun(record *os.File, lines []byte, block string) error {
 
 // followAgent points what else names the moved agent's old block at its new one: the Crunch run it leads or works for, the
 // Team that started it, and its Agent record, by which other hosts reach it. The record is published first, within its own time
-// limit; then the old record and what the replaced agents leave are removed, their worktrees left for the Agent card. What
-// could not be written or told, or kept for later, is returned.
+// limit; then the old record and what the replaced agents leave are removed, with what their addresses hold, except for an agent
+// of the same Issue, whose unread message stays there. Worktrees are left for the Agent card. What could not be written or
+// removed is returned.
 func (g *Gateway) followAgent(ctx context.Context, workspace, state string, claim agentClaim) error {
 	e := claim.entry
 	var err error
