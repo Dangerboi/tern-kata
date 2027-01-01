@@ -279,10 +279,7 @@ func TestACrunchRunFollowsItsLeadIntoAnotherShell(t *testing.T) {
 			if r = h.record(); r.State != model.CrunchRunning {
 				t.Errorf("the run is %s (%s)", r.State, r.PauseNote)
 			}
-			if !pausedFirst {
-				return
-			}
-			// The resumed lead sits idle: it is told again, and its silence counts from there.
+			// The lead sits idle in its new shell: it is told again, and its silence counts from there.
 			h.idle()
 			h.drive(h.gateway)
 			if r = h.record(); !strings.Contains(h.message(r), "crunch-lead next") || r.ToldAt == nil || r.LeadWait != nil {
@@ -297,20 +294,25 @@ func TestABlockHoldsOneAgentsEntry(t *testing.T) {
 	for name, c := range map[string]struct {
 		from  string // the block of the agent's own entry; "44" is a run again in its block
 		alive bool   // the other agent's process runs
+		// unknown: nothing says which process it is
+		unknown bool
 	}{
 		"moving where an agent is gone":                 {from: "31"},
 		"moving where an agent still runs":              {from: "31", alive: true},
 		"run again where an agent took its block":       {from: "44", alive: true},
 		"run again where an agent that took it is gone": {from: "44"},
+		"moving where one of an older tern-kata is":     {from: "31", alive: true, unknown: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, dirs := agentGateway(t)
 			other := mapped(t, dirs.State, model.AgentEntry{Block: "44", IssueRef: "demo#other"})
 			ours := mapped(t, dirs.State, model.AgentEntry{Block: c.from, IssueRef: "demo#ours"})
 			ranLast(t, ours.PromptFile, "31", gonePid(t), 1)
-			if c.alive {
+			switch {
+			case c.unknown:
+			case c.alive:
 				ranLast(t, other.PromptFile, "44", os.Getpid(), now)
-			} else {
+			default:
 				ranLast(t, other.PromptFile, "44", gonePid(t), 1)
 			}
 			runsIn, heldBy, err := g.MoveAgent(t.Context(), "", ours.PromptFile, "44")
@@ -606,35 +608,6 @@ func TestAFirstRunKeepsNoUnknownRun(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix); !strings.HasPrefix(string(raw), fmt.Sprintf("%d ", os.Getpid())) {
 		t.Errorf("recorded %q", raw)
-	}
-}
-
-// The replaced agent of the same Issue had another address: what is left there goes, the record is the new agent's.
-func TestAReplacedAgentsOtherAddressIsCleared(t *testing.T) {
-	f := newRecordFixture(t, "")
-	first := f.start(t, model.AgentSplit).Entry
-	other := mapped(t, f.state, model.AgentEntry{Block: "44", IssueUID: f.uid, ProjectID: f.project.ID, Address: "dana/codex-44", Actor: "dana"})
-	sent := as[model.AgentMessageSent](t, run(t, f.gateway, model.SendAgentMessage{Workspace: f.work, ProjectID: f.project.ID, UID: f.uid, Actor: "dana", Address: other.Address, Message: "unread"}))
-	if sent.Err != nil {
-		t.Fatal(sent.Err)
-	}
-	left := func() bool {
-		_, held := issueFixture{kata: f.kata}.issue(t, f.uid).Metadata[model.NotificationKey(other.Address)]
-		return held
-	}
-	if !left() {
-		t.Fatal("no message to clear")
-	}
-	ranLast(t, other.PromptFile, "44", gonePid(t), 1)
-	ranLast(t, first.PromptFile, "31", gonePid(t), 1)
-	if _, _, err := f.gateway.MoveAgent(t.Context(), f.work, first.PromptFile, "44"); err != nil {
-		t.Fatal(err)
-	}
-	if left() {
-		t.Error("the message stayed")
-	}
-	if records := f.records(t); len(records) != 1 || records[0].Address != "dana/omp-44" {
-		t.Errorf("records %+v", records)
 	}
 }
 

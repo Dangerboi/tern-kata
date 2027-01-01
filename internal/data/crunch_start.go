@@ -367,9 +367,11 @@ func runAgain(r *model.CrunchRun, now time.Time) error {
 	if err := r.Resume(); err != nil {
 		return err
 	}
-	r.Nudged, r.NudgedAt, r.LeadSeen = "", nil, &now
+	tellAnew(r, now)
 	return nil
 }
+
+func tellAnew(r *model.CrunchRun, now time.Time) { r.Nudged, r.NudgedAt, r.LeadSeen = "", nil, &now }
 
 // resumeCrunch runs a paused run again. It does not look whether an outage or a provider error that paused it is over: the next
 // call that fails says so again.

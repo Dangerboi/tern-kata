@@ -660,6 +660,16 @@ func (r *CrunchRun) forgetUnheard() {
 	r.ToldAt, r.UnsentSince, r.UnsentWhy, r.Unheard = nil, nil, "", ""
 }
 
+// LeadRunsAgain records that the lead's program was started again elsewhere: what it was told or waited for before is void, and a
+// run paused because it was gone goes on.
+func (r *CrunchRun) LeadRunsAgain() {
+	if r.State == CrunchPaused && r.Pause == CrunchPauseLeadGone {
+		_ = r.Resume()
+	}
+	r.forgetUnheard()
+	r.LeadWait = nil
+}
+
 const (
 	// CrunchWaitFresh is how long one report of a wait holds; the lead's program repeats it every minute.
 	CrunchWaitFresh = 3 * time.Minute
