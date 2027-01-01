@@ -631,7 +631,7 @@ func (c *crunchCall) takeMessage() string {
 			if slotErr == nil {
 				from = model.PlainText(strings.TrimSuffix(slot.From+"/"+slot.Teammate, "/"))
 			}
-			line = fmt.Sprintf("Your address still holds a message from %s, and no other message reaches you before it is cleared. Once you have handled it, or when it never reached you, run `kata notify %s --to %s --clear`.\n",
+			line = fmt.Sprintf("Your address still holds a message from %q, and no other message reaches you before it is cleared. Once you have handled it, or when it has still not reached you at your following `next`, run `kata notify %s --to %s --clear`.\n",
 				from, c.run.IssueRef, address)
 			return nil
 		}
@@ -646,9 +646,17 @@ func (c *crunchCall) takeMessage() string {
 }
 
 func (c *crunchCall) next() (string, model.CrunchPlan, error) {
-	var none model.CrunchPlan
 	// Before the plan is made: what the run writes from here on may be about something this plan does not hold.
 	message := c.takeMessage()
+	text, plan, err := c.nextSteps()
+	if err != nil && message != "" {
+		err = fmt.Errorf("%w\n%s", err, strings.TrimSpace(message))
+	}
+	return message + text, plan, err
+}
+
+func (c *crunchCall) nextSteps() (string, model.CrunchPlan, error) {
+	var none model.CrunchPlan
 	if err := c.settle(); err != nil {
 		return "", none, err
 	}
@@ -692,7 +700,6 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		news = append(news, ref+" is prepared again and not counted: the earlier lead had done nothing on it.")
 	}
 	var b strings.Builder
-	b.WriteString(message)
 	for _, line := range news {
 		b.WriteString(line + "\n")
 	}

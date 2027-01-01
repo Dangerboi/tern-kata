@@ -440,7 +440,7 @@ func TestACrunchLeadsNextClearsTheRunsOwnMessageAndNoOther(t *testing.T) {
 		return err
 	})
 	text := h.next()
-	if want := "kata notify " + told.IssueRef + " --to " + told.LeadAddress + " --clear"; !strings.Contains(text, "/omp-9, and no other") || strings.Contains(text, "Done with it.") || !strings.Contains(text, want) {
+	if want := "kata notify " + told.IssueRef + " --to " + told.LeadAddress + " --clear"; !strings.Contains(text, "/omp-9\", and no other") || strings.Contains(text, "Done with it.") || !strings.Contains(text, want) {
 		t.Fatalf("next does not name the report and %q: %s", want, text)
 	}
 	if held := h.message(told); !strings.Contains(held, "Done with it.") {

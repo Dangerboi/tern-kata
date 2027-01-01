@@ -86,10 +86,23 @@ test("a typed line with other commands around the wrapper comes back as the wrap
     same(reopen.command(event({ command = "omp", line = "clear; " .. line .. " @" .. PROMPT, how = "fork" })), line)
 end)
 
+test("a command substitution and a redirection stay whole in a typed line", function()
+    for _, line in {
+        "tern-kata agent --ref=p#1 -- omp --append-system-prompt $(cat /x.md; echo b)",
+        "tern-kata agent --ref=p#1 -- omp --append-system-prompt (cat /x.md)",
+        "tern-kata agent --ref=$(cat ref) -- omp",
+        "tern-kata agent --ref=p#1 -- omp 2>|log",
+    } do
+        same(reopen.command(event({ command = "omp", line = line })), line)
+        same(reopen.command(event({ command = "omp", line = "(cd app; " .. line .. ")" })), line)
+    end
+end)
+
 test("a typed line whose wrapper may not be the chat's, or not reach its daemon, is left to Tern", function()
     local line = "tern-kata agent --ref=p#1 -- omp -e /x.ts"
     for _, typed in {
         "omp; " .. line,
+        line .. "; FOO=1 omp",
         line .. "; tern-kata agent --ref=p#2 -- omp",
         "export KATA_HOME=/x; " .. line,
         "clear; tern-kata agent \\\n --ref=p#1 -- omp",

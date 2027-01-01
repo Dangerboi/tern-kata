@@ -220,6 +220,9 @@ test("a repeated push shows the mount once its toggle can be read", function()
     c:receive(state, "raw", 4, true)
     eq(#f.calls, 0)
     f.api.kv.get = get
+    c:repeated(nil, "raw", 4, true, nil)
+    eq(#f.calls, 0)
+    f.clock.now += 11
     eq(c:repeated(nil, "raw", 4, true, nil), true)
     eq(f.live.worker.name, "pushed")
 end)

@@ -46,24 +46,27 @@ local function escapeOf(shell: string): string?
     return "\\"
 end
 
--- Whether the character at i, outside quotes, ends the command before it in a line a person typed. The `&` of `2>&1` does not, nor
--- does PowerShell's `&` before the program it calls.
+-- Whether the character at i, outside quotes, ends the command before it in a line a person typed. That of a redirection (`2>&1`,
+-- `>|file`) does not, nor does PowerShell's `&` before the program it calls. A `(` is the caller's to judge.
 local function endsCommand(line: string, i: number, escape: string?): boolean
     local c = line:sub(i, i)
-    if c ~= "&" then return c:find("^[;|()\r\n]") ~= nil end
-    if line:sub(i - 1, i - 1) == ">" then return false end
+    if c:find("^[;)\r\n]") ~= nil then return true end
+    if c ~= "&" and c ~= "|" or line:sub(i - 1, i - 1):find("^[<>]") ~= nil then return false end
+    if c == "|" then return true end
     return escape ~= "`" or line:sub(i + 1, i + 1) == "&" or line:sub(i - 1, i - 1) == "&"
 end
 
 -- The words of a command line with where each one starts and ends, and its text with the quotes taken off; nil when a quote
 -- is left open. Quoted runs next to each other (PowerShell's doubled quote) join into one word. In a `typed` line what ends a
--- command stands apart, and a comment is left out.
+-- command stands apart, as does the `(` of a subshell, and a comment is left out. Any other `(...)` is part of its word, with
+-- what it holds: `$(cat x)`, or `(cat x)` in fish.
 local function words(line: string, escape: string?, typed: boolean?): { Word }?
     local out: { Word } = {}
     local n = #line
     local i = 1
     while i <= n do
-        if typed and endsCommand(line, i, escape) then
+        local starts = #out == 0 or out[#out].apart == true
+        if typed and (endsCommand(line, i, escape) or starts and line:sub(i, i) == "(") then
             table.insert(out, { s = i, e = i, text = "", apart = true })
             i += 1
         elseif line:sub(i, i):find("^%s") then
@@ -75,7 +78,12 @@ local function words(line: string, escape: string?, typed: boolean?): { Word }?
             local text = ""
             while i <= n and not line:sub(i, i):find("^%s") and not (typed and endsCommand(line, i, escape)) do
                 local c = line:sub(i, i)
-                if c == "'" then
+                if typed and c == "(" then
+                    local inner = line:match("^%b()", i)
+                    if inner == nil then return nil end
+                    text ..= inner
+                    i += #inner
+                elseif c == "'" then
                     local close = line:find("'", i + 1, true)
                     if close == nil then return nil end
                     text ..= line:sub(i + 1, close - 1)
@@ -141,8 +149,12 @@ local function wrapperCommand(line: string, escape: string?): string?
                 -- Tern takes no command with a control character, such as a line continued on the next one.
                 if found ~= nil or text:find("%c") ~= nil then return nil end
                 found = text
-            elseif baseName(command[1].text) == "omp" or text:find("KATA_", 1, true) ~= nil then
+            elseif text:find("KATA_", 1, true) ~= nil then
                 return nil
+            else
+                for _, other in command do
+                    if baseName(other.text) == "omp" then return nil end
+                end
             end
             command = {}
         end
