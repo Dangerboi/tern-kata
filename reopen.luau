@@ -12,7 +12,8 @@ local promptfile = require("./promptfile")
 
 local M = {}
 
-type Word = { s: number, e: number, text: string }
+-- `bare` is what of the word stands outside quotes and is not escaped: what the shell may read as its own syntax.
+type Word = { s: number, e: number, text: string, bare: string }
 
 -- The flags a fork's line loses. A fork runs in a block of its own, so the Agent address the wrapper builds from TERN_PANE is
 -- the fork's own and the address flags stay; `--coordinating` goes, so a team keeps one coordinator, and `--crunch` goes, so a
@@ -56,7 +57,7 @@ local function words(line: string, escape: string?): { Word }?
             i += 1
         else
             local start = i
-            local text = ""
+            local text, bare = "", ""
             while i <= n and not line:sub(i, i):find("^%s") do
                 local c = line:sub(i, i)
                 if c == "'" then
@@ -83,10 +84,11 @@ local function words(line: string, escape: string?): { Word }?
                     i += 2
                 else
                     text ..= c
+                    bare ..= c
                     i += 1
                 end
             end
-            table.insert(out, { s = start, e = i - 1, text = text })
+            table.insert(out, { s = start, e = i - 1, text = text, bare = bare })
         end
     end
     return out
@@ -180,21 +182,22 @@ local BEFORE: { [string]: boolean } = { cd = true, clear = true, cls = true }
 -- A line typed at a shell from the wrapper on. One that starts with the wrapper stays whole. One with a `cd` or `clear` before it
 -- loses those, if nothing but the wrapper's own words follows. Nil for any other: Tern then resumes the chat as a plain `omp`, which
 -- is better than a line cut wrongly, whose chat is lost.
-local function fromWrapper(line: string, escape: string?): string?
+local function fromWrapper(line: string, shell: string): string?
+    local escape = escapeOf(shell)
     local ws = words(line, escape)
     if ws == nil then return nil end
     if wrapperWords(ws) ~= nil then return line end
     if line:find("%c") ~= nil then return nil end
+    -- fish escapes `\'` inside single quotes, which `words` does not know.
+    if baseName(shell) == "fish" and line:find("'", 1, true) ~= nil and line:find("\\", 1, true) ~= nil then return nil end
     local command: { Word } = {}
     for _, word in ws do
-        local bare = line:sub(word.s, word.e)
-        if escape ~= nil then bare = bare:gsub((if escape == "\\" then "\\" else "`") .. ".", "") end
-        bare = bare:gsub("'[^']*'", ""):gsub('"[^"]*"', "")
-        local ends = bare == "&&" or bare:sub(-1) == ";"
+        local bare = word.bare
+        local ends = bare == "&&" or bare:sub(-1) == ";" and line:sub(word.e, word.e) == ";"
         if ends then bare = bare:sub(1, if bare == "&&" then 0 else -2) end
         -- PowerShell calls a quoted path with `&`.
         local calls = bare == "&" and escape == "`" and #command == 0
-        if bare:find("[;|&()<>`'\"]") ~= nil and not calls or bare:sub(1, 1) == "#" then return nil end
+        if bare:find("[;|&()<>`]") ~= nil and not calls or bare:sub(1, 1) == "#" then return nil end
         table.insert(command, word)
         if ends then
             if not BEFORE[(command[1].text:gsub(";$", ""))] then return nil end
@@ -213,7 +216,7 @@ function M.command(ev: any): string?
         local fork = ev.how == "fork"
         local forkedFrom: string? = nil
         if fork then forkedFrom = blockText(ev.pane) end
-        local typed = if type(ev.line) == "string" then fromWrapper(ev.line, escapeOf(ev.shell)) else nil
+        local typed = if type(ev.line) == "string" then fromWrapper(ev.line, ev.shell) else nil
         for _, source in { ev.command, typed or false } do
             if type(source) == "string" then
                 local line = rewrite(source, ev.shell, fork, forkedFrom)

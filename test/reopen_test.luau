@@ -96,6 +96,9 @@ test("a typed line with anything else around the wrapper is left to Tern, which 
         "cd app || . ./env; " .. line,
         "cd app\nexport KATA_HOME=/x; " .. line,
         "cd 'x\\';omp;'y'; " .. line,
+        "cd 'x\\';omp;'y\\' && " .. line,
+        "cd \"Tom's app\";\"./Tom's setup.sh\" && " .. line,
+        "cd app && " .. line .. " \"it's\";echo\"it's\"",
         "cd app && && " .. line,
         "clear; tern-kata agent \\\n --ref=p#1 -- omp",
         "cd app",
@@ -103,6 +106,14 @@ test("a typed line with anything else around the wrapper is left to Tern, which 
     } do
         same(reopen.command(event({ command = "omp", line = typed })), nil)
     end
+end)
+
+test("quotes and apostrophes in a folder's name do not hide the wrapper, and fish's own escape is left to Tern", function()
+    local line = "tern-kata agent '--ref=p#1' -- omp"
+    for _, before in { "cd \"Tom's app\" && ", "cd 'C:\\code\\' && ", "cd \"$(git rev-parse --show-toplevel)\" && " } do
+        same(reopen.command(event({ command = "omp", line = before .. line })), line)
+    end
+    same(reopen.command(event({ command = "omp", line = "cd 'a\\'b'; omp; cd c\\'d && " .. line, shell = "/usr/bin/fish" })), nil)
 end)
 
 test("a typed line that starts with the wrapper is never cut", function()

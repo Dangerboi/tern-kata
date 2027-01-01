@@ -32,7 +32,8 @@ var ErrCoordinatorStays = errors.New("a Team's coordinator does not move")
 
 // MoveAgent is `tern-kata agent` starting, in block, the program of the agent whose prompt file is prompt. It records this
 // process as one that runs the agent (the Unix wrapper execs the program, elsewhere it waits for it). An entry of another block
-// follows when no run of the line lives; else it stays and runsIn is the block the agent runs in. A block has one entry, as
+// follows when no run of the line lives; else it stays and runsIn is the block the agent runs in. It also stays in the shell it
+// moved to, while that is open, when the block it was started in runs it again, as Tern does after a restart. A block has one entry, as
 // after a start: another agent's goes, with its files and record, when no run of its line lives, else the entry stays and
 // heldBy names its Issue. A Team's coordinator is not moved (ErrCoordinatorStays, runsIn its block): its children write to the
 // address it started with. workspace is where the daemon is reached from.
@@ -100,6 +101,10 @@ func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string) (
 		if slices.ContainsFunc(teams, func(t model.Team) bool { return t.CoordinatorBlock == from && t.ParentUID == ours.IssueUID }) {
 			claim.runsIn = from
 			return claim, ErrCoordinatorStays
+		}
+		// After a restart no run lives, and the two blocks start at once: the shell is where the person went on.
+		if runsIn == "" && ours.MovedFrom == block && g.mayRunIn(ctx, from) {
+			runsIn = from
 		}
 		if claim.runsIn = runsIn; runsIn != "" {
 			return claim, nil
@@ -196,14 +201,19 @@ func (g *Gateway) liveRuns(ctx context.Context, prompt string, recorded []byte, 
 			now, running := worker.ProcessStarted(pid)
 			lives = running && (started == 0 || now == 0 || now == started)
 		case !lives:
-			listed, _, err := g.blockListing(ctx, true)
-			lives = err != nil || len(listed.live) == 0 || listed.live[in] && !listed.exited[in]
+			lives = g.mayRunIn(ctx, in)
 		}
 		if lives {
 			lines, runsIn = append(lines, line...), cmp.Or(runsIn, in)
 		}
 	}
 	return lines, runsIn
+}
+
+// mayRunIn says whether block may still run a program: Tern lists it and not as exited, or cannot say.
+func (g *Gateway) mayRunIn(ctx context.Context, block string) bool {
+	listed, _, err := g.blockListing(ctx, true)
+	return err != nil || len(listed.live) == 0 || listed.live[block] && !listed.exited[block]
 }
 
 // recordRun writes lines, the runs that may still live, and this process.

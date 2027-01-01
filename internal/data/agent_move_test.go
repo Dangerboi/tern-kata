@@ -67,8 +67,11 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 	f := newRecordFixture(t, "")
 	e := f.start(t, model.AgentBackground).Entry
 	// The start block's program has exited and the block stays open.
+	shell55 := `,{"id":55}`
 	ternScript(f.gateway, map[string]func() ([]byte, error){
-		"ls":    ternOut(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":7},{"id":31,"exited":1},{"id":44},{"id":55}]}]}]}`),
+		"ls": func() ([]byte, error) {
+			return []byte(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":7},{"id":31,"exited":1},{"id":44}` + shell55 + `]}]}]}`), nil
+		},
 		"close": ternOut(""),
 	})
 	move := func(block string) {
@@ -95,6 +98,15 @@ func TestAnAgentsEntryFollowsItsRunIntoAnotherShell(t *testing.T) {
 		t.Fatalf("closed %+v", closed)
 	}
 	move("55")
+	// Tern runs the line again in the start block after a restart: the agent stays in its shell while that is open.
+	ranLast(t, e.PromptFile, "55", gonePid(t), 1)
+	if runsIn, _, err := f.gateway.MoveAgent(t.Context(), f.work, e.PromptFile, "31"); runsIn != "55" || err != nil {
+		t.Fatalf("the start block's copy runs in %q, %v", runsIn, err)
+	}
+	if got := entryOf(t, f.state, e.PromptFile); got.Block != "55" || got.Address != "dana/omp-55" {
+		t.Fatalf("taken from its shell: %+v", got)
+	}
+	shell55 = ""
 	move("31")
 	if got := entryOf(t, f.state, e.PromptFile); got.Block != "31" || got.Address != "dana/omp-31" || got.MovedFrom != "" {
 		t.Fatalf("moved back %+v", got)
