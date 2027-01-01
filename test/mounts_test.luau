@@ -27,10 +27,12 @@ type Fake = {
     specs: { [string]: any },
     later: { (cx: any) -> () },
     pushed: { string },
+    -- The call each `redraw` followed.
+    redraws: { string },
 }
 
 local function fake(): Fake
-    local f: Fake = { calls = {}, live = {}, kv = {}, timers = {}, clock = { now = 1000 }, logs = {}, failMount = false, failIds = {}, specs = {}, later = {}, pushed = {}, api = nil :: any }
+    local f: Fake = { calls = {}, live = {}, kv = {}, timers = {}, clock = { now = 1000 }, logs = {}, failMount = false, failIds = {}, specs = {}, later = {}, pushed = {}, redraws = {}, api = nil :: any }
     f.api = {
         mount = function(id: string, spec: any)
             if f.failMount or f.failIds[id] then error("no mounts here") end
@@ -60,6 +62,7 @@ local function fake(): Fake
         end,
         log = function(text: string) table.insert(f.logs, text) end,
         later = function(run: (cx: any) -> ()) table.insert(f.later, run) end,
+        redraw = function() table.insert(f.redraws, f.calls[#f.calls]) end,
         read_push = function(_c: mounts.Controller, pane: number, url: string, _cx: any, _mayDecode: boolean): string
             table.insert(f.pushed, pane .. ":" .. url)
             return "decoded"
@@ -165,6 +168,24 @@ test("start remounts what a reload dropped, from the toggle and the copy of the 
     eq(f.live.worker.name, "kept")
     c:start()
     eq(f.calls[#f.calls], "update worker")
+end)
+
+-- Tern (seen in 1.0.8) shows a widget bar with nothing else in it only when the tab bar is next drawn, which mounting does not do.
+test("a mount new in the widget bar or gone from it asks Tern to draw, an update and a mount elsewhere do not", function()
+    local f = fake()
+    f.kv["mounts.worker"] = true
+    f.kv[snapshot.KV_KEY] = { v = 1, worker = { executor = "kept", pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } }
+    local c = mounts.new(f.api)
+    local panel = widget()
+    panel.id, panel.slot = "panel", "sidebar.panel"
+    c:define(widget())
+    c:define(panel)
+    f.kv["mounts.worker"] = true
+    c:start()
+    c:start()
+    eq(table.concat(f.redraws, "|"), "mount worker statusbar.widget worker")
+    c:toggle("worker")
+    eq(#f.redraws, 2)
 end)
 
 test("start with a toggle on and no snapshot anywhere mounts nothing", function()

@@ -37,6 +37,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A `kata` command that never answers is given up after 30 seconds, so it no longer holds back the agent's later messages and notices.
 - An agent that exited and is run again in its block can be found from other machines at once, not only after the Pane restarts or switches daemons.
 
+#### Worker widget
+
+- The worker widget shows again right after a plugin reload when nothing else is in the widget bar, not only at your next click (seen with Tern 1.0.8).
+
 ## [0.28.1] - 2026-12-28
 
 ### Fixed
