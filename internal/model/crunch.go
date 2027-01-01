@@ -559,6 +559,8 @@ type CrunchLeft struct {
 
 // CrunchPlan is what the run can do now, from its record and the Issues in Kata (PlanCrunch).
 type CrunchPlan struct {
+	// Message is what `crunch-lead next` says of the message the lead's address held.
+	Message string `json:"message,omitempty"`
 	// Prepare are Issues in run order that have no design yet; Start those that may start now, side by side.
 	Prepare []CrunchCandidate `json:"prepare,omitempty"`
 	Start   []CrunchCandidate `json:"start,omitempty"`

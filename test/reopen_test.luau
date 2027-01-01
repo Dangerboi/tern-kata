@@ -62,64 +62,47 @@ test("anything else is left alone", function()
     same(reopen.command(event({ command = "my-tern-kata agent --ref=p#1 -- omp @" .. PROMPT })), nil)
 end)
 
-test("a typed line with other commands around the wrapper comes back as the wrapper's alone", function()
-    local line = "tern-kata agent --ref=p#1 -- omp -e /x.ts"
-    local named = "tern-kata agent --prompt-file=" .. PROMPT .. " --ref=p#1 -- omp -e /x.ts"
-    for _, typed in {
-        "clear; " .. line,
-        "cd app && " .. line,
-        "cd app && clear; " .. line .. "; echo done",
-        line .. " && echo done",
-        "cd app&&" .. line .. ";echo done",
-        "(cd app && " .. line .. ")",
-        "clear; " .. line .. " # the second try",
-        "clear; " .. line .. " &",
-        line .. " | tee log",
-        "cd app\n" .. line,
-    } do
-        same(reopen.command(event({ command = "omp", line = typed })), line)
+test("a typed line that goes to a folder or clears the screen first comes back as the wrapper's alone", function()
+    local line = "tern-kata agent '--ref=p#1' -- omp --append-system-prompt 'a; b && c' -e /x.ts"
+    for _, before in { "clear; ", "cd app && ", "cd '/a b' ; clear && " } do
+        same(reopen.command(event({ command = "omp", line = before .. line })), line)
+        same(reopen.command(event({ command = "omp", line = before .. "tern-kata agent --ref=p#1 -- omp @" .. PROMPT })),
+            "tern-kata agent --prompt-file=" .. PROMPT .. " --ref=p#1 -- omp")
+        same(reopen.command(event({ command = "omp", line = before .. "tern-kata agent --ref=p#1 -- omp @" .. PROMPT, how = "fork" })),
+            "tern-kata agent --ref=p#1 -- omp")
     end
-    same(reopen.command(event({ command = "omp", line = "clear; " .. line .. " @" .. PROMPT .. "; echo done" })), named)
     same(reopen.command(event({ command = "omp", line = "clear; & 'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp", shell = "pwsh.exe" })),
         "& 'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp")
-    same(reopen.command(event({ command = "omp", line = "clear; " .. line .. " 2>&1" })), line .. " 2>&1")
-    same(reopen.command(event({ command = "omp", line = "clear; " .. line .. " @" .. PROMPT, how = "fork" })), line)
 end)
 
-test("a command substitution and a redirection stay whole in a typed line", function()
-    for _, line in {
-        "tern-kata agent --ref=p#1 -- omp --append-system-prompt $(cat /x.md; echo b)",
-        "tern-kata agent --ref=p#1 -- omp --append-system-prompt (cat /x.md)",
-        "tern-kata agent --ref=$(cat ref) -- omp",
-        "tern-kata agent --ref=p#1 -- omp 2>|log",
-    } do
-        same(reopen.command(event({ command = "omp", line = line })), line)
-        same(reopen.command(event({ command = "omp", line = "(cd app; " .. line .. ")" })), line)
-    end
-end)
-
-test("a typed line whose wrapper may not be the chat's, or not reach its daemon, is left to Tern", function()
+test("a typed line with anything else around the wrapper is left to Tern, which resumes the chat", function()
     local line = "tern-kata agent --ref=p#1 -- omp -e /x.ts"
     for _, typed in {
         "omp; " .. line,
-        line .. "; FOO=1 omp",
-        line .. "; tern-kata agent --ref=p#2 -- omp",
         "export KATA_HOME=/x; " .. line,
+        ". ./env && " .. line,
+        "(cd app && " .. line .. ")",
+        "cd app && " .. line .. "; omp",
+        "cd app && " .. line .. ";echo done",
+        "cd app && " .. line .. " # again",
+        "cd app && " .. line .. " &",
+        "cd app && " .. line .. " | tee log",
+        "cd app && " .. line .. " `cat x | head`",
+        "cd app && " .. line .. " $(cat x)",
+        "cd $(a; b) && " .. line,
         "clear; tern-kata agent \\\n --ref=p#1 -- omp",
-        "echo ok # " .. line,
+        "cd app",
+        "cd app &&",
     } do
         same(reopen.command(event({ command = "omp", line = typed })), nil)
     end
 end)
 
-test("a separator inside quotes or escaped does not cut the line", function()
-    for _, line in {
-        "tern-kata agent --ref=p#1 -- omp --append-system-prompt 'a; b && c' -e /x.ts",
-        "tern-kata agent --ref=p#1 -- omp --append-system-prompt a\\; -e /x.ts",
-    } do
+test("a typed line that starts with the wrapper is never cut", function()
+    for _, rest in { " $(cat x; echo y)", " `cat x | head`", " 2>&1", " &>log", " 'a; b'" } do
+        local line = "tern-kata agent --ref=p#1 -- omp" .. rest
         same(reopen.command(event({ command = "omp", line = line })), line)
     end
-    same(reopen.command(event({ command = "omp", line = "echo 'tern-kata agent -- omp'; omp" })), nil)
 end)
 
 test("a malformed event does not raise", function()

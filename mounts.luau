@@ -397,7 +397,12 @@ local function load(self: Controller)
     if self._loaded or self._api.now() < self._retry_at then return end
     local ok, stored = pcall(self._api.kv.get, snapshot.KV_KEY)
     self._loaded = ok
-    if not ok then readFailed(self) end
+    if not ok then
+        readFailed(self)
+    elseif self._retry_at > 0 then
+        -- The mounts were drawn without it.
+        self._unread = true
+    end
     local snap = if ok then snapshot.read(stored) else nil
     if snap == nil then return end
     -- The copy is this machine's own host's: the host half writes it on the machine it runs on.
@@ -419,6 +424,7 @@ function Controller.focus(self: Controller, folder: string?, pane: number?, own:
     local before = shownHost(self)
     local view = self._view
     self._view = { folder = folder, pane = pane, own = own, machine = machine }
+    if redrawDue(self) then return self:refresh() end
     if view.folder == folder and before == shownHost(self) then return end
     for _, def in self._defs do
         if def.follows_focus and not def.on_demand then refreshOne(self, def) end

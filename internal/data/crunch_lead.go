@@ -649,9 +649,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 	// Before the plan is made: what the run writes from here on may be about something this plan does not hold.
 	message := c.takeMessage()
 	text, plan, err := c.nextSteps()
-	if err != nil && message != "" {
-		err = fmt.Errorf("%w\n%s", err, strings.TrimSpace(message))
-	}
+	plan.Message = strings.TrimSpace(message)
 	return message + text, plan, err
 }
 
