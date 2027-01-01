@@ -124,6 +124,10 @@ export type Controller = {
     _failed: { [string]: boolean },
     -- Each toggle as last read, for a read that fails.
     _toggled: { [string]: boolean },
+    -- A toggle could not be read since the mounts were last drawn: the next push draws them again, a repeated one too.
+    _unread: boolean,
+    -- No earlier than this is the stored snapshot read again after a failed read, which can hold up the window for a second.
+    _load_after: number,
     -- The number of each mount's live (or last) instance; a `closed` or an event of an earlier one is ignored.
     _instance: { [string]: number },
     _pushes: pushqueue.Queue,
@@ -135,7 +139,7 @@ Controller.__index = Controller
 function M.new(api: Api): Controller
     local self: Controller = setmetatable({
         _api = api, _defs = {}, _by_id = {}, _states = {}, _raws = {}, _pane_host = {}, _pane_machine = {}, _pane_seq = {}, _seq = 0, _own_host = nil, _view = { folder = nil, pane = nil, own = nil, machine = nil },
-        _loaded = false, _mounted = {}, _timers = {}, _failed = {}, _toggled = {}, _instance = {}, _pushes = nil :: any,
+        _loaded = false, _mounted = {}, _timers = {}, _failed = {}, _toggled = {}, _unread = false, _load_after = 0, _instance = {}, _pushes = nil :: any,
     }, Controller) :: any
     -- The state pushes the link route receives wait here for a timer to read them; forget drops a closed pane's.
     self._pushes = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean): string
@@ -155,7 +159,7 @@ function Controller.enabled(self: Controller, id: string): boolean
     if def.toggle == nil then return true end
     -- Tern raises when the store cannot be read, or not within a second.
     local ok, value = pcall(self._api.kv.get, def.toggle)
-    if ok then self._toggled[id] = value == true end
+    if ok then self._toggled[id] = value == true else self._unread = true end
     return self._toggled[id] == true
 end
 
@@ -192,6 +196,7 @@ end
 local function refuse(self: Controller, def: Def, why: string)
     if def.toggle == nil then return tell(self, def, "", why) end
     pcall(self._api.kv.set, def.toggle, nil)
+    self._toggled[def.id] = false
     tell(self, def, ", so it is off until you turn it on again", why)
 end
 
@@ -368,6 +373,7 @@ local function refreshOne(self: Controller, def: Def)
 end
 
 function Controller.refresh(self: Controller)
+    self._unread = false
     for _, def in self._defs do
         if not def.on_demand then refreshOne(self, def) end
     end
@@ -375,9 +381,10 @@ end
 
 -- The copy of the snapshot in `tern.kv`, read until one read works, so a window has something to show before the first push.
 local function load(self: Controller)
-    if self._loaded then return end
+    if self._loaded or self._api.now() < self._load_after then return end
     local ok, stored = pcall(self._api.kv.get, snapshot.KV_KEY)
     self._loaded = ok
+    if not ok then self._load_after = self._api.now() + 10 end
     local snap = if ok then snapshot.read(stored) else nil
     if snap == nil then return end
     -- The copy is this machine's own host's: the host half writes it on the machine it runs on.
@@ -465,7 +472,7 @@ function Controller.receive(self: Controller, snap: snapshot.Snapshot, raw: stri
     local key = keyOf(host, pane)
     local before = shownHost(self)
     place(self, key, pane, own, machine)
-    if raw ~= nil and raw == self._raws[key] and before == shownHost(self) then return end
+    if raw ~= nil and raw == self._raws[key] and before == shownHost(self) and not self._unread then return end
     if raw ~= nil then self._raws[key] = raw end
     self._states[key] = snap
     self:refresh()
@@ -479,7 +486,7 @@ function Controller.repeated(self: Controller, host: string?, raw: string, pane:
     if self._raws[key] ~= raw then return false end
     local before = shownHost(self)
     place(self, key, pane, own, machine)
-    if before ~= shownHost(self) then self:refresh() end
+    if before ~= shownHost(self) or self._unread then self:refresh() end
     return true
 end
 

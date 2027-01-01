@@ -611,8 +611,9 @@ func (c *crunchCall) checkDesigns() ([]string, error) {
 }
 
 // takeMessage clears the run's own message from the lead's address: left there, it keeps an agent's report and the run's next
-// message out. Anyone else's message stays. The line returned tells the lead which it was, "" when the address holds none. A
-// message that cannot be read or cleared now is left for the lead's following `next`.
+// message out. Anyone else's message stays. The line returned tells the lead which it was, "" when the address holds none. It
+// names another sender without the text: what of it reaches the lead is for the lead's program to decide. A message that cannot be
+// read from Kata or cleared now is left for the lead's following `next`.
 func (c *crunchCall) takeMessage() string {
 	address := c.run.LeadAddress
 	if address == "" {
@@ -624,16 +625,17 @@ func (c *crunchCall) takeMessage() string {
 		if err != nil || !held {
 			return err
 		}
-		slot, err := model.ReadNotificationSlot(key, raw)
-		if err != nil {
-			return err
-		}
-		shown := heldMessage(model.AgentMessageSent{}, key, raw)
-		if !crunchOwnMessage(c.run, slot.Message) {
-			line = fmt.Sprintf("Your address still holds a message from %s: %q. No other message reaches you before you clear it. Once you have handled it: `kata notify %s --to %s --clear`\n",
-				shown.UnreadFrom, shown.Unread, c.run.IssueRef, address)
+		slot, slotErr := model.ReadNotificationSlot(key, raw)
+		if slotErr != nil || slot.Teammate != "" || !crunchOwnMessage(c.run, slot.Message) {
+			from := "somebody"
+			if slotErr == nil {
+				from = model.PlainText(strings.TrimSuffix(slot.From+"/"+slot.Teammate, "/"))
+			}
+			line = fmt.Sprintf("Your address still holds a message from %s, and no other message reaches you before it is cleared. Once you have handled it, or when it never reached you, run `kata notify %s --to %s --clear`.\n",
+				from, c.run.IssueRef, address)
 			return nil
 		}
+		shown := heldMessage(model.AgentMessageSent{}, key, raw)
 		changed, err := k.clearSlot(ctx, c.run.ProjectID, c.run.IssueUID, c.run.Actor, key, raw)
 		if err == nil && !changed {
 			line = fmt.Sprintf("The run's message to you is cleared, so do not clear it yourself: %q\n", shown.Unread)

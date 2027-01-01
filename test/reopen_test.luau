@@ -70,12 +70,33 @@ test("a typed line with other commands around the wrapper comes back as the wrap
         "cd app && " .. line,
         "cd app && clear; " .. line .. "; echo done",
         line .. " && echo done",
+        "cd app&&" .. line .. ";echo done",
+        "(cd app && " .. line .. ")",
+        "clear; " .. line .. " # the second try",
+        "clear; " .. line .. " &",
+        line .. " | tee log",
+        "cd app\n" .. line,
     } do
         same(reopen.command(event({ command = "omp", line = typed })), line)
     end
     same(reopen.command(event({ command = "omp", line = "clear; " .. line .. " @" .. PROMPT .. "; echo done" })), named)
     same(reopen.command(event({ command = "omp", line = "clear; & 'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp", shell = "pwsh.exe" })),
         "& 'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp")
+    same(reopen.command(event({ command = "omp", line = "clear; " .. line .. " 2>&1" })), line .. " 2>&1")
+    same(reopen.command(event({ command = "omp", line = "clear; " .. line .. " @" .. PROMPT, how = "fork" })), line)
+end)
+
+test("a typed line whose wrapper may not be the chat's, or not reach its daemon, is left to Tern", function()
+    local line = "tern-kata agent --ref=p#1 -- omp -e /x.ts"
+    for _, typed in {
+        "omp; " .. line,
+        line .. "; tern-kata agent --ref=p#2 -- omp",
+        "export KATA_HOME=/x; " .. line,
+        "clear; tern-kata agent \\\n --ref=p#1 -- omp",
+        "echo ok # " .. line,
+    } do
+        same(reopen.command(event({ command = "omp", line = typed })), nil)
+    end
 end)
 
 test("a separator inside quotes or escaped does not cut the line", function()

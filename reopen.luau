@@ -12,7 +12,8 @@ local promptfile = require("./promptfile")
 
 local M = {}
 
-type Word = { s: number, e: number, text: string }
+-- `apart` is no word: it ends the command before it.
+type Word = { s: number, e: number, text: string, apart: boolean? }
 
 -- The flags a fork's line loses. A fork runs in a block of its own, so the Agent address the wrapper builds from TERN_PANE is
 -- the fork's own and the address flags stay; `--coordinating` goes, so a team keeps one coordinator, and `--crunch` goes, so a
@@ -45,19 +46,34 @@ local function escapeOf(shell: string): string?
     return "\\"
 end
 
+-- Whether the character at i, outside quotes, ends the command before it in a line a person typed. The `&` of `2>&1` does not, nor
+-- does PowerShell's `&` before the program it calls.
+local function endsCommand(line: string, i: number, escape: string?): boolean
+    local c = line:sub(i, i)
+    if c ~= "&" then return c:find("^[;|()\r\n]") ~= nil end
+    if line:sub(i - 1, i - 1) == ">" then return false end
+    return escape ~= "`" or line:sub(i + 1, i + 1) == "&" or line:sub(i - 1, i - 1) == "&"
+end
+
 -- The words of a command line with where each one starts and ends, and its text with the quotes taken off; nil when a quote
--- is left open. Quoted runs next to each other (PowerShell's doubled quote) join into one word.
-local function words(line: string, escape: string?): { Word }?
+-- is left open. Quoted runs next to each other (PowerShell's doubled quote) join into one word. In a `typed` line what ends a
+-- command stands apart, and a comment is left out.
+local function words(line: string, escape: string?, typed: boolean?): { Word }?
     local out: { Word } = {}
     local n = #line
     local i = 1
     while i <= n do
-        if line:sub(i, i):find("^%s") then
+        if typed and endsCommand(line, i, escape) then
+            table.insert(out, { s = i, e = i, text = "", apart = true })
             i += 1
+        elseif line:sub(i, i):find("^%s") then
+            i += 1
+        elseif typed and line:sub(i, i) == "#" then
+            i = line:find("\n", i, true) or n + 1
         else
             local start = i
             local text = ""
-            while i <= n and not line:sub(i, i):find("^%s") do
+            while i <= n and not line:sub(i, i):find("^%s") and not (typed and endsCommand(line, i, escape)) do
                 local c = line:sub(i, i)
                 if c == "'" then
                     local close = line:find("'", i + 1, true)
@@ -106,29 +122,32 @@ local function wrapperWords(ws: { Word }): (number?, number)
     return nil, 0
 end
 
--- The command of a typed line that is the wrapper's: a person may have typed others before or after it (`cd app && tern-kata agent
--- ...`, `clear; ...`). They are not run again: Tern opens the chat in its folder, and adds its flag at the end of the line. The line
--- itself when it is one command; nil when no command in it is the wrapper's.
+-- The wrapper's command in a line typed at a shell, where a person may have typed others before or after it (`cd app && tern-kata
+-- agent ...`, `clear; ...`). Those are not run again: Tern opens the chat in its folder, and adds its flag at the end of the line.
+-- Nil when no command is the wrapper's, and where the wrapper could be the wrong one or reach the wrong daemon: with a second
+-- wrapper or an omp of its own on the line, or a KATA_ variable set beside it. Tern then resumes the chat without tern-kata.
 local function wrapperCommand(line: string, escape: string?): string?
-    local ws = words(line, escape)
+    local ws = words(line, escape, true)
     if ws == nil then return nil end
-    local first = 1
+    local found: string? = nil
+    local command: { Word } = {}
     for k = 1, #ws + 1 do
         local word = ws[k]
-        local raw = if word ~= nil then line:sub(word.s, word.e) else nil
-        local apart = raw == "&&" or raw == "||"
-        -- A quoted `;` is followed by its quote.
-        local ends = raw ~= nil and raw:sub(-1) == ";" and (escape == nil or raw:sub(-2, -2) ~= escape)
-        if raw == nil or apart or ends then
-            local command = table.move(ws, first, if ends then k else k - 1, 1, {})
+        if word ~= nil and not word.apart then
+            table.insert(command, word)
+        elseif #command > 0 then
+            local text = line:sub(command[1].s, command[#command].e)
             if wrapperWords(command) ~= nil then
-                if first == 1 and raw == nil then return line end
-                return line:sub(command[1].s, command[#command].e - (if ends then 1 else 0))
+                -- Tern takes no command with a control character, such as a line continued on the next one.
+                if found ~= nil or text:find("%c") ~= nil then return nil end
+                found = text
+            elseif baseName(command[1].text) == "omp" or text:find("KATA_", 1, true) ~= nil then
+                return nil
             end
-            first = k + 1
+            command = {}
         end
     end
-    return nil
+    return found
 end
 
 -- The flags that name a private file the Pane wrote; a fork reads its own copy of each (`--forked-from`). Go (data.SecretFiles) names
@@ -140,9 +159,7 @@ local SECRET_FILE_FLAGS: { [string]: boolean } = { ["token-file"] = true, ["dsn-
 -- wrapper still names the prompt file to the omp extension and the line still mentions it to the Pane and the window half. When
 -- the line names a secret file, a fork gets `--forked-from=<forkedFrom>` (the block the fork copies, when Tern names it) after
 -- `agent`, so the wrapper reads its own copies of the Pane's secret files. Nil when the line is not the wrapper's.
-local function rewrite(typed: string, shell: string, fork: boolean, forkedFrom: string?): string?
-    local line = wrapperCommand(typed, escapeOf(shell))
-    if line == nil then return nil end
+local function rewrite(line: string, shell: string, fork: boolean, forkedFrom: string?): string?
     local ws = words(line, escapeOf(shell))
     if ws == nil then return nil end
     local sep, agentWord = wrapperWords(ws)
@@ -210,16 +227,13 @@ function M.command(ev: any): string?
         local fork = ev.how == "fork"
         local forkedFrom: string? = nil
         if fork then forkedFrom = blockText(ev.pane) end
-        for _, source in { ev.command, ev.line } do
-            if type(source) == "string" then
-                local line = rewrite(source, ev.shell, fork, forkedFrom)
-                if line ~= nil then
-                    if line == ev.command then return nil end
-                    return line
-                end
-            end
+        if type(ev.command) == "string" then
+            local line = rewrite(ev.command, ev.shell, fork, forkedFrom)
+            if line ~= nil then return if line == ev.command then nil else line end
         end
-        return nil
+        if type(ev.line) ~= "string" then return nil end
+        local typed = wrapperCommand(ev.line, escapeOf(ev.shell))
+        return if typed ~= nil then rewrite(typed, ev.shell, fork, forkedFrom) else nil
     end)
     if ok then return result end
     return nil

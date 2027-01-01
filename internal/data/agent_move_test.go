@@ -406,7 +406,7 @@ func TestAStopReachesOnlyTheAgentThePersonWasAskedAbout(t *testing.T) {
 	g, dirs := agentGateway(t)
 	e := mapped(t, dirs.State, model.AgentEntry{Block: "44"})
 	calls := ternScript(g, map[string]func() ([]byte, error){"close": ternOut("")})
-	if got := as[model.AgentStopped](t, run(t, g, model.StopAgent{Block: "44", PromptFile: e.PromptFile + "x"})); !got.Gone || len(got.Agents) != 1 || len(*calls) != 0 {
+	if got := as[model.AgentStopped](t, run(t, g, model.StopAgent{Block: "44", PromptFile: e.PromptFile + "x"})); !got.Gone || got.PromptFile != e.PromptFile+"x" || len(got.Agents) != 1 || len(*calls) != 0 {
 		t.Errorf("another agent's stop: %+v, ran %q", got, *calls)
 	}
 	if got := as[model.AgentStopped](t, run(t, g, model.StopAgent{Block: "44", PromptFile: e.PromptFile})); got.Gone || got.Err != nil || len(got.Agents) != 0 || len(*calls) != 1 {

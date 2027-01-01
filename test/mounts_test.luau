@@ -200,11 +200,28 @@ test("a store that cannot be read at first is read again, and a toggle once read
     c:start()
     eq(#f.calls, 0)
     f.api.kv.get = get
+    f.clock.now += 11
     c:start()
     eq(f.live.worker.name, "kept")
     f.api.kv.get = broken
     c:refresh()
     eq(f.live.worker.name, "kept")
+end)
+
+test("a repeated push shows the mount once its toggle can be read", function()
+    local f = fake()
+    f.kv["mounts.worker"] = true
+    local get = f.api.kv.get
+    f.api.kv.get = function(_key: string): any error("timed out") end
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:start()
+    local state: any = { v = 1, worker = { executor = "pushed", pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } }
+    c:receive(state, "raw", 4, true)
+    eq(#f.calls, 0)
+    f.api.kv.get = get
+    eq(c:repeated(nil, "raw", 4, true, nil), true)
+    eq(f.live.worker.name, "pushed")
 end)
 
 test("start with a toggle on and no snapshot anywhere mounts nothing", function()

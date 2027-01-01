@@ -433,14 +433,14 @@ func TestACrunchLeadsNextClearsTheRunsOwnMessageAndNoOther(t *testing.T) {
 	// An agent's report lands now. It is the lead's to clear.
 	h.kataCall(func(ctx context.Context, c *Client) error {
 		sent, err := c.SendAgentMessage(ctx, model.SendAgentMessage{ProjectID: told.ProjectID, UID: told.IssueUID, Actor: "worker",
-			Address: told.LeadAddress, Message: "Done with it."})
+			Teammate: "omp-9", Address: told.LeadAddress, Message: "Done with it."})
 		if err == nil && sent.Held != "" {
 			t.Errorf("the report was refused: %s", sent.Held)
 		}
 		return err
 	})
 	text := h.next()
-	if want := "kata notify " + told.IssueRef + " --to " + told.LeadAddress + " --clear"; !strings.Contains(text, `"Done with it."`) || !strings.Contains(text, want) {
+	if want := "kata notify " + told.IssueRef + " --to " + told.LeadAddress + " --clear"; !strings.Contains(text, "/omp-9, and no other") || strings.Contains(text, "Done with it.") || !strings.Contains(text, want) {
 		t.Fatalf("next does not name the report and %q: %s", want, text)
 	}
 	if held := h.message(told); !strings.Contains(held, "Done with it.") {
