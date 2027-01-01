@@ -89,15 +89,34 @@ func TestTheWrapperTellsTheAgentsDaemonAndSaysWhenItCannot(t *testing.T) {
 		asked = append(asked, os.Getenv("KATA_SERVER"))
 		return data.Target{}, errors.New("no daemon")
 	})
-	var out strings.Builder
-	moveAgentHere(LaunchPlan{Operands: []string{os.Args[0]}}, prompt, "44", []string{"KATA_SERVER=http://agent.invalid"}, gateway, &out)
-	if len(asked) == 0 || slices.ContainsFunc(asked, func(s string) bool { return s != "http://agent.invalid" }) {
-		t.Errorf("asked %q", asked)
-	}
-	if !strings.HasPrefix(out.String(), "tern-kata: this agent may miss messages: its record was not published: ") || strings.Count(out.String(), "\n") != 1 {
-		t.Errorf("said %q", out.String())
+	// An entry that names its daemon: a daemon that does not answer has no uid to compare.
+	for _, tag := range []string{"", `,"daemon_uid":"d"`} {
+		putFile(t, prompt+data.AgentPidSuffix, "999999999 1 31\n")
+		putFile(t, filepath.Join(state, data.AgentsFile), fmt.Sprintf(`{"agents":[{"block":"31","issue_uid":"u","project_id":1,"prompt_file":"%s"%s}]}`, prompt, tag))
+		var out strings.Builder
+		moveAgentHere(LaunchPlan{Operands: []string{os.Args[0]}}, prompt, "44", []string{"KATA_SERVER=http://agent.invalid"}, gateway, &out)
+		if len(asked) == 0 || slices.ContainsFunc(asked, func(s string) bool { return s != "http://agent.invalid" }) {
+			t.Errorf("asked %q", asked)
+		}
+		if !strings.HasPrefix(out.String(), "tern-kata: this agent may miss messages: its record was not published: ") || strings.Count(out.String(), "\n") != 1 {
+			t.Errorf("tag %q: said %q", tag, out.String())
+		}
 	}
 	if got := os.Getenv("KATA_SERVER"); got != "http://shell.invalid" {
 		t.Errorf("the environment stayed %q", got)
+	}
+}
+
+// A second copy of a coordinator is told that it stays where it was started.
+func TestTheWrapperSaysThatACoordinatorDoesNotMove(t *testing.T) {
+	state := t.TempDir()
+	prompt := filepath.ToSlash(filepath.Join(state, data.AgentPromptsFolder, "prompt-1.md"))
+	putFile(t, prompt, "task")
+	putFile(t, filepath.Join(state, data.AgentsFile), fmt.Sprintf(`{"agents":[{"block":"31","issue_uid":"u","prompt_file":"%s"}]}`, prompt))
+	putFile(t, filepath.Join(state, data.TeamsFile), `{"teams":[{"parent_uid":"u","coordinator_block":"31"}]}`)
+	var out strings.Builder
+	moveAgentHere(LaunchPlan{Operands: []string{os.Args[0]}}, prompt, "44", os.Environ(), data.NewGateway(data.LocateWithKata), &out)
+	if want := "tern-kata: a Team's coordinator does not move from block 31; this copy gets no messages.\n"; out.String() != want {
+		t.Errorf("said %q", out.String())
 	}
 }

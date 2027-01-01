@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -55,6 +56,9 @@ func moveAgentHere(plan LaunchPlan, prompt, block string, environ []string, gate
 	cwd, _ := os.Getwd()
 	runsIn, heldBy, err := gateway.WithWorkspace(cwd).MoveAgent(context.Background(), cwd, prompt, block)
 	switch {
+	case errors.Is(err, data.ErrCoordinatorStays):
+		fmt.Fprintf(out, "tern-kata: a Team's coordinator does not move from block %s; this copy gets no messages.\n", printable(runsIn))
+		return
 	case heldBy != "":
 		fmt.Fprintf(out, "tern-kata: the agent on %s still runs in block %s; this copy gets no messages.\n", printable(heldBy), printable(runsIn))
 	case runsIn != "":

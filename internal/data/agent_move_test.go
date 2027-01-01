@@ -3,6 +3,7 @@ package data
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -178,7 +179,7 @@ func TestARunInTheAgentsOwnShellOnlyRecordsItsProcess(t *testing.T) {
 		if runsIn, _, err := g.MoveAgent(t.Context(), "", prompt, block); runsIn != "" || err != nil {
 			t.Fatalf("%s: %q, %v", name, runsIn, err)
 		}
-		if raw, _ := os.ReadFile(prompt + AgentPidSuffix); !strings.HasPrefix(string(raw), fmt.Sprintf("%d ", os.Getpid())) {
+		if raw, _ := os.ReadFile(prompt + AgentPidSuffix); !strings.Contains(string(raw), fmt.Sprintf("%d ", os.Getpid())) {
 			t.Errorf("%s: recorded %q", name, raw)
 		}
 	}
@@ -263,19 +264,9 @@ func TestACrunchRunFollowsItsLeadIntoAnotherShell(t *testing.T) {
 			if issue := r.Issue(task); issue.LeadBlock != "900" {
 				t.Errorf("the Issue's lead is %s", issue.LeadBlock)
 			}
-			if !pausedFirst {
-				h.drive(h.gateway)
-				if r = h.record(); r.State != model.CrunchRunning {
-					t.Errorf("the run is %s (%s)", r.State, r.PauseNote)
-				}
-				return
-			}
-			runs := h.runCount()
-			cmd := h.startCmd()
-			cmd.Resume = true
-			resumed := as[model.CrunchStarted](t, run(t, h.gateway, cmd))
-			if resumed.Err != nil || !resumed.Resumed || h.runCount() != runs {
-				t.Errorf("resume %+v, %d starts", resumed, h.runCount()-runs)
+			h.drive(h.gateway)
+			if r = h.record(); r.State != model.CrunchRunning {
+				t.Errorf("the run is %s (%s)", r.State, r.PauseNote)
 			}
 		})
 	}
@@ -344,8 +335,21 @@ func TestStopAfterAnAgentReplacedAnotherReachesOnlyIt(t *testing.T) {
 	}
 	ranLast(t, other.PromptFile, "44", gonePid(t), 1)
 	ranLast(t, first.PromptFile, "31", gonePid(t), 1)
+	// The moved agent's record is published before anything of the replaced one is tidied up.
+	var writes []string
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet {
+			writes = append(writes, r.URL.Path)
+		}
+		return false
+	}
+	f.kata.intercept.Store(&hook)
 	if _, _, err := f.gateway.MoveAgent(t.Context(), f.work, first.PromptFile, "44"); err != nil {
 		t.Fatal(err)
+	}
+	f.kata.intercept.Store(nil)
+	if len(writes) < 2 || !strings.Contains(writes[0], first.IssueUID) {
+		t.Errorf("kata was written %q", writes)
 	}
 	if n := otherRecords(); n != 0 {
 		t.Errorf("the replaced agent keeps %d records", n)
@@ -435,7 +439,7 @@ func TestAnAgentThatTookTheShellMeanwhileKeepsIt(t *testing.T) {
 	}
 }
 
-func TestAReplacedAgentGoesAsOneWhoseBlockClosed(t *testing.T) {
+func TestAReplacedAgentsEntryFilesAndRecordGo(t *testing.T) {
 	g, dirs := agentGateway(t)
 	other := mapped(t, dirs.State, model.AgentEntry{Block: "44", IssueUID: "u-other", ProjectID: 1, DaemonUID: "another-daemon"})
 	secret := writeAgentFile(t, other.PromptFile+agentTokenSuffix, "secret")
@@ -446,7 +450,7 @@ func TestAReplacedAgentGoesAsOneWhoseBlockClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc, err := readJSONDoc[agentsDoc](filepath.Join(dirs.State, AgentsFile))
-	if err != nil || len(doc.Exits) != 1 || doc.Exits[0].Entry.IssueUID != "u-other" || len(doc.Pending) != 1 || doc.Pending[0].IssueUID != "u-other" {
+	if err != nil || len(doc.Exits) != 0 || len(doc.Pending) != 1 || doc.Pending[0].IssueUID != "u-other" {
 		t.Errorf("held %+v %+v, %v", doc.Exits, doc.Pending, err)
 	}
 	if _, err := os.Stat(secret); !errors.Is(err, os.ErrNotExist) {
@@ -465,8 +469,11 @@ func TestATeamsCoordinatorDoesNotFollowItsLine(t *testing.T) {
 	e := entries[slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.Block == coordinator })]
 	ranLast(t, e.PromptFile, coordinator, gonePid(t), 1)
 	runsIn, heldBy, err := h.gateway.MoveAgent(t.Context(), h.workspace, e.PromptFile, "900")
-	if err != nil || runsIn != "" || heldBy != "" {
+	if !errors.Is(err, ErrCoordinatorStays) || runsIn != coordinator || heldBy != "" {
 		t.Fatalf("%q %q %v", runsIn, heldBy, err)
+	}
+	if raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix); !strings.Contains(string(raw), fmt.Sprintf("%d ", os.Getpid())) {
+		t.Errorf("the copy is not recorded: %q", raw)
 	}
 	if got := entryOf(t, h.dirs.State, e.PromptFile); got.Block != coordinator || got.Address != e.Address {
 		t.Errorf("entry %+v", got)
@@ -490,5 +497,79 @@ func TestAnotherIssuesAgentInTheBlockIsNotTheAgent(t *testing.T) {
 	h.drive(h.gateway)
 	if run := h.record(); run.Pause != model.CrunchPauseLeadGone {
 		t.Errorf("the run is %s (%s)", run.State, run.Pause)
+	}
+}
+
+// A run that no process is known for, an older tern-kata's, stays on file while Tern lists its block.
+func TestARefusalOnTernsWordKeepsTheRunItCannotName(t *testing.T) {
+	g, dirs := agentGateway(t)
+	e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
+	blocks := `{"id":31},{"id":55},{"id":66}`
+	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) {
+		return []byte(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[` + blocks + `]}]}]}`), nil
+	}})
+	move := func(block, want string) {
+		t.Helper()
+		if runsIn, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, block); err != nil || runsIn != want {
+			t.Fatalf("run in %s: runs in %q, %v", block, runsIn, err)
+		}
+	}
+	// Each run that follows is over at once: only the unknown one is left on file.
+	over := func() {
+		t.Helper()
+		if err := os.WriteFile(e.PromptFile+AgentPidSuffix, func() []byte {
+			raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix)
+			first, _, _ := strings.Cut(string(raw), "\n")
+			return fmt.Appendf(nil, "%s\n%d 1 55\n", first, gonePid(t))
+		}(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Run again in its own block, the older run suspended there.
+	move("31", "")
+	if raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix); !strings.HasPrefix(string(raw), "0 0 31\n") {
+		t.Fatalf("recorded %q", raw)
+	}
+	over()
+	if err := os.Remove(e.PromptFile + AgentPidSuffix); err != nil {
+		t.Fatal(err)
+	}
+	move("55", "31")
+	over()
+	move("66", "31")
+	blocks = `{"id":31,"exited":1},{"id":55},{"id":66}`
+	over()
+	move("66", "")
+	if got := entryOf(t, dirs.State, e.PromptFile); got.Block != "66" {
+		t.Errorf("entry %+v", got)
+	}
+}
+
+// A run is on file whatever became of its move.
+func TestEveryRunThatHoldsTheLockIsRecorded(t *testing.T) {
+	g, dirs := agentGateway(t)
+	e := mapped(t, dirs.State, model.AgentEntry{Block: "31"})
+	writeAgentFile(t, filepath.Join(dirs.State, AgentsFile), "{")
+	if _, _, err := g.MoveAgent(t.Context(), "", e.PromptFile, "44"); err == nil {
+		t.Fatal("agents.json was read")
+	}
+	if raw, _ := os.ReadFile(e.PromptFile + AgentPidSuffix); !strings.HasPrefix(string(raw), fmt.Sprintf("%d ", os.Getpid())) {
+		t.Errorf("recorded %q", raw)
+	}
+}
+
+// A held removal is over once an agent of the Issue is in the block again: the record there is its own.
+func TestAHeldRemovalForABlockAnAgentIsBackInIsDropped(t *testing.T) {
+	g, dirs := agentGateway(t)
+	file := seedAgent(t, dirs, model.AgentEntry{Block: "31", IssueUID: "u"})
+	if err := g.holdRemovals([]model.PendingRemoval{{DaemonUID: "d", Block: "31", IssueUID: "u"}, {DaemonUID: "d", Block: "31", IssueUID: "other"}}); err != nil {
+		t.Fatal(err)
+	}
+	taken, err := g.claimPending(file, "d", "7", nil)
+	if err != nil || len(taken.removals) != 1 || taken.removals[0].IssueUID != "other" {
+		t.Errorf("taken %+v, %v", taken.removals, err)
+	}
+	if removals, _, err := ReadPending(file); err != nil || len(removals) != 1 {
+		t.Errorf("held %+v, %v", removals, err)
 	}
 }

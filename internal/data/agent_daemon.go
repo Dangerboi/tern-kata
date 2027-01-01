@@ -184,7 +184,7 @@ func (g *Gateway) claimPending(file, uid, by string, live map[string]bool) (pend
 		probe := doc
 		probe.Pending, probe.HandOffs, probe.Exits = slices.Clone(doc.Pending), slices.Clone(doc.HandOffs), slices.Clone(doc.Exits)
 		probe.Clears, probe.Branches = slices.Clone(doc.Clears), slices.Clone(doc.Branches)
-		if claimInto(&probe, uid, by, live, now).empty() {
+		if claimInto(&probe, uid, by, live, now).empty() && len(probe.Pending) == len(doc.Pending) {
 			return pendingWork{}, nil
 		}
 	}
@@ -196,6 +196,10 @@ func (g *Gateway) claimPending(file, uid, by string, live map[string]bool) (pend
 // claimInto marks what is takeable in d for the daemon uid as claimed by the Pane with block by, and returns it.
 func claimInto(d *agentsDoc, uid, by string, live map[string]bool, now time.Time) pendingWork {
 	var w pendingWork
+	// An agent that is in the block again has the record a held removal names: the removal is over.
+	d.Pending = slices.DeleteFunc(d.Pending, func(p model.PendingRemoval) bool {
+		return slices.ContainsFunc(d.Agents, func(e model.AgentEntry) bool { return e.Block == p.Block && e.IssueUID == p.IssueUID })
+	})
 	for i := range d.Pending {
 		if p := &d.Pending[i]; p.DaemonUID == uid && p.Takeable(now, live, blockID) {
 			p.Take(by, now)

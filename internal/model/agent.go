@@ -433,8 +433,7 @@ func agentsPruned(m Model, msg AgentsPruned) (Model, []Cmd) {
 	m.prunedUID = msg.UID
 	left := m.cardAgentLeft(msg.Agents)
 	next, m := m.keepFresh(msg.Agents, msg.Seq)
-	m = m.forgetReplaced(next)
-	m.AgentMapping = next
+	m = m.remap(next)
 	m.agentsPruned = true
 	m.Agents = m.Agents.trimmed(m.agentMapped)
 	m, raised := raiseAgentAttention(m, false)

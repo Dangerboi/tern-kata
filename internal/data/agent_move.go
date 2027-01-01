@@ -18,19 +18,23 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/worker"
 )
 
-// AgentPidSuffix names, beside the prompt file, the processes that run the agent's line and may still live, one line each: the
-// pid, the time that process started and the block.
+// AgentPidSuffix names, beside the prompt file, the runs of the agent's line that may still live, one line each: the pid, the
+// time that process started and the block. Pid 0 is a run whose process is not known: it lives until Tern says its block
+// exited or is gone, and an entry with no line at all stands for one in the entry's block.
 const AgentPidSuffix = ".pid"
 
 // agentMoveTimeout bounds what a run of an agent's line asks of Tern, and then what it tells the daemon, before the program starts.
 const agentMoveTimeout = 3 * time.Second
 
+// ErrCoordinatorStays is MoveAgent's word that the agent is a Team's coordinator, which keeps its block.
+var ErrCoordinatorStays = errors.New("a Team's coordinator does not move")
+
 // MoveAgent is `tern-kata agent` starting, in block, the program of the agent whose prompt file is prompt. It records this
 // process as one that runs the agent (the Unix wrapper execs the program, elsewhere it waits for it). An entry of another block
-// follows when no recorded process lives, or, with none recorded, when Tern lists that block as exited or not at all; else the
-// entry stays and runsIn is the block the agent runs in. A block has one entry, as after a start: another agent's goes when that
-// agent is gone by the same rule, as when its block closes, else the entry stays and heldBy names its Issue. A Team's
-// coordinator is not moved: its children write to the address it started with. workspace is where the daemon is reached from.
+// follows when no run of the line lives; else it stays and runsIn is the block the agent runs in. A block has one entry, as
+// after a start: another agent's goes, with its files and record, when no run of its line lives, else the entry stays and
+// heldBy names its Issue. A Team's coordinator is not moved (ErrCoordinatorStays, runsIn its block): its children write to the
+// address it started with. workspace is where the daemon is reached from.
 // err says what of the move did not reach where it should; the program starts all the same.
 func (g *Gateway) MoveAgent(ctx context.Context, workspace, prompt, block string) (runsIn, heldBy string, err error) {
 	if _, err := os.Stat(prompt); err != nil {
@@ -40,111 +44,114 @@ func (g *Gateway) MoveAgent(ctx context.Context, workspace, prompt, block string
 	claim, err := g.claimAgent(ctx, state, prompt, block)
 	if claim.from != "" || len(claim.gone) > 0 {
 		err = errors.Join(err, g.followAgent(ctx, workspace, state, claim))
-	} else {
-		claim.locks.release()
 	}
 	return claim.runsIn, claim.heldBy, err
 }
 
 // agentClaim is what claimAgent did: entry is the agent's as it is now, from the block it left ("" when it did not move) with
-// the address it had there, and gone the entries of agents gone from the block it is in, their worktree locks held. runsIn and
-// heldBy are MoveAgent's.
+// the address it had there, and gone the entries of agents that no longer run in the block it is in. runsIn and heldBy are
+// MoveAgent's.
 type agentClaim struct {
 	entry          model.AgentEntry
 	from, address  string
 	gone           []model.AgentEntry
-	locks          leavingLocks
 	runsIn, heldBy string
 }
 
-// claimAgent is MoveAgent's one step: of two runs at once, the lock on the pid file lets the second see the first.
-func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string) (agentClaim, error) {
-	var none agentClaim
+// claimAgent is MoveAgent's one step: of two runs at once, the lock on the pid file lets the second see the first. Whatever
+// it finds, this run is then on file.
+func (g *Gateway) claimAgent(ctx context.Context, state, prompt, block string) (claim agentClaim, err error) {
 	record, err := os.OpenFile(prompt+AgentPidSuffix, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return none, err
+		return claim, err
 	}
 	defer record.Close()
 	if err := filelock.Wait(record, agentMoveTimeout); err != nil {
-		return none, err
+		return claim, err
 	}
 	defer filelock.Unlock(record)
-	ctx, cancel := context.WithTimeout(ctx, agentMoveTimeout)
-	defer cancel()
 	recorded, err := io.ReadAll(record)
 	if err != nil {
-		return none, err
+		return claim, err
 	}
+	defer func() { err = errors.Join(err, recordRun(record, recorded, block)) }()
+	ctx, cancel := context.WithTimeout(ctx, agentMoveTimeout)
+	defer cancel()
 	agentsFile := filepath.Join(state, AgentsFile)
 	entries, err := ReadAgents(agentsFile)
 	if err != nil {
-		return none, err
+		return claim, err
 	}
-	var claim agentClaim
 	// No entry: the first run can start before the Pane has written it.
-	if i := slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.PromptFile == prompt }); i >= 0 {
-		ours := entries[i]
-		from := ours.Block
-		if from != block {
-			teams, err := ReadTeams(filepath.Join(state, TeamsFile))
-			if err != nil {
-				return none, err
-			}
-			if slices.ContainsFunc(teams, func(t model.Team) bool { return t.CoordinatorBlock == from && t.ParentUID == ours.IssueUID }) {
-				return none, nil
-			}
-			claim.runsIn = g.agentRunsIn(ctx, recorded, from)
+	i := slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.PromptFile == prompt })
+	if i < 0 {
+		return claim, nil
+	}
+	ours := entries[i]
+	from := ours.Block
+	var runsIn string
+	recorded, runsIn = g.liveRuns(ctx, recorded, from, block)
+	if from != block {
+		teams, err := ReadTeams(filepath.Join(state, TeamsFile))
+		if err != nil {
+			return claim, err
 		}
-		var others []model.AgentEntry
-		for _, other := range entries {
-			if claim.runsIn != "" || other.Block != block || other.PromptFile == prompt {
-				continue
-			}
-			var theirs []byte
-			if other.PromptFile != "" {
-				theirs, _ = os.ReadFile(other.PromptFile + AgentPidSuffix)
-			}
-			if claim.runsIn = g.agentRunsIn(ctx, theirs, block); claim.runsIn != "" {
-				claim.heldBy = cmp.Or(other.IssueRef, "another Issue")
-			}
-			others = append(others, other)
+		if slices.ContainsFunc(teams, func(t model.Team) bool { return t.CoordinatorBlock == from && t.ParentUID == ours.IssueUID }) {
+			claim.runsIn = from
+			return claim, ErrCoordinatorStays
 		}
-		if claim.runsIn == "" && (from != block || others != nil) {
-			claim.locks = g.lockLeaving(ctx, others)
-			if _, err := g.dropEntries(ctx, agentsFile, entries, func(list []model.AgentEntry) (kept, dropped []model.AgentEntry) {
-				claim.from, claim.address, claim.runsIn, claim.heldBy = "", "", "", ""
-				j := slices.IndexFunc(list, func(e model.AgentEntry) bool { return e.PromptFile == prompt && e.Block == from })
-				if j < 0 {
-					return list, nil // stopped or retired meanwhile
-				}
-				gone := func(e model.AgentEntry) bool {
-					return slices.ContainsFunc(others, func(o model.AgentEntry) bool { return o.PromptFile == e.PromptFile })
-				}
-				// Another agent came to the block since it was looked at.
-				if k := slices.IndexFunc(list, func(e model.AgentEntry) bool { return e.Block == block && e.PromptFile != prompt && !gone(e) }); k >= 0 {
-					claim.runsIn, claim.heldBy = block, cmp.Or(list[k].IssueRef, "another Issue")
-					return list, nil
-				}
-				if e := &list[j]; from != block {
-					claim.from, claim.address = from, e.Address
-					moveEntry(e, block)
-				}
-				claim.entry = list[j]
-				for _, e := range list {
-					if e.Block == block && e.PromptFile != prompt {
-						dropped = append(dropped, e)
-					} else {
-						kept = append(kept, e)
-					}
-				}
-				return kept, dropped
-			}, &claim.gone); err != nil {
-				claim.locks.release()
-				return none, err
-			}
+		if claim.runsIn = runsIn; runsIn != "" {
+			return claim, nil
 		}
 	}
-	return claim, recordRun(record, recorded, block)
+	var others []model.AgentEntry
+	for _, other := range entries {
+		if other.Block != block || other.PromptFile == prompt {
+			continue
+		}
+		var theirs []byte
+		if other.PromptFile != "" {
+			theirs, _ = os.ReadFile(other.PromptFile + AgentPidSuffix)
+		}
+		if _, claim.runsIn = g.liveRuns(ctx, theirs, block, block); claim.runsIn != "" {
+			claim.heldBy = cmp.Or(other.IssueRef, "another Issue")
+			return claim, nil
+		}
+		others = append(others, other)
+	}
+	if from == block && others == nil {
+		return claim, nil
+	}
+	_, err = UpdateAgents(agentsFile, func(list []model.AgentEntry) []model.AgentEntry {
+		claim = agentClaim{}
+		j := slices.IndexFunc(list, func(e model.AgentEntry) bool { return e.PromptFile == prompt && e.Block == from })
+		if j < 0 {
+			return list // stopped or retired meanwhile
+		}
+		here := func(e model.AgentEntry) bool { return e.Block == block && e.PromptFile != prompt }
+		// Another agent came to the block since it was looked at.
+		if k := slices.IndexFunc(list, func(e model.AgentEntry) bool {
+			return here(e) && !slices.ContainsFunc(others, func(o model.AgentEntry) bool { return o.PromptFile == e.PromptFile })
+		}); k >= 0 {
+			claim.runsIn, claim.heldBy = block, cmp.Or(list[k].IssueRef, "another Issue")
+			return list
+		}
+		if e := &list[j]; from != block {
+			claim.from, claim.address = from, e.Address
+			moveEntry(e, block)
+		}
+		claim.entry = list[j]
+		return slices.DeleteFunc(list, func(e model.AgentEntry) bool {
+			if here(e) {
+				claim.gone = append(claim.gone, e)
+			}
+			return here(e)
+		})
+	})
+	if err != nil {
+		return agentClaim{}, err
+	}
+	return claim, nil
 }
 
 // moveEntry has the entry follow its agent to block.
@@ -163,40 +170,39 @@ func moveEntry(e *model.AgentEntry, block string) {
 	e.Block, e.Open, e.MissingSince, e.AddressUsedBy = block, false, nil, ""
 }
 
-// livingRuns is the lines of recorded whose process still runs, a suspended one included, and the block of the first. A pid
-// that now belongs to a process started at another time was reused. any says recorded names a process at all.
-func livingRuns(recorded []byte) (lines []byte, block string, any bool) {
+// liveRuns is the lines of recorded whose run may still live, and the block of the first, for the agent whose entry is in
+// block from; here is the block of the run that asks. A suspended process lives; a pid that now belongs to a process started at
+// another time was reused. A run whose process is not known lives while Tern lists its block and not as exited, and while
+// Tern cannot say.
+func (g *Gateway) liveRuns(ctx context.Context, recorded []byte, from, here string) (lines []byte, runsIn string) {
+	var pid int
+	var started uint64
+	var in string
+	if _, err := fmt.Sscan(string(recorded), &pid, &started, &in); err != nil {
+		recorded = fmt.Appendf(nil, "0 0 %s\n", from)
+	}
 	for line := range bytes.Lines(recorded) {
-		var pid int
-		var started uint64
-		var in string
 		if _, err := fmt.Sscan(string(line), &pid, &started, &in); err != nil {
 			continue
 		}
-		any = true
-		if now, running := worker.ProcessStarted(pid); running && (started == 0 || now == 0 || now == started) {
-			lines, block = append(lines, line...), cmp.Or(block, in)
+		lives := in == here
+		switch {
+		case pid != 0:
+			now, running := worker.ProcessStarted(pid)
+			lives = running && (started == 0 || now == 0 || now == started)
+		case !lives:
+			listed, _, err := g.blockListing(ctx, true)
+			lives = err != nil || len(listed.live) == 0 || listed.live[in] && !listed.exited[in]
+		}
+		if lives {
+			lines, runsIn = append(lines, line...), cmp.Or(runsIn, in)
 		}
 	}
-	return lines, block, any
+	return lines, runsIn
 }
 
-// agentRunsIn is the block in which the agent of recorded runs, whose entry is in block, and "" when it is gone. With no run
-// recorded, by a tern-kata that kept none, Tern answers for the block; a Tern that cannot say means the agent may still run.
-func (g *Gateway) agentRunsIn(ctx context.Context, recorded []byte, block string) string {
-	if _, in, any := livingRuns(recorded); any {
-		return in
-	}
-	listed, _, err := g.blockListing(ctx, true)
-	if err == nil && len(listed.live) > 0 && (!listed.live[block] || listed.exited[block]) {
-		return ""
-	}
-	return block
-}
-
-// recordRun adds this process to the living runs of recorded, and drops the others.
-func recordRun(record *os.File, recorded []byte, block string) error {
-	lines, _, _ := livingRuns(recorded)
+// recordRun writes lines, the runs that may still live, and this process.
+func recordRun(record *os.File, lines []byte, block string) error {
 	pid := os.Getpid()
 	started, _ := worker.ProcessStarted(pid)
 	if err := record.Truncate(0); err != nil {
@@ -207,36 +213,53 @@ func recordRun(record *os.File, recorded []byte, block string) error {
 }
 
 // followAgent points what else names the moved agent's old block at its new one: the Crunch run it leads or works for, the
-// Team that started it, and its Agent record, by which other hosts reach it. The agents it replaced are retired as agents
-// whose blocks closed. The daemon has its own time limit; only a failure to tell it, or to keep what it must be told later,
-// is returned.
+// Team that started it, and its Agent record, by which other hosts reach it. The record is published first, within its own time
+// limit; then the old record and what the replaced agents leave are removed, their worktrees left for the Agent card. A daemon
+// that cannot be told the new record, or a removal that cannot be kept for later, is returned.
 func (g *Gateway) followAgent(ctx context.Context, workspace, state string, claim agentClaim) error {
-	ctx, cancel := context.WithTimeout(ctx, agentMoveTimeout)
-	defer cancel()
 	e := claim.entry
+	var err error
 	if claim.from != "" {
 		g.followBlock(state, claim.from, e)
+		if e.ProjectID != 0 && e.IssueUID != "" {
+			err = g.publishMoved(ctx, workspace, state, e)
+		}
 	}
-	// Before the record of the moved agent is published: a replaced agent of its Issue had the same key.
-	err := g.retireAgents(ctx, claim.gone, claim.locks)
-	if claim.from == "" {
-		return err
+	var records []model.AgentEntry
+	if claim.from != "" {
+		old := e
+		old.Block, old.Address = claim.from, claim.address
+		records = append(records, old)
 	}
-	old := e
-	old.Block, old.Address = claim.from, claim.address
-	err = errors.Join(err, g.removeAgentRecordsOf(ctx, []model.AgentEntry{old}))
-	if e.ProjectID == 0 || e.IssueUID == "" {
-		return err
+	for _, other := range claim.gone {
+		removePrompt(other.PromptFile)
+		// A replaced agent of the same Issue had the key the moved agent's record has now.
+		if other.IssueUID != e.IssueUID {
+			records = append(records, other)
+		}
 	}
-	daemon, _, derr := g.daemonOf(ctx, workspace)
-	if derr == nil && !e.OnOtherDaemon(daemon) {
+	ctx, cancel := context.WithTimeout(ctx, agentMoveTimeout)
+	defer cancel()
+	return errors.Join(err, g.removeAgentRecordsOf(ctx, records))
+}
+
+// publishMoved publishes the record of the agent of e in the block it moved to.
+func (g *Gateway) publishMoved(ctx context.Context, workspace, state string, e model.AgentEntry) error {
+	ctx, cancel := context.WithTimeout(ctx, agentMoveTimeout)
+	defer cancel()
+	daemon, _, err := g.daemonOf(ctx, workspace)
+	switch {
+	case err != nil:
+	case e.OnOtherDaemon(daemon):
+		err = errors.New("its kata daemon could not be reached")
+	default:
 		dirs, _ := g.workerDirs()
-		_, derr = g.publishAgent(ctx, workspace, agentDirs{config: dirs.Config, state: state}, filepath.Join(state, AgentsFile), e)
+		_, err = g.publishAgent(ctx, workspace, agentDirs{config: dirs.Config, state: state}, filepath.Join(state, AgentsFile), e)
 	}
-	if derr != nil {
-		err = errors.Join(err, fmt.Errorf("its record was not published: %w", derr))
+	if err != nil {
+		return fmt.Errorf("its record was not published: %w", err)
 	}
-	return err
+	return nil
 }
 
 // followBlock moves what the Crunch runs and the Teams keep by block from the block from to e's.
@@ -250,6 +273,10 @@ func (g *Gateway) followBlock(state, from string, e model.AgentEntry) {
 					r.PastTeammates = append(r.PastTeammates, r.LeadTeammate)
 				}
 				r.LeadBlock, r.LeadAddress, r.LeadTeammate, changed = e.Block, e.Address, e.Teammate+"-"+e.Block, true
+				// It was gone only until it ran again here.
+				if r.State == model.CrunchPaused && r.Pause == model.CrunchPauseLeadGone {
+					_ = r.Resume()
+				}
 			}
 			for j := range r.Issues {
 				t := &r.Issues[j]

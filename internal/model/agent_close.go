@@ -171,7 +171,7 @@ func agentClosed(m Model, msg AgentClosed) (Model, []Cmd) {
 	}
 	freed, left := m.freesTeamPlace(msg.Agents), m.cardAgentLeft(msg.Agents)
 	m = m.noteGoneAgents(msg.Agents)
-	m.AgentMapping = msg.Agents
+	m = m.remap(msg.Agents)
 	m, raised := raiseAgentAttention(m, false)
 	if freed {
 		var driven []Cmd
@@ -287,7 +287,7 @@ func agentStopped(m Model, msg AgentStopped) (Model, []Cmd) {
 	}
 	freed := m.freesTeamPlace(msg.Agents)
 	m = m.noteGoneAgents(msg.Agents)
-	m.AgentMapping = msg.Agents
+	m = m.remap(msg.Agents)
 	m.Agents = m.Agents.trimmed(m.agentMapped)
 	m = m.say("Stopped " + stopped + ".")
 	var worktree []Cmd

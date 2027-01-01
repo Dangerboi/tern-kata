@@ -148,3 +148,71 @@ func TestAnotherIssuesAgentInTheLeadsBlockIsNotTheLead(t *testing.T) {
 		}
 	}
 }
+
+// The same relay again asks nothing; the agent's state changing in that pane does, as when the entry was not written yet.
+func TestAPaneReadsAgentsAgainWhenTheOtherPaneChanges(t *testing.T) {
+	const prompt = "/s/agent-prompts/prompt-10-1.md"
+	entry := model.AgentEntry{IssueUID: "u1", ProjectID: 3, Block: "31", PaneBlock: "10", PromptFile: prompt}
+	in := func(pane string, state model.AgentStateWord) model.AgentState {
+		return model.AgentState{Block: pane, State: state, Command: "tern-kata agent -- omp @" + prompt}
+	}
+	m := model.Model{Actor: "dana", Workspace: "/w", PaneBlock: "90", AgentMapping: []model.AgentEntry{entry}}
+	asks := func(states ...model.AgentState) bool {
+		var cmds []model.Cmd
+		m, cmds = relayed(m, states...)
+		i := slices.IndexFunc(cmds, func(c model.Cmd) bool { _, ok := c.(model.RefreshAgents); return ok })
+		if i >= 0 {
+			m, _ = model.Update(m, model.AgentsRefreshed{Agents: []model.AgentEntry{entry}, Seq: cmds[i].(model.RefreshAgents).Seq})
+		}
+		return i >= 0
+	}
+	at := in("31", model.AgentIdle)
+	if !asks(at, in("55", "")) || asks(at, in("55", "")) {
+		t.Fatal("a refused copy is read for once")
+	}
+	// A window that numbers panes as the entry does relays the agent in its block alone, and the other window again after it.
+	if asks(at) || asks(in("55", "")) {
+		t.Error("two windows in turn are read for at every relay")
+	}
+	if !asks(at, in("55", model.AgentWorking)) {
+		t.Error("a change in the other pane is not read for")
+	}
+	// The copy quits and the agent with it; the line is then run in the same pane again.
+	asks(model.AgentState{Block: "31", State: model.AgentExited, Command: at.Command})
+	if !asks(in("55", model.AgentWorking)) {
+		t.Error("the pane an earlier copy ran in is not read for")
+	}
+}
+
+// Every answer that brings a new mapping forgets what was kept of the blocks it changed.
+func TestACloseOrStopAnswerForgetsAsARefreshDoes(t *testing.T) {
+	const old, next = "/s/agent-prompts/prompt-10-1.md", "/s/agent-prompts/prompt-10-2.md"
+	before := model.AgentEntry{IssueUID: "u1", Block: "44", PaneBlock: "10", PromptFile: old}
+	after := []model.AgentEntry{{IssueUID: "u2", Block: "44", PaneBlock: "10", PromptFile: next}}
+	for name, msg := range map[string]model.Msg{"close": model.AgentClosed{Block: "9", Agents: after, Kept: true}, "stop": model.AgentStopped{Block: "9", Agents: after}} {
+		m := model.Model{Actor: "dana", Workspace: "/w", PaneBlock: "10", AgentMapping: []model.AgentEntry{before}}
+		m, _ = relayed(m, model.AgentState{Block: "44", State: model.AgentEnded, Command: "tern-kata agent -- codex @" + old})
+		m, _ = model.Update(m, msg)
+		if state := m.IssueAgents("u2")[0].State; state != "" {
+			t.Errorf("%s: the new agent shows the old one's %q", name, state)
+		}
+	}
+}
+
+// The address or record a replaced agent had may be the one the agent now in its block has.
+func TestAPaneClearsNothingThatAMappedAgentHas(t *testing.T) {
+	const old, next = "/s/agent-prompts/prompt-10-1.md", "/s/agent-prompts/prompt-10-2.md"
+	before := model.AgentEntry{IssueUID: "u1", ProjectID: 3, Block: "44", PaneBlock: "10", PromptFile: old, Address: "dana/omp-44"}
+	for name, after := range map[string]model.AgentEntry{
+		"the same address":    {IssueUID: "u2", ProjectID: 3, Block: "44", PaneBlock: "10", PromptFile: next, Address: "dana/omp-44"},
+		"the same record key": {IssueUID: "u1", ProjectID: 3, Block: "44", PaneBlock: "10", PromptFile: next, Address: "dana/codex-44"},
+	} {
+		m := model.Model{Actor: "dana", Workspace: "/w", PaneBlock: "10", AgentMapping: []model.AgentEntry{before}}
+		_, cmds := model.Update(m, model.AgentsRefreshed{Agents: []model.AgentEntry{after}})
+		for _, c := range cmds {
+			if c, ok := c.(model.ClearAgentAddress); ok {
+				t.Errorf("%s: cleared %+v", name, c)
+			}
+		}
+	}
+}

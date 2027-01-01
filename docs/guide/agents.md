@@ -245,9 +245,9 @@ The line of an agent tern-kata started can be run again by hand in another Tern 
 
 The agent does not move while any run of its line is still there, running or suspended with Ctrl+Z, a copy that was refused included. The new copy starts all the same, says `this agent already runs in block N; this copy gets no messages` and is not listed. For an agent last run by an older tern-kata, that means while its block is open and its program has not exited, or while Tern does not answer. A run is known by the process of `tern-kata agent`, which for omp, Claude Code and pi on Linux and macOS is the program itself; where it waits beside the program (Codex, Windows), ending only that process makes the agent count as gone. A fork never moves its original.
 
-A shell holds one agent. If the shell you use still has another agent's entry and that agent no longer runs, it is removed as when its block closes: its entry, prompt file and record go, and its line cannot be run again with its task. While it runs or is suspended, the new copy says `the agent on <issue> still runs in block N; this copy gets no messages` and nothing changes.
+A shell holds one agent. If the shell you use still has another agent's entry and that agent no longer runs, it is removed: its entry, prompt and secret files and record go, and its line cannot be run again with its task. Its worktree stays, for the Agent card to remove. While it runs or is suspended, the new copy says `the agent on <issue> still runs in block N; this copy gets no messages` and nothing changes.
 
-Messages sent to the old address before the move are not delivered. A Team's coordinator does not move: its children write to the address it started with. An agent whose closed block tern-kata has already removed cannot be brought back this way.
+Messages sent to the old address before the move are not delivered. A Team's coordinator does not move, and a copy of it run elsewhere says so: its children write to the address it started with. An agent whose closed block tern-kata has already removed cannot be brought back this way.
 
 ### Agents and sleep
 
