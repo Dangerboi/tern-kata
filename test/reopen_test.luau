@@ -62,6 +62,32 @@ test("anything else is left alone", function()
     same(reopen.command(event({ command = "my-tern-kata agent --ref=p#1 -- omp @" .. PROMPT })), nil)
 end)
 
+test("a typed line with other commands around the wrapper comes back as the wrapper's alone", function()
+    local line = "tern-kata agent --ref=p#1 -- omp -e /x.ts"
+    local named = "tern-kata agent --prompt-file=" .. PROMPT .. " --ref=p#1 -- omp -e /x.ts"
+    for _, typed in {
+        "clear; " .. line,
+        "cd app && " .. line,
+        "cd app && clear; " .. line .. "; echo done",
+        line .. " && echo done",
+    } do
+        same(reopen.command(event({ command = "omp", line = typed })), line)
+    end
+    same(reopen.command(event({ command = "omp", line = "clear; " .. line .. " @" .. PROMPT .. "; echo done" })), named)
+    same(reopen.command(event({ command = "omp", line = "clear; & 'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp", shell = "pwsh.exe" })),
+        "& 'C:\\b\\tern-kata.exe' agent --ref=p#1 -- omp")
+end)
+
+test("a separator inside quotes or escaped does not cut the line", function()
+    for _, line in {
+        "tern-kata agent --ref=p#1 -- omp --append-system-prompt 'a; b && c' -e /x.ts",
+        "tern-kata agent --ref=p#1 -- omp --append-system-prompt a\\; -e /x.ts",
+    } do
+        same(reopen.command(event({ command = "omp", line = line })), line)
+    end
+    same(reopen.command(event({ command = "omp", line = "echo 'tern-kata agent -- omp'; omp" })), nil)
+end)
+
 test("a malformed event does not raise", function()
     same(reopen.command(nil), nil)
     same(reopen.command({}), nil)

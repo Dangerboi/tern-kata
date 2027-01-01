@@ -106,6 +106,31 @@ local function wrapperWords(ws: { Word }): (number?, number)
     return nil, 0
 end
 
+-- The command of a typed line that is the wrapper's: a person may have typed others before or after it (`cd app && tern-kata agent
+-- ...`, `clear; ...`). They are not run again: Tern opens the chat in its folder, and adds its flag at the end of the line. The line
+-- itself when it is one command; nil when no command in it is the wrapper's.
+local function wrapperCommand(line: string, escape: string?): string?
+    local ws = words(line, escape)
+    if ws == nil then return nil end
+    local first = 1
+    for k = 1, #ws + 1 do
+        local word = ws[k]
+        local raw = if word ~= nil then line:sub(word.s, word.e) else nil
+        local apart = raw == "&&" or raw == "||"
+        -- A quoted `;` is followed by its quote.
+        local ends = raw ~= nil and raw:sub(-1) == ";" and (escape == nil or raw:sub(-2, -2) ~= escape)
+        if raw == nil or apart or ends then
+            local command = table.move(ws, first, if ends then k else k - 1, 1, {})
+            if wrapperWords(command) ~= nil then
+                if first == 1 and raw == nil then return line end
+                return line:sub(command[1].s, command[#command].e - (if ends then 1 else 0))
+            end
+            first = k + 1
+        end
+    end
+    return nil
+end
+
 -- The flags that name a private file the Pane wrote; a fork reads its own copy of each (`--forked-from`). Go (data.SecretFiles) names
 -- the same flags, and a test pins the two.
 local SECRET_FILE_FLAGS: { [string]: boolean } = { ["token-file"] = true, ["dsn-file"] = true, ["env-file"] = true }
@@ -115,7 +140,9 @@ local SECRET_FILE_FLAGS: { [string]: boolean } = { ["token-file"] = true, ["dsn-
 -- wrapper still names the prompt file to the omp extension and the line still mentions it to the Pane and the window half. When
 -- the line names a secret file, a fork gets `--forked-from=<forkedFrom>` (the block the fork copies, when Tern names it) after
 -- `agent`, so the wrapper reads its own copies of the Pane's secret files. Nil when the line is not the wrapper's.
-local function rewrite(line: string, shell: string, fork: boolean, forkedFrom: string?): string?
+local function rewrite(typed: string, shell: string, fork: boolean, forkedFrom: string?): string?
+    local line = wrapperCommand(typed, escapeOf(shell))
+    if line == nil then return nil end
     local ws = words(line, escapeOf(shell))
     if ws == nil then return nil end
     local sep, agentWord = wrapperWords(ws)
