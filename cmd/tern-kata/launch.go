@@ -823,7 +823,8 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 --tab opens a tab. The checkout is the one agent.toml or
                                 worker.toml names, whatever the working folder is. It then
                                 drives the queue once, so the first child starts at once, and
-                                prints what it started (--json: the team, as team <ref>
+                                prints what it started and a "Note: " line for what went
+                                wrong beside it (--json: the team, as team <ref>
                                 --json). Refused like the Agent card's c: a closed Issue, a
                                 team already on it, no open child in its Project
   team pause <ref> [--json] [--daemon <name>]
@@ -927,7 +928,7 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 stop an agent of this host as the Agent card's X does: its block
                                 is closed and its entry and prompt file removed. <ref> names the
                                 Issue (it must have exactly one running agent here, else the
-                                blocks are listed), <block> the agent's block, which agents lists.
+                                blocks are listed), <block> the agent's block id, as tern ls lists it.
                                 Unlike X it hands nothing off unless --hand-off is given: then
                                 work.attention and its message are set on an open Issue and
                                 ready-for-agent is swapped for ready-for-human (written as --as,

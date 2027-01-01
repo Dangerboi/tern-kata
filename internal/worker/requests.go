@@ -204,7 +204,7 @@ func (w *Worker) answerRunRequest(ctx context.Context, ps *projectState, req Cro
 			return w.refuseRequest(ps, req, "the job is not enabled, is set aside or changed after it was asked for"), false
 		}
 	}
-	j, created, err := w.prepare(ctx, ps, job, req.RequestedAt, requestKey(req.UID))
+	j, created, err := w.prepare(ctx, ps, job, req.RequestedAt, requestKey(req.UID), w.clock.Now())
 	var busy *busyError
 	var transient *transientError
 	switch {

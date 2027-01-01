@@ -445,7 +445,7 @@ func (w *Worker) resolveIssue(ctx context.Context, j *Journal) (*JournalIssue, e
 			return nil, &APIError{Status: 409, Message: fmt.Sprintf("Issue %s is closed; reopen it first", issue.ShortID)}
 		}
 		if j.Notify == nil {
-			p, err := w.parked(ctx, issue)
+			p, err := w.parked(ctx, issue, w.clock.Now())
 			if err != nil {
 				return nil, err
 			}
