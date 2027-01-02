@@ -61,7 +61,7 @@ func crunchLabels(m model.Model) tern.Element {
 	case len(labels) == 0:
 		return line(ui.ToneWarning, "No label of this Project starts with that.")
 	}
-	// The picked label comes second at the latest, so a line cut short still shows it.
+	// The picked label comes second at the latest, so a line cut short by a narrow Pane mostly still shows it.
 	first := max(0, picked-1)
 	last := min(first+crunchLabelsShown, len(labels))
 	var spans []ui.Span

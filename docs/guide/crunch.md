@@ -40,7 +40,7 @@ The programs run with your own settings. tern-kata adds no permission or sandbox
 
 ## Start a run
 
-**In the Pane:** press `Shift+Z` on the Issues Page while it shows a Project, or click **Crunch** above the list (hidden in a narrow Pane), or choose **Crunch** in the Menu. The card holds the options. Under **Label** it names the Project's labels that start with what you typed: `↓`/`↑` pick one, `Ctrl+Space` fills it in. **Preview** (`Ctrl+R`) shows what a run would work on, and **Split** (`Ctrl+S`), **Tab** (`Ctrl+T`) or **Background** (`Ctrl+G`) starts it with the lead in that place. A start that would find nothing to work on makes no run: the card opens again and says why, such as a label no open Issue has.
+**In the Pane:** press `Shift+Z` on the Issues Page while it shows a Project, or click **Crunch** above the list (hidden in a narrow Pane), or choose **Crunch** in the Menu. The card holds the options. Under **Label** it names the Project's labels that start with what you typed: `↓`/`↑` pick one (with a preview shown they scroll that), and `Ctrl+Space` fills it in. **Preview** (`Ctrl+R`) shows what a run would work on, and **Split** (`Ctrl+S`), **Tab** (`Ctrl+T`) or **Background** (`Ctrl+G`) starts it with the lead in that place. A start that would find nothing to work on makes no run: the card opens again and says why, such as a label no open Issue has.
 
 ![The Crunch card for acme-shop with "p" typed into Label: under the field the labels payments (picked) and performance, then Lowest priority on P3, Every priority, Limit, Parallel, Verify and Pull requests, and the buttons Split, Tab, Background, Preview and Cancel](../images/crunch-card.png)
 

@@ -121,12 +121,11 @@ type CrunchCardState struct {
 	Cursor int
 	// AskStop is set while the card asks whether to stop a run that has Issues being worked.
 	AskStop bool
-	// Labels are the Project's, nil until they are read, and LabelsErr is why they could not be; Suggestion is the one of
-	// CrunchLabels the arrows are on while the field still holds SuggestedFor; any other text starts at the first again.
-	Labels       []string
-	LabelsErr    error
-	Suggestion   int
-	SuggestedFor string
+	// Labels are the Project's, nil until they are read, and LabelsErr is why they could not be; Suggestion is the label
+	// the arrows picked last.
+	Labels     []string
+	LabelsErr  error
+	Suggestion string
 }
 
 // crunchLabelsUID names the card's read of its Project's labels, so a late answer for another Project or daemon is no match.
@@ -134,13 +133,11 @@ func crunchLabelsUID(connection int, projectID int64) string {
 	return fmt.Sprintf("crunch-labels/%d/%d", connection, projectID)
 }
 
-// CrunchLabels are the Project's labels that start with what the Label field holds, and the one the arrows are on.
+// CrunchLabels are the Project's labels that start with what the Label field holds, and the picked one: the arrows' while it is among
+// them, else the first.
 func (m Model) CrunchLabels() (labels []string, picked int) {
 	labels = labelsStarting(m.Crunch.Labels, strings.TrimSpace(m.Crunch.Values.Label))
-	if m.Crunch.SuggestedFor != m.Crunch.Values.Label {
-		return labels, 0
-	}
-	return labels, max(0, min(m.Crunch.Suggestion, len(labels)-1))
+	return labels, max(0, slices.Index(labels, m.Crunch.Suggestion))
 }
 
 // crunchSent is the one start, pause, continue or stop that has not answered: what the Notice of its failure names.
@@ -249,6 +246,9 @@ func (m Model) loadCrunchLabels() Cmd {
 // crunchLabelsLoaded takes the labels for the card's Label field. A failed read keeps no run from starting.
 func crunchLabelsLoaded(m Model, msg FieldLabelsLoaded) Model {
 	if m.Crunch.Open && msg.UID == crunchLabelsUID(m.Connection, m.Crunch.ProjectID) {
+		if msg.Err != nil && len(m.Crunch.Labels) > 0 {
+			return m // the ones read before still help
+		}
 		m.Crunch.Labels, m.Crunch.LabelsErr = append([]string{}, msg.Labels...), msg.Err
 	}
 	return m
@@ -354,8 +354,8 @@ func crunchCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		case MoveDown, MoveUp, MoveFirst, MoveLast:
 			// With no preview to scroll, the arrows pick among the labels.
 			if labels, picked := m.CrunchLabels(); mode == ModeCrunch && m.Crunch.Field == CrunchCardLabel && len(labels) > 0 && m.crunchSelectable() == 0 {
-				m.Crunch.Suggestion, m.Crunch.SuggestedFor = picked, m.Crunch.Values.Label
-				moveCursor(&m.Crunch.Suggestion, len(labels), binding.Action)
+				moveCursor(&picked, len(labels), binding.Action)
+				m.Crunch.Suggestion = labels[picked]
 				return m, nil
 			}
 			moveCursor(&m.Crunch.Cursor, m.crunchSelectable(), binding.Action)
@@ -567,7 +567,7 @@ func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 				if none.Unlabelled {
 					m.Crunch.BadField, m.Crunch.Field, m.Crunch.Caret = CrunchCardLabel, CrunchCardLabel, Caret{}
 				}
-				// An answer that came while the card was closed was dropped.
+				// An answer that came while the card was closed was dropped, and the labels may have changed.
 				cmds = []Cmd{m.loadCrunchLabels()}
 			}
 		}
