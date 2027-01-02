@@ -307,10 +307,10 @@ func crunchOnPage(m Model) bool {
 	return m.CrunchOffered() && (m.Page == PageIssues || m.Page == PageCrunch)
 }
 
-// openCrunchCard opens the card on the Project shown: its run's card when it has one, else the options.
+// openCrunchCard opens the card on the Project shown, or else the folder's: its run's card when it has one, else the options.
 func openCrunchCard(m Model) (Model, []Cmd) {
 	project, ok := m.crunchProject()
-	if !ok && m.Bound && !m.crunchRuns(m.Project.ID) {
+	if !ok && m.Bound {
 		project = m.Project
 	}
 	return openCrunchOn(m, project)

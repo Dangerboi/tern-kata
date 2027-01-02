@@ -103,7 +103,10 @@ func crunchPageHead(m model.Model, count string) tern.Element {
 func crunchIdlePage(m model.Model) tern.Element {
 	project := model.PlainText(m.CrunchPageProject())
 	state := "No Crunch run is on in " + project + "."
-	if project == "" {
+	switch {
+	case m.IssueScoped:
+		state = "This connection reaches one Issue only, so a Project's runs cannot be read."
+	case project == "":
 		state = "No Project is shown."
 		if len(m.CrunchOtherRuns()) == 0 {
 			state += " No Crunch run is on in any."

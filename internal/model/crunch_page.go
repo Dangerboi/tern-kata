@@ -576,7 +576,7 @@ func (m Model) settleCrunchPage() Model {
 }
 
 // followCrunchPage reads the open Page again when it came to be about something else: another Project, or its run started or ended.
-// Earlier runs that could not be read are asked for again once Kata answers.
+// Earlier runs that could not be read are asked for again when the Pane's own list is read anew.
 func (m Model) followCrunchPage(before Model, cmds []Cmd) (Model, []Cmd) {
 	if m.Page != PageCrunch || before.Page != PageCrunch {
 		return m, cmds
@@ -588,9 +588,10 @@ func (m Model) followCrunchPage(before Model, cmds []Cmd) (Model, []Cmd) {
 		return m, cmds
 	}
 	m.CrunchPage.EarlierOf, m.CrunchPage.EarlierErr = 0, nil
-	if was.IssueUID != now.IssueUID {
-		m.CrunchPage.Selected, m.CrunchPage.Choice = "", 0
-		m = m.selectFirstCrunchQuestion()
+	// Another run came under the cursor of a person who was looking at the Page: as with a question that is gone, nothing is
+	// selected until they move, so that a key on its way answers nothing.
+	if before.Collection.ProjectUID == m.Collection.ProjectUID && was.IssueUID != now.IssueUID && (was.IssueUID != "" || before.CrunchPage.EarlierOf != 0) {
+		m.CrunchPage.Selected, m.CrunchPage.Choice = crunchNoneSelected, 0
 	}
 	m, load := loadCrunch(m)
 	return m, append(cmds, load...)
@@ -652,6 +653,9 @@ func (m Model) setCrunchRuns(runs []CrunchRun) Model {
 	}
 	return m.selectFirstCrunchQuestion()
 }
+
+// crunchNoneSelected is the selection of a Page whose run changed while it was open. No question has this id.
+const crunchNoneSelected = "-"
 
 // selectFirstCrunchQuestion selects a question on a Page that was opened before any was read. A selection that was made stays,
 // also once its question is gone, so that the cursor never moves to another one by itself.

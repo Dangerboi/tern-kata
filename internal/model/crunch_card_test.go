@@ -836,3 +836,13 @@ func TestTheProjectFieldNamesTheHeldProjectAlsoWhenItLeftTheCatalog(t *testing.T
 		t.Errorf("the field shows %q while the card holds work: %q", set.Labels[set.Chosen], set.Labels)
 	}
 }
+
+func TestShiftZInTheInboxShowsTheRunOfTheFoldersProject(t *testing.T) {
+	m := crunchPane(t)
+	m.Bound, m.Collection = true, model.InboxCollection()
+	m.CrunchRuns = []model.CrunchRun{{IssueUID: "r", ProjectID: m.Project.ID, Project: m.Project.Name, State: model.CrunchRunning}}
+	m, _ = press(m, "shift+z")
+	if _, on := m.CrunchRunShown(); m.TopCard() != model.CardCrunch || !on {
+		t.Errorf("card %v, run shown %v, Project %d", m.TopCard(), on, m.Crunch.ProjectID)
+	}
+}

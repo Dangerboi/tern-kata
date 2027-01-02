@@ -395,14 +395,31 @@ func readAgain(m model.Model, run model.CrunchRun) model.Model {
 	return m
 }
 
-func TestTheNextRunOfTheProjectHasItsFirstQuestionSelected(t *testing.T) {
-	m := onCrunchPage(t, crunchAsking())
-	m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{}})
+func TestAKeyOnItsWayAnswersNoQuestionOfARunThatJustAppeared(t *testing.T) {
 	next := crunchAsking()
 	next.IssueUID, next.IssueRef = "r2", "work#r2"
-	m = readAgain(m, next)
-	if _, ok := m.SelectedCrunchQuestion(); !ok {
-		t.Error("no question of the new run is selected")
+	replaced := onCrunchPage(t, crunchAsking())
+	idle := idleCrunchPage(t)
+	idle.CrunchRuns = nil
+	for name, m := range map[string]model.Model{"in place of another": replaced, "on an idle Page": idle} {
+		if name == "on an idle Page" {
+			m, _ = press(m, "n")
+			m, _ = press(m, "escape")
+			m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{next}})
+		} else {
+			m = readAgain(m, next)
+		}
+		if run, on := m.CrunchPageRun(); !on || run.IssueUID != "r2" {
+			t.Fatalf("%s: fixture: run %+v (%v)", name, run, on)
+		}
+		after, cmds := press(m, "enter")
+		if _, sent := agentCmd[model.AnswerCrunch](cmds); sent {
+			t.Errorf("%s: enter answered %q", name, after.CrunchPage.Selected)
+		}
+		moved, _ := press(m, "down")
+		if _, ok := moved.SelectedCrunchQuestion(); !ok {
+			t.Errorf("%s: no question is selected after moving", name)
+		}
 	}
 }
 

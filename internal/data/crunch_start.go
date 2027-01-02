@@ -141,7 +141,7 @@ func (g *Gateway) tellCrunchLead(ctx context.Context, workspace string, run mode
 
 // crunchRefusal is why the agent settings cannot make a Crunch run, "" when they can: the lead is driven by message and names
 // its comments, so it needs what a Team's coordinator needs.
-func crunchRefusal(settings AgentSettings, actor string, flags model.CrunchFlags) string {
+func crunchRefusal(settings AgentSettings, project, actor string, flags model.CrunchFlags) string {
 	agent := program.Of(settings.Command)
 	if reason := agent.Missing(program.LeadsCrunch); reason != "" {
 		return reason
@@ -149,7 +149,7 @@ func crunchRefusal(settings AgentSettings, actor string, flags model.CrunchFlags
 	if reason := agent.Missing(program.OwnSubagents); reason != "" {
 		switch {
 		case !flags.FullAgents:
-			return reason + " Start it with `tern-kata crunch --full-agents`; a paused run keeps its flags, so change the agent command back to go on with it, or end it with `tern-kata crunch stop` first."
+			return reason + " Start it with " + crunchCmd(project, "--full-agents") + "; a paused run keeps its flags, so change the agent command back to go on with it, or end it with " + crunchCmd(project, "stop") + " first."
 		case flags.Verify:
 			return reason + " `--verify` has a second subagent check each design, so it is not offered."
 		}
@@ -212,7 +212,7 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 	if cmd.Resume {
 		flags = have.Flags
 	}
-	if reason := crunchRefusal(cfg.For(cmd.ProjectName), cmd.Actor, flags); reason != "" {
+	if reason := crunchRefusal(cfg.For(cmd.ProjectName), cmd.ProjectName, cmd.Actor, flags); reason != "" {
 		return failed(errors.New(reason))
 	}
 	var out model.CrunchStarted
@@ -282,10 +282,11 @@ func (g *Gateway) crunchCheckout(ctx context.Context, workspace, project, daemon
 		return site, err
 	}
 	if dir := knownFolder(state, project); dir != "" {
-		if of, _ := g.CurrentDaemon(ctx, dir); daemonUID == "" || !model.OtherDaemon(of, daemonUID) {
-			site.dir = dir
-			return site, nil
+		if of, _ := g.CurrentDaemon(ctx, dir); daemonUID != "" && model.OtherDaemon(of, daemonUID) {
+			return site, fmt.Errorf("%w; the folder known for it, %s, is on another daemon", err, dir)
 		}
+		site.dir = dir
+		return site, nil
 	}
 	return site, fmt.Errorf("%w, or open tern-kata once in its folder", err)
 }

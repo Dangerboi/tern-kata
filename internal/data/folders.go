@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
@@ -23,6 +24,11 @@ func boundTo(dir, project string) bool {
 	}
 	bound, _, err := ResolveBinding(dir)
 	return err == nil && bound == project
+}
+
+func isCheckout(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil
 }
 
 // knownFolder is the folder folders.json holds for the Project, "" when there is none that is still the Project's.
@@ -47,8 +53,8 @@ func RememberFolder(ctx context.Context, state, workspace string) error {
 		switch {
 		case boundTo(main, project):
 			root = main
-		case own != "" && !worktree.SamePath(main, own):
-			return nil // a linked worktree whose main checkout is not the Project's
+		case own != "" && !worktree.SamePath(main, own) && isCheckout(main):
+			return nil // a linked worktree whose main checkout is not the Project's; a bare repository has none
 		}
 	}
 	if knownFolder(state, project) != "" {

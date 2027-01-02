@@ -156,3 +156,17 @@ func TestALinkedWorktreeWithoutABoundMainCheckoutIsNotNoted(t *testing.T) {
 		t.Errorf("noted %q (%v)", knownFolder(state, "work"), err)
 	}
 }
+
+func TestAWorktreeOfABareRepositoryIsNoted(t *testing.T) {
+	seed, bare, tree := folderOf(t, "work"), filepath.Join(t.TempDir(), "shop.git"), filepath.Join(t.TempDir(), "tree")
+	for _, args := range [][]string{{"-C", seed, "init", "-q"}, {"-C", seed, "add", "."}, {"-C", seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"},
+		{"clone", "-q", "--bare", seed, bare}, {"-C", bare, "worktree", "add", "-q", tree}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	state := t.TempDir()
+	if err := RememberFolder(t.Context(), state, tree); err != nil || knownFolder(state, "work") != tree {
+		t.Errorf("noted %q (%v), want %q", knownFolder(state, "work"), err, tree)
+	}
+}
