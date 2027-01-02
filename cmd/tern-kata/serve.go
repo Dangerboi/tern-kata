@@ -149,8 +149,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	defer signal.Stop(broken)
 	output, problems := &serveOutput{out: out}, &serveOutput{out: os.Stderr}
 	// These run after the deferred calls below: the lock is free by then.
-	defer problems.wait(serveOutputWait)
-	defer output.wait(serveOutputWait)
+	defer waitWritten(serveOutputWait, output, problems)
 	// One serve per endpoint file: a second start finds the lock held and leaves the running one its endpoint.
 	lock, err := os.OpenFile(endpointFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -246,7 +245,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	// server.Close leaves hijacked websockets to their handlers: wait for each Pane to close its gateway (a Docbank switch's
 	// restore, the agents' Attention clears).
 	panes.wait()
-	// Said last, with nothing left to close or remove. ctx has ended by now, so print only starts the write and output.wait bounds it.
+	// Said last, with nothing left to close or remove. ctx has ended by now, so print only starts the write and waitWritten bounds it.
 	if binary := replaced.Load(); binary != nil {
 		output.print(ctx, "tern-kata serve: %s was replaced; stopping so clients start the new one\n", *binary) //nolint:errcheck // nothing is left to stop
 	}
@@ -256,7 +255,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	return nil
 }
 
-// serveOutputWait bounds how long serve, about to return, waits for out to take its last lines.
+// serveOutputWait bounds how long serve, about to return, waits for its last lines to be taken.
 const serveOutputWait = 2 * time.Second
 
 // serveOutput writes serve's lines to out one at a time. out may be a pipe nobody drains, so no write holds up the stop.
@@ -285,11 +284,13 @@ func (o *serveOutput) print(ctx context.Context, format string, args ...any) err
 	}
 }
 
-// wait gives the writes under way up to limit to finish.
-func (o *serveOutput) wait(limit time.Duration) {
+// waitWritten gives the writes under way up to limit in all to finish.
+func waitWritten(limit time.Duration, outputs ...*serveOutput) {
 	done := make(chan struct{})
 	go func() {
-		o.writing.Wait()
+		for _, o := range outputs {
+			o.writing.Wait()
+		}
 		close(done)
 	}()
 	select {

@@ -33,10 +33,12 @@ function M.read(controller: mounts.Controller, env: Env, pane: number, url: stri
     local snap = snapshot.decode(url, env.json)
     if snap == nil then return "decoded" end
     local host = snapshot.hostOf(url)
-    -- Before the controller notes the text as read: a push Tern stopped here is told again at its next read.
-    env.received(cx, snap, host or ("?" .. pane))
+    -- Before the controller notes the text as read, so a push Tern stopped here is told again at its next read: every call after
+    -- the stop raises. Another error of it does not keep the push from being drawn.
+    local told, err = (pcall :: any)(env.received, cx, snap, host or ("?" .. pane))
     controller:receive(snap, raw, pane, own, host, machine)
     env.migrate(cx)
+    if not told then error(err, 0) end
     return "decoded"
 end
 

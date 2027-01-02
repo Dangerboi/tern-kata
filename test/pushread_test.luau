@@ -171,7 +171,7 @@ test("a push stopped in its redraw is read again, so the mounts are drawn and it
     controller:push(1, url("A", "beta"))
     fireAll()
     eq(shown.worker.name, "beta")
-    eq(received, 3) -- told once per read
+    eq(received, 2)
     -- Stopped at both reads it is given up, and drawn when the host sends the same text again.
     over = 2
     controller:push(1, url("A", "gamma"))
@@ -180,6 +180,14 @@ test("a push stopped in its redraw is read again, so the mounts are drawn and it
     controller:push(1, url("A", "gamma"))
     fireAll()
     eq(shown.worker.name, "gamma")
+    -- The same where a repeated text only tells that the focused pane is another host's.
+    controller:push(2, url("B", "delta"))
+    fireAll()
+    eq(shown.worker.name, "gamma")
+    over = 1
+    controller:push(1, url("B", "delta"))
+    fireAll()
+    eq(shown.worker.name, "delta")
 end)
 
 harness.finish()

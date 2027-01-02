@@ -126,6 +126,8 @@ export type Controller = {
     _toggled: { [string]: boolean },
     -- A toggle could not be read since the mounts were last drawn: a push draws them again, a repeated one too, once _retry_at is there.
     _unread: boolean,
+    -- A redraw was begun and not ended, as Tern may stop the call in it: the next push or focus draws the mounts again.
+    _undrawn: boolean,
     -- When the store is next read again for a read of it that failed: a failed read can hold up the window for a second.
     _retry_at: number,
     -- The number of each mount's live (or last) instance; a `closed` or an event of an earlier one is ignored.
@@ -139,7 +141,7 @@ Controller.__index = Controller
 function M.new(api: Api): Controller
     local self: Controller = setmetatable({
         _api = api, _defs = {}, _by_id = {}, _states = {}, _raws = {}, _pane_host = {}, _pane_machine = {}, _pane_seq = {}, _seq = 0, _own_host = nil, _view = { folder = nil, pane = nil, own = nil, machine = nil },
-        _loaded = false, _mounted = {}, _timers = {}, _failed = {}, _toggled = {}, _unread = false, _retry_at = 0, _instance = {}, _pushes = nil :: any,
+        _loaded = false, _mounted = {}, _timers = {}, _failed = {}, _toggled = {}, _unread = false, _undrawn = false, _retry_at = 0, _instance = {}, _pushes = nil :: any,
     }, Controller) :: any
     -- The state pushes the link route receives wait here for a timer to read them; forget drops a closed pane's.
     self._pushes = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean): string
@@ -158,7 +160,7 @@ local function readFailed(self: Controller)
 end
 
 local function redrawDue(self: Controller): boolean
-    return self._unread and self._api.now() >= self._retry_at
+    return self._undrawn or self._unread and self._api.now() >= self._retry_at
 end
 
 function Controller.enabled(self: Controller, id: string): boolean
@@ -387,9 +389,11 @@ end
 
 function Controller.refresh(self: Controller)
     self._unread = false
+    self._undrawn = true
     for _, def in self._defs do
         if not def.on_demand then refreshOne(self, def) end
     end
+    self._undrawn = false
 end
 
 -- The copy of the snapshot in `tern.kv`, read until one read works, so a window has something to show before the first push.
@@ -426,9 +430,11 @@ function Controller.focus(self: Controller, folder: string?, pane: number?, own:
     self._view = { folder = folder, pane = pane, own = own, machine = machine }
     if redrawDue(self) then return self:refresh() end
     if view.folder == folder and before == shownHost(self) then return end
+    self._undrawn = true
     for _, def in self._defs do
         if def.follows_focus and not def.on_demand then refreshOne(self, def) end
     end
+    self._undrawn = false
 end
 
 -- A state push of `pane`, read from a timer (pushqueue.luau) because the link route that receives it has 50 ms.
@@ -492,11 +498,10 @@ function Controller.receive(self: Controller, snap: snapshot.Snapshot, raw: stri
     local before = shownHost(self)
     place(self, key, pane, own, machine)
     if raw ~= nil and raw == self._raws[key] and before == shownHost(self) and not redrawDue(self) then return end
-    -- Noted as read once it is drawn: Tern may stop the call in between, and the same text must then be drawn when it comes again.
-    if raw ~= nil then self._raws[key] = nil end
+    self._undrawn = true
     self._states[key] = snap
-    self:refresh()
     if raw ~= nil then self._raws[key] = raw end
+    self:refresh()
 end
 
 -- Whether a push is a repeat of the last one of its key, so it needs no decoding: only its pane's host can have changed, and the mounts
