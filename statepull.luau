@@ -104,8 +104,9 @@ function answered(self: Pull, key: string, request: Request, cx: any, answer: an
     if answer == nil then
         self._asked[key] = nil
         if not request.retry and not self._retrying[key] then
-            self._retrying[key] = true
+            -- Marked once the retry is armed: a call stopped in between must not leave the host without one.
             self._env.later(M.RETRY_MS, function(cx2: any) retry(self, key, cx2) end)
+            self._retrying[key] = true
         end
         return
     end

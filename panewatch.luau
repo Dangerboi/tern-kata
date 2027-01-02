@@ -29,11 +29,12 @@ local FOUND_POLL_MS = 200
 -- FALLBACK_TITLE, as it does just before it hands the Pane to `kata tui`, the fallback, which never draws a tern-kata surface (a
 -- failing quit of it is kata's, not a failed start).
 -- `exitSeen`: a look has already seen the Pane exited before either, and gave the title event one more look to arrive.
-export type Watch = { since: number, drew: boolean, handedOver: boolean, exitSeen: boolean }
+-- `toasted`: the startup failure was said, so a look that finds the Pane still there closes it silently.
+export type Watch = { since: number, drew: boolean, handedOver: boolean, exitSeen: boolean, toasted: boolean }
 
 -- A watch that begins at `now` (milliseconds).
 function M.start(now: number): Watch
-    return { since = now, drew = false, handedOver = false, exitSeen = false }
+    return { since = now, drew = false, handedOver = false, exitSeen = false, toasted = false }
 end
 
 -- The delay before the next look. A launched Pane is looked at every 100 ms while its startup window is open, then once a second.
@@ -64,13 +65,14 @@ end
 
 -- What a look that finds a launched Pane exited failing does: "silent" (close it) once it drew or handed over; else "wait" the first
 -- time, one more look, since Tern delivers the title event on its own path and a `kata tui` that fails at once may exit before it
--- arrives; then "toast" (a startup failure, close it).
+-- arrives; then "toast" (a startup failure, close it), once.
 function M.exitVerdict(watch: Watch): "silent" | "wait" | "toast"
-    if not M.failedAtStartup(watch) then return "silent" end
+    if watch.toasted or not M.failedAtStartup(watch) then return "silent" end
     if not watch.exitSeen then
         watch.exitSeen = true
         return "wait"
     end
+    watch.toasted = true
     return "toast"
 end
 
@@ -93,6 +95,33 @@ end
 -- Whether a Pane found by its title has been waited on for as long as it is.
 function M.waitedLongEnough(watch: Watch, now: number): boolean
     return now - watch.since >= M.RELAY_MS
+end
+
+-- A chain of looks made of one-shot timers. `on`: something is still waited for, which the look ends by setting it false; `armed`:
+-- a timer for the next look is out. Tern stops a plugin call after 500 ms of wall time (1.1.0), a blocked native call included,
+-- and nothing after that point runs.
+export type Looks = { on: boolean, armed: boolean }
+
+function M.looks(): Looks
+    return { on = false, armed = false }
+end
+
+-- Starts the chain of `looks`, or leaves the one already out to carry on. `arm` runs a function once, later. Each look arms the
+-- next one before it does anything else, so a look that is stopped midway is followed by another. Should the arming itself be
+-- stopped, the next call here starts the chain again.
+function M.keepLooking(looks: Looks, arm: (run: (cx: any) -> ()) -> (), look: (cx: any) -> ())
+    local function step(cx: any)
+        looks.armed = false
+        if not looks.on then return end
+        arm(step)
+        looks.armed = true
+        look(cx)
+    end
+    if not looks.armed then
+        arm(step)
+        looks.armed = true
+    end
+    looks.on = true
 end
 
 return M

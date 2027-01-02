@@ -105,4 +105,77 @@ test("a launched Pane that fails after a look saw its surface closes silently", 
     eq(panewatch.launchedLook(watch, { exited = 1 }, function() return false end), "close")
 end)
 
+-- A window's timers: `arm` queues a run, `fire` runs the oldest one and says whether it raised, as Tern stops a call.
+local function timers()
+    local queued: { (any) -> () } = {}
+    return queued, function(run: (any) -> ()) table.insert(queued, run) end, function(): boolean
+        local run = table.remove(queued, 1) :: (any) -> ()
+        return (pcall(run, "cx"))
+    end
+end
+
+test("a look stopped midway is followed by another, which delivers the owed click exactly once", function()
+    local queued, arm, fire = timers()
+    local looks = panewatch.looks()
+    local owed, delivered = { "click" }, {}
+    local taken = 0
+    panewatch.keepLooking(looks, arm, function()
+        taken += 1
+        if taken == 1 then error("tern: timer exceeded 500 ms of wall time") end
+        while #owed > 0 do table.insert(delivered, table.remove(owed, 1)) end
+        looks.on = false
+    end)
+    eq(fire(), false)
+    while #queued > 0 do fire() end
+    eq(#delivered, 1)
+    eq(looks.on, false)
+    eq(taken, 2)
+end)
+
+test("a Pane has one chain of looks, however often it is asked for and through a finished watch", function()
+    local queued, arm, fire = timers()
+    local looks = panewatch.looks()
+    local taken = 0
+    local function look() taken += 1 end
+    panewatch.keepLooking(looks, arm, look)
+    panewatch.keepLooking(looks, arm, look)
+    eq(#queued, 1)
+    fire()
+    eq(#queued, 1)
+    looks.on = false
+    panewatch.keepLooking(looks, arm, look)
+    eq(#queued, 1)
+    looks.on = false
+    fire()
+    eq(#queued, 0)
+    eq(taken, 1)
+end)
+
+test("a chain whose next look could not be armed is started again when asked", function()
+    local queued, arm, fire = timers()
+    local looks = panewatch.looks()
+    local taken, stopped = 0, false
+    local function armUnlessStopped(run: (any) -> ())
+        if stopped then error("tern: timer exceeded 500 ms of wall time") end
+        arm(run)
+    end
+    local function look() taken += 1 end
+    panewatch.keepLooking(looks, armUnlessStopped, look)
+    stopped = true
+    eq(fire(), false)
+    eq(#queued, 0)
+    stopped = false
+    panewatch.keepLooking(looks, armUnlessStopped, look)
+    eq(#queued, 1)
+    fire()
+    eq(taken, 1)
+end)
+
+test("a startup failure is toasted once, though the look that said it was stopped before it closed the Pane", function()
+    local watch = panewatch.start(0)
+    eq(panewatch.exitVerdict(watch), "wait")
+    eq(panewatch.exitVerdict(watch), "toast")
+    eq(panewatch.exitVerdict(watch), "silent")
+end)
+
 harness.finish()

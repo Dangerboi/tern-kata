@@ -117,8 +117,8 @@ type OwedAction = { act: string, value: string }
 type PaneState = {
     -- The plugin started this Pane itself.
     launched: boolean,
-    -- The pump runs: the plugin is waiting on the Pane to go live.
-    pumping: boolean,
+    -- The pump's chain of looks; on while the plugin is waiting on the Pane to go live.
+    looks: panewatch.Looks,
     -- When the current watch of the Pane began (panewatch.luau).
     watch: panewatch.Watch,
     -- The agent states went to the Pane since its title last said tern-kata.
@@ -130,7 +130,7 @@ local paneStates: { [number]: PaneState } = {}
 local function paneState(pane: number): PaneState
     local st = paneStates[pane]
     if st then return st end
-    local created: PaneState = {launched = false, pumping = false, watch = panewatch.start(tern.now()), relayed = false, owed = {}}
+    local created: PaneState = {launched = false, looks = panewatch.looks(), watch = panewatch.start(tern.now()), relayed = false, owed = {}}
     paneStates[pane] = created
     return created
 end
@@ -158,7 +158,7 @@ end
 
 local function waiting(pane: number): boolean
     local st = paneStates[pane]
-    return st ~= nil and (st.launched or st.pumping)
+    return st ~= nil and (st.launched or st.looks.on)
 end
 
 -- Links reuse the first kata Pane of the focused Pane's tab that is waited on or live; a parked Pane has no tab. The action is
@@ -331,23 +331,27 @@ end
 
 local function pump(pane: number)
     local st = paneState(pane)
-    if not st.pumping then st.watch = panewatch.start(tern.now()) end
-    st.pumping = true
-    tern.timer(panewatch.delay(st.launched, st.watch, tern.now()), function(cx)
-        if not cx or paneStates[pane] ~= st then return end
+    if not st.looks.on then st.watch = panewatch.start(tern.now()) end
+    panewatch.keepLooking(st.looks, function(run)
+        tern.timer(panewatch.delay(st.launched, st.watch, tern.now()), run)
+    end, function(cx: WindowCx?)
+        if not cx then return end
+        if paneStates[pane] ~= st then
+            st.looks.on = false
+            return
+        end
         local info = cx.session:pane(pane)
         if not info then
-            st.pumping = false
             dropOwed(cx, st)
+            st.looks.on = false
             return
         end
         if st.launched then
             local act = panewatch.launchedLook(st.watch, info, function() return surfaceUp(cx, info) end)
-            if act == "wait" then
-                pump(pane)
-                return
-            end
+            if act == "wait" then return end
             if act == "toast" or act == "close" then
+                -- The Pane goes with what is owed to it: should the close be stopped, the next look says nothing of either.
+                st.owed = {}
                 if act == "toast" and info.exited ~= nil then exitedRightAway(cx, pane, info.exited) end
                 cx.layout:close(pane)
                 return
@@ -357,12 +361,10 @@ local function pump(pane: number)
             local ready = marked[pane] and live(cx, info)
             if ready then deliver(cx, pane) end
             if ready or not marked[pane] or st.relayed or panewatch.waitedLongEnough(st.watch, tern.now()) then
-                st.pumping = false
                 if not ready then dropOwed(cx, st) end
-                return
+                st.looks.on = false
             end
         end
-        pump(pane)
     end)
 end
 
@@ -390,6 +392,7 @@ local function openKata(cx: WindowCx, act: string?, value: string, inTab: boolea
             cx.layout:focus(existing.pane)
             owe(existing.pane, act, value)
             sendOwed(cx, existing.pane)
+            if waiting(existing.pane) then pump(existing.pane) end
             return
         end
     end
@@ -979,7 +982,7 @@ local function followTitle(cx: WindowCx, ev: any)
     if ev.title == "tern-kata" then st.relayed = false end
     if st.relayed then return end
     deliver(cx, ev.pane)
-    if not st.relayed and not st.pumping then pump(ev.pane) end
+    if not st.relayed then pump(ev.pane) end
 end
 
 tern.on("title", function(ev, cx)
@@ -1066,7 +1069,12 @@ local function watchStates()
         stateFailures = if heard then 0 else stateFailures + 1
         tern.timer(programstates.retryDelay(stateFailures), watchStates)
     end
-    local ok, child = pcall(tern.process.spawn, programstates.ARGV, {
+    local child: Child? = nil
+    -- Armed before the spawn, which may take long enough for Tern to stop this call once the child is kept.
+    tern.timer(programstates.SILENT_MS, function()
+        if not heard and child ~= nil and stateWatcher == child then child:kill("kill") end
+    end)
+    local ok, spawned = pcall(tern.process.spawn, programstates.ARGV, {
         stdout = function(line: string, cx: WindowCx?)
             local decoded, event = pcall(tern.json.decode, line)
             if not decoded or not programstates.isEvent(event) then return end
@@ -1088,10 +1096,8 @@ local function watchStates()
         ended()
         return
     end
+    child = spawned
     stateWatcher = child
-    tern.timer(programstates.SILENT_MS, function()
-        if not heard and stateWatcher == child then child:kill("kill") end
-    end)
 end
 
 tern.on("window_start", watchStates)
@@ -1166,7 +1172,13 @@ end
 
 local function releaseCheck()
     withPluginDir(function()
+        -- While the window stays open the check comes round again; it fetches only when an hour has passed since the last one.
+        -- Armed before the check, so a check Tern stops midway does not end the round.
+        local again = tern.timer(releases.CHECK_EVERY * 1000, releaseCheck)
         local check = currentCheck()
+        -- The variable and a linked plugin hold for the whole load; only the toggle can change meanwhile.
+        local off = releases.offBecause(check)
+        if off ~= nil and off ~= "toggle" then again:cancel() end
         if releases.shouldCheck(check) then
             -- Stored before the fetch: a failure counts as a check, and so does a second window starting meanwhile.
             tern.kv.set(KV_LAST_CHECK, check.now)
@@ -1184,10 +1196,6 @@ local function releaseCheck()
                 end
             end)
         end
-        -- While the window stays open the check comes round again; it fetches only when an hour has passed since the last one.
-        -- The variable and a linked plugin hold for the whole load; only the toggle can change meanwhile.
-        local off = releases.offBecause(check)
-        if off == nil or off == "toggle" then tern.timer(releases.CHECK_EVERY * 1000, releaseCheck) end
     end)
 end
 
@@ -1222,6 +1230,8 @@ end
 local function onLoad(cx: WindowCx)
     if loaded then return end
     loaded = true
+    -- In a call of its own, so one stopped below does not leave the window without its release checks.
+    tern.timer(1, releaseCheck)
     if oldTern then warnOldTern(cx) end
     local pending = tern.kv.get(KV_PENDING)
     if pending ~= nil then
@@ -1240,7 +1250,6 @@ local function onLoad(cx: WindowCx)
             tern.kv.set(KV_PENDING, nil)
         end
     end
-    releaseCheck()
 end
 
 -- A plugin step still running when this plugin reloaded (its install replaced the files) ends as an event here, since its
@@ -1411,13 +1420,19 @@ end
 -- version is not installed again, as `tern-kata update` leaves a plugin copy of the same version alone, and a linked one
 -- (a checkout) is left as it is, as the install script would.
 local function watchUpdate(pane: number, version: string, remote: boolean)
-    tern.timer(1000, function(cx)
+    local looks = panewatch.looks()
+    panewatch.keepLooking(looks, function(run) tern.timer(1000, run) end, function(cx: WindowCx?)
         if not cx then return end
         local info = cx.session:pane(pane)
-        if info and info.exited ~= nil and info.exited ~= 0 then return end
-        if info and info.exited == nil then return watchUpdate(pane, version, remote) end
-        if not remote then return end
-        if ownVersion() == version then
+        if info and info.exited == nil then return end
+        if (info and info.exited ~= 0) or not remote then
+            looks.on = false
+            return
+        end
+        local upToDate = ownVersion() == version
+        -- Ended before it acts: a look stopped from here on must not install or toast a second time.
+        looks.on = false
+        if upToDate then
             cx:toast("info", "The tern-kata plugin v" .. version .. " is up to date.")
             return
         end

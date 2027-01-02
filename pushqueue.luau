@@ -23,6 +23,8 @@ export type Queue = {
     _later: (run: (cx: any) -> ()) -> (),
     _pending: { [number]: string },
     _order: { number },
+    -- By url: the reads begun and not ended, which is more than 0 only after a call Tern stopped.
+    _reads: { [string]: number },
     _armed: boolean,
     _log: (text: string) -> (),
 }
@@ -35,7 +37,7 @@ Queue.__index = Queue
 -- A pane that closes is dropped through the mount controller (`Controller.forget`, which owns the queue), so one call
 -- ends a pane's state and its queued push together.
 function M.new(handle: (pane: number, url: string, cx: any, may_decode: boolean) -> string, later: (run: (cx: any) -> ()) -> (), log: (text: string) -> ()): Queue
-    local self: Queue = setmetatable({ _handle = handle, _later = later, _pending = {}, _order = {}, _armed = false, _log = log }, Queue) :: any
+    local self: Queue = setmetatable({ _handle = handle, _later = later, _pending = {}, _order = {}, _reads = {}, _armed = false, _log = log }, Queue) :: any
     return self
 end
 
@@ -43,38 +45,38 @@ local drain
 
 local function arm(self: Queue)
     if self._armed then return end
-    self._armed = true
     self._later(function(cx: any) drain(self, cx) end)
+    self._armed = true
 end
 
+-- Tern may stop the call midway (500 ms of wall time in 1.1.0), so the next drain is armed first and a push stays in the queue
+-- until its read has ended. One whose read was stopped twice is given up, as it would pause every timer each time.
 function drain(self: Queue, cx: any)
     self._armed = false
-    local order, pending = self._order, self._pending
-    self._order, self._pending = {}, {}
+    if #self._order == 0 then return end
+    arm(self)
     local decoded = false
-    local deferred: { number } = {}
-    for _, pane in order do
-        local url = pending[pane]
+    for _, pane in table.clone(self._order) do
+        local url = self._pending[pane]
+        if url == nil then continue end
+        local reads = self._reads[url] or 0
+        if reads == 2 then
+            Queue.drop(self, pane)
+            self._reads[url] = nil
+            continue
+        end
+        self._reads[url] = reads + 1
         local ok, cost = (pcall :: any)(self._handle, pane, url, cx, not decoded)
         if not ok then
             self._log("tern-kata: could not read a state push (" .. tostring(cost) .. ")")
             decoded = true
         elseif cost == "decoded" then
             decoded = true
-        elseif cost == "deferred" then
-            table.insert(deferred, pane)
         end
+        -- What was deferred keeps its place; a newer push of the pane that came during the read stays too.
+        if not (ok and cost == "deferred") and self._pending[pane] == url then Queue.drop(self, pane) end
+        self._reads[url] = nil
     end
-    -- What was deferred keeps its place ahead of anything added during the drain, unless a newer push of the pane came (a newer push of
-    -- its host comes after it, so the newest state is still read last).
-    for index = #deferred, 1, -1 do
-        local pane = deferred[index]
-        if self._pending[pane] == nil then
-            self._pending[pane] = pending[pane]
-            table.insert(self._order, 1, pane)
-        end
-    end
-    if #self._order > 0 then arm(self) end
 end
 
 -- A pane that closed: its push, if one waits, is never read, or the read would make state for a pane that is gone.

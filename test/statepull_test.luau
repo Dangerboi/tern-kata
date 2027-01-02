@@ -187,4 +187,16 @@ test("an answer with no url and a host that is gone take nothing", function()
     eq(#f.accepted, 0)
 end)
 
+test("a retry whose arming was stopped midway leaves the host one for the next failed ask", function()
+    local f, focus = setup()
+    focus(20)
+    local arm = f.pull._env.later
+    f.pull._env.later = function() error("tern: timer exceeded 500 ms of wall time") end
+    pcall(f.sent[1].done, "cx", nil)
+    f.pull._env.later = arm
+    focus(20)
+    f.sent[2].done("cx", nil)
+    eq(#f.timers, 1)
+end)
+
 harness.finish()
