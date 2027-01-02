@@ -412,6 +412,8 @@ func outcomeOf(msg Msg) (connection int, how outcome, err error, ok bool) {
 		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case CrunchSettled:
 		return msg.Connection, outcomeFor(false, msg.Err, false, false), msg.Err, true
+	case CrunchStarted:
+		return msg.Connection, outcomeFor(false, msg.Err, false, msg.Existing != nil), msg.Err, true
 	case DatesResultMsg:
 		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, msg.Record.Unknown, false), msg.Err, true
 	case IssueDeleted:
@@ -553,6 +555,12 @@ func phraseOf(m Model, msg Msg) (string, bool) {
 		return "the request to cancel a run", true
 	case RunReaped:
 		return "marking a run unknown", true
+	case CrunchStarted:
+		// Only a late answer is worded, and only the switch that forgot the start knows what it was.
+		if m.old == nil || m.old.crunch == "" {
+			return "starting a Crunch run", true
+		}
+		return m.old.crunch, true
 	case CrunchSettled:
 		if msg.QuestionID == "" {
 			return "taking the Crunch recommendations", true
@@ -725,6 +733,8 @@ type oldNames struct {
 	undos map[uint64]string
 	// tokenName is the name the token card held.
 	tokenName string
+	// crunch is the start or resume of a Crunch run that had not answered.
+	crunch string
 }
 
 // issueRef is how a Notice names the Issue: its project#id, else its short id.
@@ -786,6 +796,13 @@ func (m Model) namesBefore() *oldNames {
 		}
 	}
 	old.tokenName = strings.TrimSpace(m.TokenForm.Values.Name)
+	if sent := m.crunchOut; sent != nil {
+		doing := "starting "
+		if sent.verb == "continue" {
+			doing = "continuing "
+		}
+		old.crunch = doing + sent.thing
+	}
 	for _, job := range m.Jobs.Jobs {
 		old.jobs[job.UID] = job.Name
 	}

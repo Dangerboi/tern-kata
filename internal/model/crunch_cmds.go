@@ -26,6 +26,9 @@ func (StartCrunch) cmd() {}
 
 // CrunchStarted answers StartCrunch. Existing is the Project's run that kept another from starting.
 type CrunchStarted struct {
+	// Connection is the command's; an answer from an older one is dropped.
+	Connection int
+
 	Run      CrunchRun
 	Resumed  bool
 	Lead     AgentEntry

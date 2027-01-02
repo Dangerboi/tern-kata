@@ -348,6 +348,8 @@ func staleConnection(m Model, msg Msg) bool {
 	switch msg := msg.(type) {
 	case ProjectLoaded:
 		return msg.Connection != m.Connection
+	case CrunchStarted:
+		return msg.Connection != m.Connection
 	case AttentionCleared:
 		return msg.Connection != m.Connection
 	case AgentAttentionWritten:

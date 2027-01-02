@@ -394,7 +394,6 @@ func TestAnswersAfterADaemonSwitchChangeNothing(t *testing.T) {
 	m, _ = model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other", Daemon: model.Daemon{Name: "other", UID: "uidB"}})
 	notice, runs := m.Notice, len(m.CrunchRuns)
 	for _, answer := range []model.Msg{
-		model.CrunchStarted{Err: errors.New("late")},
 		model.CrunchStateSet{IssueRef: "work#r", Err: errors.New("late")},
 		model.CrunchDriven{Lines: []string{"late"}},
 		model.CrunchPreviewed{ProjectID: 7},
@@ -432,6 +431,88 @@ func TestTheCardNamesTheClosesThatWaitToBeAccepted(t *testing.T) {
 func TestAStartWithNothingToWorkOnOpensTheCardAgainAtTheLabel(t *testing.T) {
 	for name, focus := range map[string]model.Column{"list": model.ColumnList, "detail": model.ColumnDetail} {
 		t.Run(name, func(t *testing.T) { startsWithNothing(t, focus) })
+	}
+}
+
+func TestARefusedStartOpensTheCardAgainOverTheCollectionsColumn(t *testing.T) {
+	m, _ := press(crunchPane(t), "shift+z")
+	m = typeInto(m, model.CrunchCardLabel, "crunch-trail")
+	m, _ = press(m, "ctrl+t")
+	m.Focus = model.ColumnCollections
+	m, _ = model.Update(m, model.CrunchStarted{Err: &model.CrunchNoWorkError{Why: "nothing", Unlabelled: true}})
+	if m.CurrentMode() != model.ModeCrunch || m.Crunch.Values.Label != "crunch-trail" {
+		t.Errorf("mode %s, form %+v, notice %q", m.CurrentMode(), m.Crunch, m.Notice)
+	}
+}
+
+// onDaemonB switches the Pane to a daemon that does not tell its uid, and shows its Project work.
+func onDaemonB(t *testing.T, m model.Model) model.Model {
+	t.Helper()
+	m, ask := switchDaemon(t, m)
+	m, _ = model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other", Daemon: model.Daemon{Name: "other"}})
+	m.Bound, m.Project = true, model.Project{ID: 7, UID: "p", Name: "work"}
+	m.Collection = model.Collection{View: "project", ProjectUID: "p", Title: "work"}
+	m, _ = model.Update(m, model.AgentStatesMsg{})
+	// The records of the daemon left would show its run on the card here, since neither daemon's uid is known.
+	m.CrunchRuns = nil
+	return m
+}
+
+func TestALateStartAnswerOfTheDaemonLeftIsNotTakenForTheNewStarts(t *testing.T) {
+	a := crunchRun(model.CrunchRunning)
+	a.IssueRef = "work#a"
+	b := crunchRun(model.CrunchRunning)
+	b.IssueRef = "work#b"
+	for _, late := range []struct {
+		name   string
+		resume bool
+		answer model.CrunchStarted
+		notice string
+	}{
+		{"start failed", false, model.CrunchStarted{Err: errors.New("boom")}, "Starting a Crunch run on work (boom) failed on the old daemon."},
+		{"start landed", false, model.CrunchStarted{Run: a, Runs: []model.CrunchRun{a}}, ""},
+		{"start met a run", false, model.CrunchStarted{Existing: &a, Runs: []model.CrunchRun{a}}, "Starting a Crunch run on work was not done on the old daemon: it had changed."},
+		{"resume failed", true, model.CrunchStarted{Err: errors.New("boom")}, "Continuing the Crunch run on work (boom) failed on the old daemon."},
+		{"resume landed", true, model.CrunchStarted{Run: a, Resumed: true, Runs: []model.CrunchRun{a}}, ""},
+	} {
+		t.Run(late.name, func(t *testing.T) {
+			var m model.Model
+			var cmds []model.Cmd
+			if late.resume {
+				m, cmds = press(openRun(t, crunchRun(model.CrunchPaused)), "p")
+			} else {
+				m, _ = press(crunchPane(t), "shift+z")
+				m, cmds = press(m, "ctrl+t")
+			}
+			first, ok := agentCmd[model.StartCrunch](cmds)
+			if !ok || first.Resume != late.resume {
+				t.Fatalf("cmds %#v", cmds)
+			}
+			m = onDaemonB(t, m)
+			m, _ = press(m, "shift+z")
+			m, cmds = press(m, "ctrl+t")
+			second, ok := agentCmd[model.StartCrunch](cmds)
+			if !ok {
+				t.Fatalf("no start on the new daemon: %#v", cmds)
+			}
+
+			answer := late.answer
+			answer.Connection = first.Connection
+			before := m.Notice
+			m, cmds = model.Update(m, answer)
+			want := before
+			if late.notice != "" {
+				want = late.notice
+			}
+			if !strings.HasSuffix(m.Notice, want) || len(m.CrunchRuns) != 0 || len(cmds) != 0 {
+				t.Errorf("after A's answer: notice %q, want %q; runs %v, cmds %#v", m.Notice, want, m.CrunchRuns, cmds)
+			}
+
+			m, _ = model.Update(m, model.CrunchStarted{Connection: second.Connection, Run: b, Runs: []model.CrunchRun{b}})
+			if len(m.CrunchRuns) != 1 || m.CrunchRuns[0].IssueRef != "work#b" || !strings.Contains(m.Notice, "Started Crunch") {
+				t.Errorf("B's answer: notice %q, runs %v", m.Notice, m.CrunchRuns)
+			}
+		})
 	}
 }
 

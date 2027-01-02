@@ -40,6 +40,11 @@ func TestStartingCrunchRecordsTheRunAndItsLead(t *testing.T) {
 		t.Fatal("the run's Issue is not open")
 	}
 	ran := h.runCount()
+	stale := h.startCmd()
+	stale.Connection = 3
+	if got := as[model.CrunchStarted](t, run(t, h.gateway, stale)); got.Err == nil || got.Connection != 3 {
+		t.Errorf("a start on a connection left behind: %+v", got)
+	}
 	again := as[model.CrunchStarted](t, run(t, h.gateway, h.startCmd()))
 	if again.Err != nil || again.Existing == nil || again.Existing.IssueUID != record.IssueUID || h.runCount() != ran {
 		t.Fatalf("a second run: %+v", again)

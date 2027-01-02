@@ -245,7 +245,9 @@ func init() {
 	// The answers of a Crunch command carry no connection, so these pin theirs without stamping it: a start or a drive asked on a
 	// connection the Pane has left writes nothing.
 	local(func(g *Gateway, ctx context.Context, cmd model.StartCrunch) model.Msg {
-		return g.startCrunch(withConnection(ctx, cmd.Connection), cmd)
+		out := g.startCrunch(withConnection(ctx, cmd.Connection), cmd)
+		out.Connection = cmd.Connection
+		return out
 	})
 	local(func(g *Gateway, ctx context.Context, cmd model.DriveCrunch) model.Msg {
 		return g.driveCrunch(withConnection(ctx, cmd.Connection), cmd)
