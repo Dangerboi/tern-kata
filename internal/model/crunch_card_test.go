@@ -649,3 +649,119 @@ func TestANotSentCrunchCommandIsSaidNotSentAtTheSwitch(t *testing.T) {
 		})
 	}
 }
+
+// labelledCard is the card open on a Project with the labels bug, build and crunch-trial, as kata answered the card's own read.
+func labelledCard(t *testing.T) model.Model {
+	t.Helper()
+	m, cmds := press(crunchPane(t), "shift+z")
+	for _, cmd := range cmds {
+		if load, ok := cmd.(model.LoadFieldLabels); ok && load.ProjectID == 7 {
+			m, _ = model.Update(m, model.FieldLabelsLoaded{UID: load.UID, Labels: []string{"crunch-trial", "build", "bug"}})
+			return m
+		}
+	}
+	t.Fatalf("the card reads no labels: %v", cmds)
+	return m
+}
+
+func TestTheCrunchCardSuggestsTheProjectsLabels(t *testing.T) {
+	m := labelledCard(t)
+	if labels, _ := m.CrunchLabels(); !slices.Equal(labels, []string{"bug", "build", "crunch-trial"}) {
+		t.Fatalf("an empty field suggests %v", labels)
+	}
+	m = typeInto(m, model.CrunchCardLabel, "B")
+	m, _ = press(m, "down")
+	m, _ = press(m, "down") // stays on the last
+	if labels, picked := m.CrunchLabels(); !slices.Equal(labels, []string{"bug", "build"}) || picked != 1 {
+		t.Fatalf("B suggests %v, on %d", labels, picked)
+	}
+	// The pick is a label, not a place: it stays on build as the list around it changes, and goes with it.
+	longer := m
+	longer.Crunch.Labels = []string{"blue", "bug", "build"}
+	if labels, picked := longer.CrunchLabels(); labels[picked] != "build" {
+		t.Errorf("with one label more the pick is %s", labels[picked])
+	}
+	if other := typeInto(m, model.CrunchCardLabel, "ug"); other.Crunch.Values.Label != "Bug" {
+		t.Fatalf("typed %q", other.Crunch.Values.Label)
+	} else if labels, picked := other.CrunchLabels(); labels[picked] != "bug" {
+		t.Errorf("for Bug the pick is %s", labels[picked])
+	}
+	on := typeInto(m, model.CrunchCardLabel, "u")
+	back, _ := press(on, "backspace")
+	for _, m := range []model.Model{on, back} {
+		if labels, picked := m.CrunchLabels(); labels[picked] != "build" {
+			t.Errorf("for %q the pick is %s", m.Crunch.Values.Label, labels[picked])
+		}
+	}
+	if up, _ := press(m, "up"); up.Crunch.Suggestion != "bug" {
+		t.Errorf("up left the pick on %s", up.Crunch.Suggestion)
+	}
+	m.Crunch.BadField, m.Crunch.Err = model.CrunchCardLabel, errors.New("no open Issue has it")
+	m, _ = press(m, "ctrl+space")
+	if m.Crunch.Values.Label != "build" || m.Crunch.Err != nil || m.Crunch.BadField != "" {
+		t.Fatalf("completed to %q", m.Crunch.Values.Label)
+	}
+	// In another field the keys leave the label alone.
+	m = typeInto(m, model.CrunchCardLabel, "x")
+	m = typeInto(m, model.CrunchCardLimit, "2")
+	m, _ = press(m, "ctrl+space")
+	if labels, _ := m.CrunchLabels(); len(labels) != 0 || m.Crunch.Values.Label != "buildx" || m.Crunch.Values.Limit != "2" {
+		t.Errorf("suggests %v, values %+v", labels, m.Crunch.Values)
+	}
+}
+
+func TestLabelsReadForAnotherProjectOrDaemonAreNotSuggested(t *testing.T) {
+	for name, change := range map[string]func(*model.Model){
+		"Project": func(m *model.Model) { m.Crunch.ProjectID = 8 },
+		"daemon":  func(m *model.Model) { m.Connection++ },
+	} {
+		m, cmds := press(crunchPane(t), "shift+z")
+		change(&m)
+		for _, cmd := range cmds {
+			if load, ok := cmd.(model.LoadFieldLabels); ok {
+				m, _ = model.Update(m, model.FieldLabelsLoaded{UID: load.UID, Labels: []string{"bug"}})
+			}
+		}
+		if m.Crunch.Labels != nil {
+			t.Errorf("%s: took %v", name, m.Crunch.Labels)
+		}
+	}
+}
+
+// The labels arrive while a start is out and the card closed; the refused start opens it again, which reads them again.
+func TestACardOpenedAgainByARefusedStartReadsItsLabels(t *testing.T) {
+	m, _ := press(crunchPane(t), "shift+z")
+	m = typeInto(m, model.CrunchCardLabel, "crunch-trail")
+	m, _ = press(m, "ctrl+g")
+	m, cmds := model.Update(m, model.CrunchStarted{Connection: m.Connection, Err: &model.CrunchNoWorkError{Why: "no open Issue has the label", Unlabelled: true}})
+	uid := ""
+	for _, cmd := range cmds {
+		if load, ok := cmd.(model.LoadFieldLabels); ok {
+			uid = load.UID
+			m, _ = model.Update(m, model.FieldLabelsLoaded{UID: uid, Err: errors.New("down")})
+		}
+	}
+	if !m.Crunch.Open || m.Crunch.LabelsErr == nil {
+		t.Fatalf("open %v, labels %v, %v", m.Crunch.Open, m.Crunch.Labels, m.Crunch.LabelsErr)
+	}
+	// A later read that fails leaves the labels there are.
+	known := labelledCard(t)
+	known, _ = model.Update(known, model.FieldLabelsLoaded{UID: uid, Err: errors.New("down")})
+	if labels, _ := known.CrunchLabels(); len(labels) != 3 || known.Crunch.LabelsErr != nil {
+		t.Errorf("after a failed read: %v, %v", labels, known.Crunch.LabelsErr)
+	}
+	// Labels that could not be read keep no run from starting.
+	if _, cmds = press(m, "ctrl+g"); !slices.ContainsFunc(cmds, func(c model.Cmd) bool { _, ok := c.(model.StartCrunch); return ok }) {
+		t.Errorf("no start: %v", cmds)
+	}
+}
+
+func TestTheArrowsScrollTheCrunchPreviewWhileItIsShown(t *testing.T) {
+	m := labelledCard(t)
+	m.Crunch.Preview = &model.CrunchPlan{Start: []model.CrunchCandidate{{UID: "a", Ref: "work#a"}, {UID: "b", Ref: "work#b"}}}
+	m.Crunch.PreviewOf = m.Crunch.Values
+	m, _ = press(m, "down")
+	if _, picked := m.CrunchLabels(); m.Crunch.Cursor != 1 || picked != 0 {
+		t.Errorf("cursor %d, picked %d", m.Crunch.Cursor, picked)
+	}
+}

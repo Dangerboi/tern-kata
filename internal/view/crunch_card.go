@@ -38,6 +38,49 @@ func crunchLayer(m model.Model) tern.Element {
 	return crunchForm(m)
 }
 
+// crunchLabelsShown is how many labels the line under the Label field names at most.
+const crunchLabelsShown = 6
+
+// crunchLabels is the line under the Label field: the Project's labels that start with what is typed, the picked one strong while the
+// field has the focus. It is always drawn and always one line, so the fields below keep their place when the labels arrive.
+func crunchLabels(m model.Model) tern.Element {
+	form := m.Crunch
+	// A text held to one line gives up its height to a card taller than the Pane, hence the minimum.
+	line := func(tone ui.Tone, spans ...ui.Span) tern.Element {
+		return ui.Text{Common: ui.Common{Key: "completion", Tone: tone, Min: &ui.Bounds{H: ui.Lines(1)}}, Spans: spans, Lines: 1}
+	}
+	said := func(tone ui.Tone, text string) tern.Element { return line(tone, toneText("", tone, text).Spans...) }
+	labels, picked := m.CrunchLabels()
+	switch {
+	case form.LabelsErr != nil:
+		return said(ui.ToneMuted, "The Project's labels could not be read: "+model.Reason(form.LabelsErr))
+	case form.Labels == nil:
+		return said(ui.TonePending, model.Progress("Reading", "the Project's labels"))
+	case len(form.Labels) == 0:
+		return said(ui.ToneMuted, "This Project has no labels.")
+	case len(labels) == 0:
+		return said(ui.ToneWarning, "No label of this Project starts with that.")
+	}
+	// The picked label comes second at the latest, so a line cut short by a narrow Pane mostly still shows it.
+	first := max(0, picked-1)
+	last := min(first+crunchLabelsShown, len(labels))
+	var spans []ui.Span
+	for i := first; i < last; i++ {
+		if i > first {
+			spans = append(spans, ui.Span{T: ", "})
+		}
+		style := ""
+		if i == picked && form.Field == model.CrunchCardLabel {
+			style = "accent strong"
+		}
+		spans = append(spans, ui.Span{T: labels[i], S: style})
+	}
+	if more := len(labels) - (last - first); more > 0 {
+		spans = append(spans, ui.Span{T: " and " + strconv.Itoa(more) + " more"})
+	}
+	return line(ui.ToneMuted, spans...)
+}
+
 func crunchOverlay(m model.Model) ui.Overlay {
 	return ui.Overlay{Common: ui.Common{Key: layerKey(model.CardCrunch)}, Head: ui.T(model.CrunchCardTitle), Meta: ui.T(m.Crunch.Project), Icon: ui.IconPlay, Modal: true, Size: ui.SizeLG}
 }
@@ -71,6 +114,9 @@ func crunchForm(m model.Model) tern.Element {
 				Common: ui.Common{Key: string(name), Tone: tone, Aria: words.label},
 				Field:  ui.Field{Text: text, Cursor: caretAt(form.Caret, name, text), Mode: "insert"},
 			})...)
+		}
+		if name == model.CrunchCardLabel {
+			children = append(children, crunchLabels(m))
 		}
 		if form.BadField == name && form.Err != nil {
 			children = append(children, toneText(string(name)+"-error", ui.ToneError, form.Err.Error()))

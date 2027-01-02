@@ -40,7 +40,9 @@ The programs run with your own settings. tern-kata adds no permission or sandbox
 
 ## Start a run
 
-**In the Pane:** press `Shift+Z` on the Issues Page while it shows a Project, or click **Crunch** above the list (hidden in a narrow Pane), or choose **Crunch** in the Menu. The card holds the options. **Preview** (`Ctrl+R`) shows what a run would work on, and **Split** (`Ctrl+S`), **Tab** (`Ctrl+T`) or **Background** (`Ctrl+G`) starts it with the lead in that place. A start that would find nothing to work on makes no run: the card opens again and says why, such as a label no open Issue has.
+**In the Pane:** press `Shift+Z` on the Issues Page while it shows a Project, or click **Crunch** above the list (hidden in a narrow Pane), or choose **Crunch** in the Menu. The card holds the options. Under **Label** it names the Project's labels that start with what you typed: `↓`/`↑` pick one (with a preview shown they scroll that), and `Ctrl+Space` fills it in. **Preview** (`Ctrl+R`) shows what a run would work on, and **Split** (`Ctrl+S`), **Tab** (`Ctrl+T`) or **Background** (`Ctrl+G`) starts it with the lead in that place. A start that would find nothing to work on makes no run: the card opens again and says why, such as a label no open Issue has.
+
+![The Crunch card for acme-shop with "p" typed into Label: under the field the labels payments (picked) and performance, then Lowest priority on P3, Every priority, Limit, Parallel, Verify and Pull requests, and the buttons Split, Tab, Background, Preview and Cancel](../images/crunch-card.png)
 
 **From a shell**, in a folder bound to the Project:
 
@@ -108,6 +110,8 @@ Your answers are saved as comments on the Issues too.
 While a run of the Project shown is on or paused, the Page bar and the Menu have a **Crunch** Page (`7`). It goes when the run ends, and the Pane says so.
 
 The waiting questions come first, the one that holds up most at the top, each with its ticket, its findings, its choices with the recommendation marked, and the tickets it holds up. Below them is the state of the run: being worked, waiting on pull requests, waiting and for what, closed, handed over, skipped and left out.
+
+![The Crunch Page with two waiting questions: the first, "Should the badge count items or products?", shows its findings and the choices "Count items everywhere (recommended)" and "Count products everywhere", with Own words, Put off and Take all recommendations; below, the two Issues that wait for an answer](../images/crunch-page.png)
 
 | Key or button | Does |
 |---|---|
