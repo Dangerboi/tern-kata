@@ -474,3 +474,19 @@ func cursorStays(t *testing.T, before string) {
 		t.Errorf("from %q the cursor went to %q by itself", before, at)
 	}
 }
+
+func TestTheCursorStaysOnItsRowWithNoProjectShown(t *testing.T) {
+	m := idleCrunchPage(t)
+	m, _ = press(m, "1")
+	m.Bound, m.Collection, m.CrunchPage.Place = false, model.InboxCollection(), "e1"
+	m, _ = press(m, "7")
+	above := inOtherProject()
+	above.IssueUID, above.ProjectID, above.Project = "r9", 9, "acme"
+	m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{inOtherProject(), above}})
+	if runs := m.CrunchOtherRuns(); len(runs) != 2 || runs[0].IssueUID != "r9" {
+		t.Fatalf("fixture: runs %+v", runs)
+	}
+	if at := m.SelectedCrunchPlace(); at != "r8" {
+		t.Errorf("the cursor went to %q by itself", at)
+	}
+}

@@ -586,7 +586,8 @@ func (m Model) followCrunchPage(before Model, cmds []Cmd) (Model, []Cmd) {
 		return m, cmds
 	}
 	// The cursor of a Page without a run stays on the row it was drawn on when others are listed above it.
-	if _, read, _ := m.CrunchEarlierRuns(); m.CrunchPage.Place == "" || read && !slices.Contains(m.crunchPlaces(), m.CrunchPage.Place) {
+	_, read, _ := m.CrunchEarlierRuns()
+	if _, shown := m.crunchProject(); m.CrunchPage.Place == "" || (read || !shown) && !slices.Contains(m.crunchPlaces(), m.CrunchPage.Place) {
 		m.CrunchPage.Place = m.SelectedCrunchPlace()
 	}
 	if before.Page != PageCrunch {

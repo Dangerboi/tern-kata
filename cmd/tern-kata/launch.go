@@ -850,7 +850,8 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 the one --project names from any folder (also for pause, stop
                                 and status). That Project's folder is this one when it is the
                                 Project's, else the one its run works in, its checkout in
-                                agent.toml or worker.toml, or one tern-kata was opened in. A lead
+                                agent.toml or worker.toml, or the main checkout tern-kata was
+                                opened in. A lead
                                 agent on the run's own Issue prepares each one, asks you what it
                                 cannot settle, and has a subagent work it in a worktree of its
                                 own. It takes P3 and more urgent; --priority moves that floor
