@@ -337,6 +337,23 @@ func TestCrunchDryRunPrintsThePlanAndStartsNothing(t *testing.T) {
 	}
 }
 
+func TestCrunchDryRunSaysWhyThereIsNothingToWorkOn(t *testing.T) {
+	f := newCrunchFake()
+	f.previewed = model.CrunchPreviewed{Plan: model.CrunchPlan{Unlabelled: true}}
+	out, err := f.run(t, "--label", "crunch-trail", "--dry-run")
+	if want := "Dry run in demo: nothing was started.\nNothing to work on: no open Issue has the label \"crunch-trail\".\n"; err != nil || out != want {
+		t.Errorf("printed %q (%v), want %q", out, err, want)
+	}
+
+	f = newCrunchFake()
+	f.previewed = model.CrunchPreviewed{Plan: model.CrunchPlan{LeftOut: []model.CrunchLeft{{Ref: "demo#dd44", Why: "owned by sam"}}}}
+	out, err = f.run(t, "--dry-run")
+	want := "Dry run in demo: nothing was started.\nNothing to work on: no Issue is ready (demo#dd44: owned by sam).\nLeft out:\n  demo#dd44: owned by sam\n"
+	if err != nil || out != want {
+		t.Errorf("printed %q (%v), want %q", out, err, want)
+	}
+}
+
 func TestCrunchStatusPrintsTheRunAndItsPlan(t *testing.T) {
 	run := crunchRun(model.CrunchPaused)
 	run.Pause, run.PauseNote, run.Started = model.CrunchPauseQuota, "429 from the provider", 1

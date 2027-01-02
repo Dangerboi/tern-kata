@@ -123,7 +123,11 @@ type CrunchCardState struct {
 }
 
 // crunchSent is the one start, pause, continue or stop that has not answered: what the Notice of its failure names.
-type crunchSent struct{ verb, thing string }
+type crunchSent struct {
+	verb, thing string
+	// card is the form a start was sent from, which opens again when there is nothing to work on.
+	card CrunchCardState
+}
 
 var crunchTable = fieldTable[CrunchCardState]{
 	form: func(m *Model) *CrunchCardState { return &m.Crunch },
@@ -391,7 +395,7 @@ func startCrunch(m Model, action Action, placement AgentPlacement) (Model, []Cmd
 	card := m.Crunch
 	cmd := StartCrunch{Connection: m.Connection, Workspace: m.crunchWorkspace(card.ProjectID), PaneBlock: m.PaneBlock, Actor: m.MessageActor(),
 		ProjectID: card.ProjectID, ProjectName: card.Project, Flags: flags, Placement: placement, Inbox: strings.TrimSpace(m.InboxUser)}
-	m.crunchOut = &crunchSent{verb: "start", thing: "a Crunch run on " + card.Project}
+	m.crunchOut = &crunchSent{verb: "start", thing: "a Crunch run on " + card.Project, card: card}
 	m.Crunch = CrunchCardState{}
 	return m.say(Progress("Starting", "Crunch on "+card.Project)), []Cmd{cmd}
 }
@@ -501,6 +505,16 @@ func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 		return m.fail(Refused(sent.verb, sent.thing, fmt.Sprintf("one is going already, %s", m.RefOf(msg.Existing.IssueRef)))), nil
 	case msg.Err != nil:
 		text := Cannot(sent.verb, sent.thing, msg.Err)
+		if none, ok := errors.AsType[*CrunchNoWorkError](msg.Err); ok {
+			// Only over the list it was opened from: the person may have gone on to something else.
+			if project, on := m.crunchProject(); on && project.ID == sent.card.ProjectID && m.CurrentMode() == ModeList {
+				m.Crunch = sent.card
+				m.Crunch.BadField, m.Crunch.Err = "", errors.New(text)
+				if none.Unlabelled {
+					m.Crunch.BadField, m.Crunch.Field, m.Crunch.Caret = CrunchCardLabel, CrunchCardLabel, Caret{}
+				}
+			}
+		}
 		if msg.Note != "" {
 			text += " " + msg.Note
 		}
@@ -806,6 +820,16 @@ func (m Model) crunchPreviewRows(plan CrunchPlan) []CrunchRow {
 		left.rows = append(left.rows, leftRow(l))
 	}
 	return crunchSectionRows(work, closing, waiting, left)
+}
+
+// CrunchNothing says that a previewed run would find nothing to work on, and why; "" when it would.
+func (m Model) CrunchNothing() string {
+	p := m.Crunch.Preview
+	if p == nil || !p.NoWork() {
+		return ""
+	}
+	flags, _, _ := m.Crunch.PreviewOf.flags()
+	return "Nothing to work on: " + p.Nothing(flags) + "."
 }
 
 // CrunchBelowFloor says how many Issues the floor of a previewed run leaves out, "" for none.

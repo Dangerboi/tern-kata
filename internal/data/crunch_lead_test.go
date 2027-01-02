@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -285,12 +286,36 @@ func TestCrunchFinishHandsOverWorkTheRunMayNotClose(t *testing.T) {
 	uid, ref, entry := f.started("One", model.CrunchRunCloses)
 	sha := f.work(entry, "one.txt")
 	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
-	if got := f.entry(uid); got.Stage != model.CrunchHanded || !got.Finished || got.Commit != sha {
+	if got := f.entry(uid); got.Stage != model.CrunchHanded || !got.Finished || got.Commit != sha || got.Fetch != "" {
 		t.Fatalf("entry %+v", got)
 	}
 	state := f.state(uid)
 	if state.Status != "open" || state.Owner != "" || state.Mark == nil || state.Mark.Commit != sha || !slices.Contains(state.Labels, needsReviewLabel) {
 		t.Errorf("state %+v", state)
+	}
+}
+
+// A finished branch that only the worktree's own repository has, as with an ovnfs checkout, comes with the command that fetches it.
+func TestCrunchFinishSaysHowToGetABranchTheCheckoutDoesNotHave(t *testing.T) {
+	f := newLeadFixture(t, model.CrunchFlags{})
+	uid, ref, entry := f.started("One", model.CrunchRunCloses)
+	apart := filepath.Join(t.TempDir(), "apart")
+	git(t, f.repo, "clone", "-q", "--branch", entry.Branch, f.repo, apart)
+	git(t, apart, "config", "user.name", "tester")
+	git(t, apart, "config", "user.email", "tester@example.com")
+	f.change(func(r *model.CrunchRun) { r.Issue(uid).Worktree = apart })
+	sha := f.work(f.entry(uid), "one.txt")
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
+	got := f.entry(uid)
+	if got.Stage != model.CrunchHanded || got.Fetch == "" || !strings.Contains(got.Reason, got.Fetch) || !strings.Contains(got.Reason, apart) {
+		t.Fatalf("entry %+v", got)
+	}
+	git(t, f.repo, "worktree", "remove", "--force", entry.Worktree)
+	if out, err := exec.Command("bash", "-c", got.Fetch).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", got.Fetch, err, out)
+	}
+	if head := gitOutput(t, f.repo, "rev-parse", entry.Branch); head != sha {
+		t.Errorf("the branch is at %s, want %s", head, sha)
 	}
 }
 

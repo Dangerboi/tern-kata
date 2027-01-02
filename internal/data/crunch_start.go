@@ -245,6 +245,15 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 			return failed(err)
 		}
 	}
+	// A run with nothing to work on would end at once, after it made an Issue and opened a terminal.
+	asked := model.CrunchRun{ProjectID: cmd.ProjectID, Project: cmd.ProjectName, Flags: cmd.Flags, State: model.CrunchRunning, Checkout: site.dir}
+	issues, err := g.crunchIssues(ctx, asked)
+	if err != nil {
+		return failed(err)
+	}
+	if plan := model.PlanCrunch(asked, issues); plan.NoWork() {
+		return failed(&model.CrunchNoWorkError{Why: plan.Nothing(cmd.Flags), Unlabelled: plan.Unlabelled})
+	}
 	// Read before the lead starts, so that nothing it does counts as having been there.
 	before, changesErr := crunchChanges(ctx, site.dir)
 	var uid, ref string

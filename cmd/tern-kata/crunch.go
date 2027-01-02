@@ -305,7 +305,12 @@ func previewCrunch(flags model.CrunchFlags, project model.Project, workspace str
 	if previewed.Merging != "" {
 		fmt.Fprintln(&b, previewed.Merging)
 	}
-	writeCrunchPlan(&b, previewed.Plan, nil)
+	if previewed.Plan.NoWork() {
+		fmt.Fprintf(&b, "Nothing to work on: %s.\n", previewed.Plan.Nothing(flags))
+	}
+	if !previewed.Plan.NoWork() || len(previewed.Plan.Waiting)+len(previewed.Plan.LeftOut) > 0 {
+		writeCrunchPlan(&b, previewed.Plan, nil)
+	}
 	_, err := io.WriteString(out, b.String())
 	return err
 }

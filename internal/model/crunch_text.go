@@ -146,7 +146,11 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		case CrunchHanded:
 			if t.Finished {
 				if t.Branch != "" {
-					line += " (branch " + oneLine(t.Branch) + ")"
+					line += " (branch " + oneLine(t.Branch)
+					if t.Fetch != "" {
+						line += ", not in your repository yet: `" + t.Fetch + "`"
+					}
+					line += ")"
 				}
 				handed = append(handed, line)
 			} else {

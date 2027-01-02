@@ -498,3 +498,28 @@ func TestCrunchPlanDoesNotTakeAMergeToComeForNothingToDo(t *testing.T) {
 		t.Errorf("the question holding the only merge: ask %q, last %v", got.Ask, got.AskLast)
 	}
 }
+
+func TestAPlanWithoutWorkSaysWhy(t *testing.T) {
+	zero, three := 0, 3
+	ready := func(uid string, priority *int, labels ...string) CrunchCandidate {
+		return CrunchCandidate{UID: uid, Ref: "demo#" + uid, Priority: priority, Labels: labels, Ready: true}
+	}
+	owned := ready("o", &zero, "ui")
+	owned.Owner = "sam"
+	for _, c := range []struct {
+		name   string
+		flags  CrunchFlags
+		issues []CrunchCandidate
+		want   string
+	}{
+		{"no Issue has the label", CrunchFlags{Label: "crunch-trail"}, []CrunchCandidate{ready("a", &zero, "crunch-trial")}, `no open Issue has the label "crunch-trail"`},
+		{"no Issue at all", CrunchFlags{}, nil, "no Issue is ready"},
+		{"all below the priority", CrunchFlags{Priority: &zero}, []CrunchCandidate{ready("a", &three), ready("b", nil)}, "no Issue at P0 or above is ready; 2 below that left out"},
+		{"the label's only Issue is owned", CrunchFlags{Label: "ui"}, []CrunchCandidate{owned, ready("a", &zero)}, `no Issue with the label "ui" is ready (demo#o: owned by sam)`},
+	} {
+		plan := PlanCrunch(CrunchRun{Flags: c.flags, State: CrunchRunning}, c.issues)
+		if got := plan.Nothing(c.flags); !plan.NoWork() || got != c.want {
+			t.Errorf("%s: no work %v, %q, want %q", c.name, plan.NoWork(), got, c.want)
+		}
+	}
+}

@@ -83,12 +83,14 @@ func crunchForm(m model.Model) tern.Element {
 		if form.PreviewMerging != "" {
 			children = append(children, toneText("merging", ui.ToneMuted, form.PreviewMerging))
 		}
-		if len(m.CrunchRows()) == 0 {
-			children = append(children, toneText("nothing", ui.ToneMuted, "Nothing to work on."))
-		} else {
+		nothing := m.CrunchNothing()
+		if nothing != "" {
+			children = append(children, toneText("nothing", ui.ToneMuted, nothing))
+		}
+		if len(m.CrunchRows()) > 0 {
 			children = append(children, crunchList(m))
 		}
-		if below := m.CrunchBelowFloor(); below != "" {
+		if below := m.CrunchBelowFloor(); below != "" && nothing == "" {
 			children = append(children, toneText("below", ui.ToneMuted, below))
 		}
 	}

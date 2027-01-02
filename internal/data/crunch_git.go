@@ -16,6 +16,7 @@ import (
 
 	gitcmd "go.kenn.io/kit/git/cmd"
 
+	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
@@ -47,6 +48,18 @@ func crunchResolve(ctx context.Context, dir, rev string) (string, error) {
 		return "", nil
 	}
 	return strings.TrimSpace(out), err
+}
+
+// crunchFetch is the command that brings the finished branch of t into the checkout it was made from, "" when sha is there already:
+// a git worktree shares its repository, an ovnfs checkout has its own. A checkout git cannot read gives "" too.
+func crunchFetch(ctx context.Context, t model.CrunchIssue, sha string) string {
+	if t.Worktree == "" || t.Checkout == "" || t.Branch == "" {
+		return ""
+	}
+	if have, err := crunchResolve(ctx, t.Checkout, sha); err != nil || have != "" {
+		return ""
+	}
+	return fmt.Sprintf("git -C %s fetch %s %s", quoteArg(t.Checkout), quoteArg(t.Worktree), quoteArg(t.Branch+":"+t.Branch))
 }
 
 // crunchReaches reports whether tip's history holds commit.

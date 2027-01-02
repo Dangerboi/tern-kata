@@ -43,10 +43,21 @@ func (h *driveHost) issue(title string, priority int64) string {
 	return created.UID
 }
 
-// begin starts a run by its lead, whose block the listing shows from then on.
+// begin starts a run by its lead, whose block the listing shows from then on. A start needs something to work on, so a
+// Project without an open Issue gets one for the start alone.
 func (h *driveHost) begin() model.CrunchStarted {
 	h.t.Helper()
-	got := as[model.CrunchStarted](h.t, run(h.t, h.gateway, h.startCmd()))
+	start := func() model.CrunchStarted { return as[model.CrunchStarted](h.t, run(h.t, h.gateway, h.startCmd())) }
+	got := start()
+	if _, none := errors.AsType[*model.CrunchNoWorkError](got.Err); none {
+		opener := h.issue("Opener", 1)
+		got = start()
+		h.kataCall(func(ctx context.Context, c *Client) error {
+			_, err := c.closeRaw(ctx, model.CloseIssueCmd{UID: opener, ProjectID: h.project.ID, Actor: "tester", Reason: model.ReasonWontfix,
+				Message: "Opened for the start of the run alone, as the test needs none.", Key: "opener-" + opener})
+			return closeError(err)
+		})
+	}
 	if got.Err != nil || got.Existing != nil {
 		h.t.Fatalf("start %+v", got)
 	}
@@ -1079,4 +1090,32 @@ func TestACrunchEndHandsBackAnIssueReopenedAfterItsClose(t *testing.T) {
 	if got := h.comments(record.IssueUID); len(got) != 1 || !strings.Contains(got[0], "Needs you:\n- demo#"+uid) || strings.Contains(got[0], "Closed:") {
 		t.Errorf("summary %q", got)
 	}
+}
+
+func TestAStartWithNothingToWorkOnMakesNoRun(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Ready", 1)
+	count := func() (n int) {
+		h.kataCall(func(ctx context.Context, c *Client) error {
+			_, open, err := c.crunchCandidates(ctx, h.project.ID, nil)
+			n = len(open)
+			return err
+		})
+		return n
+	}
+	before := count()
+	cmd := h.startCmd()
+	cmd.Flags.Label = "crunch-trail"
+	got := as[model.CrunchStarted](t, run(t, h.gateway, cmd))
+	none, ok := errors.AsType[*model.CrunchNoWorkError](got.Err)
+	if !ok || !none.Unlabelled || !strings.Contains(none.Why, `"crunch-trail"`) {
+		t.Fatalf("start %+v", got)
+	}
+	if runs, err := ReadCrunchRuns(h.runsFile()); err != nil || len(runs) != 0 || len(got.Runs) != 0 {
+		t.Errorf("runs %+v, %v", runs, err)
+	}
+	if after := count(); after != before {
+		t.Errorf("%d open Issues, %d before the start", after, before)
+	}
+	h.begin()
 }

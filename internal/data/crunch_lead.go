@@ -2257,6 +2257,10 @@ func (c *crunchCall) markClosed(t model.CrunchIssue, sha string) error {
 // handOverFinished leaves finished work for the person to merge: the finished mark, then the hand-over, then the record.
 func (c *crunchCall) handOverFinished(t model.CrunchIssue, sha string) (string, error) {
 	reason := fmt.Sprintf("Finished on the branch %s (commit %s), waiting to be merged.", t.Branch, sha)
+	fetch := crunchFetch(c.ctx, t, sha)
+	if fetch != "" {
+		reason += fmt.Sprintf(" The branch is only in %s so far: %s brings it to your repository.", t.Worktree, codeSpan(fetch))
+	}
 	reason += c.g.crunchAgentNamed(c.ctx, c.run, t)
 	if err := c.kata(func(ctx context.Context, k *Client) error {
 		mark := CrunchMark{Commit: sha, Branch: t.Branch, Checkout: t.Checkout, At: c.g.now()}
@@ -2270,7 +2274,12 @@ func (c *crunchCall) handOverFinished(t model.CrunchIssue, sha string) (string, 
 	}); err != nil {
 		return "", err
 	}
-	if err := c.update(func(r *model.CrunchRun) error { return r.HandOver(t.UID, reason, sha, true, c.g.now()) }); err != nil {
+	if err := c.update(func(r *model.CrunchRun) error {
+		if done := r.Issue(t.UID); done != nil {
+			done.Fetch = fetch
+		}
+		return r.HandOver(t.UID, reason, sha, true, c.g.now())
+	}); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%s is finished and handed over: %s\n", t.Ref, reason), nil

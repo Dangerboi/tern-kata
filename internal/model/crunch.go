@@ -166,6 +166,8 @@ type CrunchIssue struct {
 	ClosedPrepared bool   `json:"closed_prepared,omitempty"`
 	Commit         string `json:"commit,omitempty"`
 	Finished       bool   `json:"finished,omitempty"`
+	// Fetch is the command that brings the finished branch into Checkout; "" when the branch is there already, as with a git worktree.
+	Fetch string `json:"fetch,omitempty"`
 	// PRPending says that `finish` took the work and no `pr` followed yet. Commit alone does not: a run made before this
 	// field kept the finished commit of an Issue it reopened.
 	PRPending    bool            `json:"pr_pending,omitempty"`
@@ -576,6 +578,8 @@ type CrunchPlan struct {
 	LeftOut []CrunchLeft      `json:"left_out,omitempty"`
 	// BelowFloor counts the Issues only the priority floor leaves out.
 	BelowFloor int `json:"below_floor,omitempty"`
+	// Unlabelled says that the run asks for a label no open Issue has.
+	Unlabelled bool `json:"unlabelled,omitempty"`
 	// Mend are Issues whose pull request is behind its base or has a failing check, Stuck those whose agent shows no progress.
 	Mend  []CrunchLeft `json:"mend,omitempty"`
 	Stuck []CrunchLeft `json:"stuck,omitempty"`
