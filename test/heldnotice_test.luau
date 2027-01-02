@@ -92,13 +92,4 @@ test("a push with no worker section changes nothing, and does not count as the h
     assert((heldnotice.notice(seen, "A", worker({ held("a1"), held("a2") }))) ~= nil)
 end)
 
-test("a notice whose posting was stopped is posted at the next push", function()
-    local seen: heldnotice.Seen = {}
-    heldnotice.notice(seen, "A", worker({}))
-    assert(not pcall(heldnotice.notice, seen, "A", worker({ held("a1") }), function() error("stopped") end))
-    local posted = 0
-    for _ = 1, 2 do heldnotice.notice(seen, "A", worker({ held("a1") }), function() posted += 1 end) end
-    eq(posted, 1)
-end)
-
 harness.finish()

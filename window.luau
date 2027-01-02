@@ -1099,36 +1099,17 @@ tern.on("command_finished", function(ev: CommandFinishedEvent)
     if next(unsent) ~= nil or programstates.covers(ev.line) then sendStatesSoon() end
 end)
 
--- How many times the watcher was started; only the newest start's child is heard.
-local stateRuns = 0
 local function watchStates()
     if statesEnded or stateWatcher ~= nil or tern.process == nil then return end
     table.clear(programWatch.states)
-    local heard, retrying = false, false
-    stateRuns += 1
-    local run = stateRuns
+    local heard = false
     local function ended()
-        -- A child started by a spawn Tern stopped is not held here, and may end after the next one began.
-        if run ~= stateRuns then return end
         stateWatcher = nil
         stateFailures = if heard then 0 else stateFailures + 1
         tern.timer(programstates.retryDelay(stateFailures), watchStates)
-        retrying = true
     end
-    local child: Child? = nil
-    -- Armed before the spawn, in which Tern may stop this call: a silent child is ended, and with none and no retry out the
-    -- watch starts again.
-    tern.timer(programstates.SILENT_MS, function()
-        if heard or run ~= stateRuns then return end
-        if child ~= nil and stateWatcher == child then
-            child:kill("kill")
-        elseif not retrying then
-            watchStates()
-        end
-    end)
-    local ok, spawned = pcall(tern.process.spawn, programstates.ARGV, {
+    local ok, child = pcall(tern.process.spawn, programstates.ARGV, {
         stdout = function(line: string, cx: WindowCx?)
-            if run ~= stateRuns then return end
             local decoded, event = pcall(tern.json.decode, line)
             if not decoded or not programstates.isEvent(event) then return end
             heard = true
@@ -1149,8 +1130,10 @@ local function watchStates()
         ended()
         return
     end
-    child = spawned
     stateWatcher = child
+    tern.timer(programstates.SILENT_MS, function()
+        if not heard and stateWatcher == child then child:kill("kill") end
+    end)
 end
 
 tern.on("window_start", watchStates)
@@ -1224,15 +1207,8 @@ local function currentCheck(): releases.Check
 end
 
 local function releaseCheck()
-    -- While the window stays open the check comes round again; it fetches only when an hour has passed since the last one.
-    -- Armed first, so a check Tern stops midway does not end the round; a few seconds over the hour, as the clock read below
-    -- can be a second past this one.
-    local again = tern.timer((releases.CHECK_EVERY + 5) * 1000, releaseCheck)
     withPluginDir(function()
         local check = currentCheck()
-        -- The variable and a linked plugin hold for the whole load; only the toggle can change meanwhile.
-        local off = releases.offBecause(check)
-        if off ~= nil and off ~= "toggle" then again:cancel() end
         if releases.shouldCheck(check) then
             -- Stored before the fetch: a failure counts as a check, and so does a second window starting meanwhile.
             tern.kv.set(KV_LAST_CHECK, check.now)
@@ -1250,6 +1226,10 @@ local function releaseCheck()
                 end
             end)
         end
+        -- While the window stays open the check comes round again; it fetches only when an hour has passed since the last one.
+        -- The variable and a linked plugin hold for the whole load; only the toggle can change meanwhile.
+        local off = releases.offBecause(check)
+        if off == nil or off == "toggle" then tern.timer(releases.CHECK_EVERY * 1000, releaseCheck) end
     end)
 end
 
@@ -1284,8 +1264,6 @@ end
 local function onLoad(cx: WindowCx)
     if loaded then return end
     loaded = true
-    -- In a call of its own, so one stopped below does not leave the window without its release checks.
-    tern.timer(1, releaseCheck)
     if oldTern then warnOldTern(cx) end
     local pending = tern.kv.get(KV_PENDING)
     if pending ~= nil then
@@ -1304,6 +1282,7 @@ local function onLoad(cx: WindowCx)
             tern.kv.set(KV_PENDING, nil)
         end
     end
+    releaseCheck()
 end
 
 -- A plugin step still running when this plugin reloaded (its install replaced the files) ends as an event here, since its
@@ -1474,19 +1453,13 @@ end
 -- version is not installed again, as `tern-kata update` leaves a plugin copy of the same version alone, and a linked one
 -- (a checkout) is left as it is, as the install script would.
 local function watchUpdate(pane: number, version: string, remote: boolean)
-    local looks = panewatch.looks()
-    panewatch.keepLooking(looks, function(run) tern.timer(1000, run) end, function(cx: WindowCx?)
+    tern.timer(1000, function(cx)
         if not cx then return end
         local info = cx.session:pane(pane)
-        if info and info.exited == nil then return end
-        if (info and info.exited ~= 0) or not remote then
-            looks.on = false
-            return
-        end
-        local upToDate = ownVersion() == version
-        -- Ended before it acts: a look stopped from here on must not install or toast a second time.
-        looks.on = false
-        if upToDate then
+        if info and info.exited ~= nil and info.exited ~= 0 then return end
+        if info and info.exited == nil then return watchUpdate(pane, version, remote) end
+        if not remote then return end
+        if ownVersion() == version then
             cx:toast("info", "The tern-kata plugin v" .. version .. " is up to date.")
             return
         end
@@ -1497,9 +1470,6 @@ local function watchUpdate(pane: number, version: string, remote: boolean)
             end
             updatePlugin(cx, version)
         end)
-    end, function(cx: WindowCx?)
-        if not cx or not remote then return end -- only the plugin step of a remote host's update is left to this watch
-        cx:toast("error", "This machine's plugin was not updated", "Tern stopped it for taking too long. When the update in the Pane has ended, run Update tern-kata again.")
     end)
 end
 
@@ -1544,13 +1514,15 @@ end, function() controller:refresh() end)
 -- shows), and otherwise says so rather than show another host's.
 local heldSeen: heldnotice.Seen = {}
 local function announceHeld(cx: WindowCx, snap: snapshot.Snapshot, key: string)
+    local notice, none = heldnotice.notice(heldSeen, key, snap.worker)
     local id = heldnotice.ID .. "/" .. key
-    local _, none = heldnotice.notice(heldSeen, key, snap.worker, function(notice)
+    if notice ~= nil then
         if not cx:notify({title = notice.title, body = notice.body, id = id}) then
             cx:toast("warning", notice.title, notice.body)
         end
-    end)
-    if none then cx:remove_notification(id) end
+    elseif none then
+        cx:remove_notification(id)
+    end
 end
 -- A Tern without this event is older than the minimum and has no cx:notify either. Unguarded, the registration would end this
 -- file here, and F9, kata links and Update tern-kata with it.

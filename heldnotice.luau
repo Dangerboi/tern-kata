@@ -36,33 +36,35 @@ end
 
 -- What to post for the push of host `key` whose worker section is `worker`, and whether that host holds no run now, so the notification
 -- posted before is taken back. Notes the runs in `seen`. A push with no worker section (no worker runs, or the host half could not
--- read it) changes nothing. `post` shows the notice before the runs are noted: one Tern stops in it is announced at the next push.
-function M.notice(seen: Seen, key: string, worker: snapshot.Worker?, post: ((Notice) -> ())?): (Notice?, boolean)
+-- read it) changes nothing.
+function M.notice(seen: Seen, key: string, worker: snapshot.Worker?): (Notice?, boolean)
     if worker == nil or key == "" or key:sub(1, 1) == "?" then return nil, false end
     local runs = worker.held
     local known = seen[key]
+    local first = known == nil
+    if known == nil then
+        known = {}
+        seen[key] = known
+    end
     local fresh: { snapshot.Held } = {}
-    if known ~= nil then
-        for _, run in runs do
-            if not known[holdKey(run)] then table.insert(fresh, run) end
+    for _, run in runs do
+        local hold = holdKey(run)
+        if not known[hold] then
+            known[hold] = true
+            if not first then table.insert(fresh, run) end
         end
     end
-    local notice: Notice? = nil
+    local none = #runs == 0 and (worker.heldMore or 0) == 0
+    if #fresh == 0 then return nil, none end
     if #fresh == 1 then
         local run = fresh[1]
         local body = workerhold.words(run.reason)
         if run.title ~= "" then body = run.title .. "\n" .. body end
-        notice = { title = name(run) .. " is held", body = body }
-    elseif #fresh > 1 then
-        local names: { string } = {}
-        for _, run in fresh do table.insert(names, name(run)) end
-        notice = { title = #fresh .. " runs are held", body = table.concat(names, ", ") }
+        return { title = name(run) .. " is held", body = body }, false
     end
-    if notice ~= nil and post ~= nil then post(notice) end
-    local noted = known or {}
-    for _, run in runs do noted[holdKey(run)] = true end
-    seen[key] = noted
-    return notice, #runs == 0 and (worker.heldMore or 0) == 0
+    local names: { string } = {}
+    for _, run in fresh do table.insert(names, name(run)) end
+    return { title = #fresh .. " runs are held", body = table.concat(names, ", ") }, false
 end
 
 return M
