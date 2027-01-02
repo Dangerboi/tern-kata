@@ -48,6 +48,12 @@ function M.command(command: any, pane: number, agents: { [string]: string }?): s
     return agents[M.blockKey(string.format("%.0f", pane))]
 end
 
+-- The `project#id` of the Issue the agent in `pane` works on, when `agents` (see command) knows the pane's block.
+function M.issueRef(pane: number, agents: { [string]: string }?): string?
+    local key = M.command(nil, pane, agents)
+    return if key ~= nil and agents ~= nil then agents[key] else nil
+end
+
 -- The block of the kata Pane that started the agent, which the file's name carries; nil for a split agent's name.
 function M.starter(text: string?): number?
     local s, e = M.span(text)

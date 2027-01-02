@@ -524,6 +524,10 @@ In a repo with a `.kata.toml`, write kata ticket references in chat replies as `
 
 The links only work when your chat is shown in Tern with the window plugin installed. The [README's agent install steps](../../README.md#install-with-an-agent) offer to add this rule for you.
 
+### Opening an agent's Issue from its tab
+
+With Tern 1.1.0 or later, right-click a tab whose focused pane is an agent tern-kata started on this machine, and choose **Open `project#id`**. The Issue opens in the kata Pane of the tab you are in, or in a new one there, as a link does. The entry is missing for an agent on another host, and for a few seconds after an agent starts.
+
 ## Agent skills
 
 The repo ships two skills for coding agents:

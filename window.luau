@@ -862,6 +862,28 @@ if tern.git ~= nil and tern.git.line_item ~= nil then
     })
 end
 
+-- A tab's own menu opens the Issue of the agent in the tab's focused pane, in the current tab as a link does. Guarded: Tern has
+-- `tab_item` since 1.1.0. An agent on another host is not offered: this window knows panes of its own machine by their block only.
+if tern.chrome.tab_item ~= nil then
+    local function agentIssue(info: TabMenuInfo): string?
+        return promptfile.issueRef(info.tab.pane, ownAgents())
+    end
+    tern.chrome.tab_item({
+        id = "open-agent-issue",
+        title = function(info) return "Open " .. (agentIssue(info) or "") end,
+        icon = "list",
+        available = function(info) return agentIssue(info) ~= nil end,
+        -- In a call of its own: the closing menu gives the focus back to the pane that had it, which would take it from the kata Pane.
+        run = function(info)
+            local project, shortID = issueref.typed(agentIssue(info) or "")
+            if project == nil or shortID == nil then return end
+            tern.timer(1, function(cx: WindowCx?)
+                if cx then openKata(cx, "select-issue", project .. "/" .. shortID) end
+            end)
+        end,
+    })
+end
+
 -- The agents as the sidebar's Waiting on you section reads them, taken from the window's own list: what a waiting agent asks is read
 -- from its transcript (waitingMessage), which only a waiting agent has.
 function watchWaiting(cx: WindowCx, closed: number?)
