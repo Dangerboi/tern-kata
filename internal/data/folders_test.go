@@ -31,6 +31,10 @@ func folderOf(t *testing.T, project string) string {
 func TestTheCrunchFolderOfAProjectIsFoundFromAnyFolder(t *testing.T) {
 	here, other, running, configured, last, moved, bare := folderOf(t, "work"), folderOf(t, "play"), folderOf(t, "work"), folderOf(t, "work"), folderOf(t, "work"), folderOf(t, "else"), folderOf(t, "")
 	gone := filepath.Join(t.TempDir(), "gone")
+	broken := folderOf(t, "")
+	if err := os.WriteFile(filepath.Join(broken, ".kata.toml"), []byte("version = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		from, running, configured, last string
 		want, refused                   string
@@ -44,8 +48,10 @@ func TestTheCrunchFolderOfAProjectIsFoundFromAnyFolder(t *testing.T) {
 		"a last folder that is gone":         {from: other, last: gone, refused: "no checkout is known for Project \"work\""},
 		"a last folder of another Project":   {from: other, last: moved, refused: "no checkout is known for Project \"work\""},
 		"nothing names one":                  {from: other, refused: "[projects.work] checkout to agent.toml"},
-		"agent.toml names an unbound one":    {from: other, configured: bare, last: last, refused: "is not bound to it; run `kata init --project 'work'` there"},
-		"agent.toml names another Project's": {from: other, configured: moved, refused: "is not bound to it"},
+		"agent.toml names an unbound one":    {from: other, configured: bare, last: last, refused: bare + ", is bound to no Project; run `kata init --project 'work'` there, or correct its checkout in agent.toml"},
+		"agent.toml names another Project's": {from: other, configured: moved, refused: moved + ", is bound to Project \"else\"; correct its checkout in agent.toml"},
+		"agent.toml names one that is gone":  {from: other, configured: gone, refused: gone},
+		"agent.toml names a broken one":      {from: other, configured: broken, refused: "the Binding of the folder named for it, " + broken + ", cannot be read"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dirs := worker.Dirs{Config: t.TempDir(), State: t.TempDir()}
@@ -142,7 +148,7 @@ func TestANameNoProjectHasIsRefusedAsSuch(t *testing.T) {
 		}
 	}
 	refused("nope", lacking, "`kata projects list`", "name its folder as checkout in agent.toml")
-	refused("shpo", lacking, "The folder known for it, "+other, "correct its checkout in agent.toml, or run `kata init --project 'shpo'` there") // named in agent.toml, with the folder of another Project
+	refused("shpo", lacking, other+", is bound to Project \"shop\"; correct its checkout in agent.toml") // named in agent.toml, with the folder of another Project
 	refused(h.project.Name, unknown)
 	refused("moved", unknown) // its run's folder is gone
 	if dir, err := h.gateway.CrunchFolder(t.Context(), from, "elsewhere"); err != nil || dir != elsewhere {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -271,16 +272,34 @@ func (g *Gateway) CrunchFolder(ctx context.Context, workspace, project string) (
 	// A recorded run of that name had a folder: that one is gone or bound to another Project now, and the daemon asked here may not be the run's.
 	hasRun := slices.ContainsFunc(runs, func(run model.CrunchRun) bool { return run.Project == project })
 	if !hasRun && g.lacksProject(ctx, workspace, project) {
-		remedy := "For a Project on another daemon, name its folder as checkout in " + AgentConfigFile
+		remedy := "for a Project on another daemon, name its folder as checkout in " + AgentConfigFile
 		if site.dir != "" {
-			remedy = fmt.Sprintf("The folder known for it, %s, is not bound to it: correct its checkout in %s, or run `kata init --project %s` there if that is its folder", site.dir, AgentConfigFile, QuoteArg(project))
+			remedy = unusableFolder(site.dir, project)
 		}
-		return "", fmt.Errorf("kata has no active Project %q on the daemon this folder uses; `kata projects list` shows the names. %s", project, remedy)
+		return "", fmt.Errorf("kata has no active Project %q on the daemon this folder uses (`kata projects list` shows the names); %s", project, remedy)
 	}
 	if err != nil {
 		return "", err
 	}
-	return "", fmt.Errorf("the folder known for Project %q, %s, is not bound to it; run `kata init --project %s` there, or correct its checkout in %s", project, site.dir, QuoteArg(project), AgentConfigFile)
+	return "", fmt.Errorf("no folder serves Project %q: %s", project, unusableFolder(site.dir, project))
+}
+
+// unusableFolder says why dir, which a settings file names for the Project, is not its folder, and what to do. kata binds a folder
+// only when it has no Binding yet.
+func unusableFolder(dir, project string) string {
+	correct := "correct its checkout in " + AgentConfigFile
+	if _, err := os.Stat(dir); err != nil {
+		return fmt.Sprintf("the folder named for it cannot be opened (%v); %s", err, correct)
+	}
+	bound, _, err := ResolveBinding(dir)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("the Binding of the folder named for it, %s, cannot be read: %v", dir, err)
+	case bound != "":
+		return fmt.Sprintf("the folder named for it, %s, is bound to Project %q; %s", dir, bound, correct)
+	default:
+		return fmt.Sprintf("the folder named for it, %s, is bound to no Project; run `kata init --project %s` there, or %s", dir, QuoteArg(project), correct)
+	}
 }
 
 // lacksProject says the daemon of workspace answered and has no active Project of that name. It is false when the daemon cannot be
