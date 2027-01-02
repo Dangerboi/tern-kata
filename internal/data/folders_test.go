@@ -48,10 +48,10 @@ func TestTheCrunchFolderOfAProjectIsFoundFromAnyFolder(t *testing.T) {
 		"a last folder that is gone":         {from: other, last: gone, refused: "no checkout is known for Project \"work\""},
 		"a last folder of another Project":   {from: other, last: moved, refused: "no checkout is known for Project \"work\""},
 		"nothing names one":                  {from: other, refused: "[projects.work] checkout to agent.toml"},
-		"agent.toml names an unbound one":    {from: other, configured: bare, last: last, refused: bare + ", is bound to no Project; run `kata init --project 'work'` there, or correct its checkout in agent.toml"},
-		"agent.toml names another Project's": {from: other, configured: moved, refused: moved + ", is bound to Project \"else\"; correct its checkout in agent.toml"},
-		"agent.toml names one that is gone":  {from: other, configured: gone, refused: gone},
-		"agent.toml names a broken one":      {from: other, configured: broken, refused: "the Binding of the folder named for it, " + broken + ", cannot be read"},
+		"agent.toml names an unbound one":    {from: other, configured: bare, last: last, refused: bare + ", is bound to no Project; run `kata init --project 'work'` there, or set its checkout in agent.toml"},
+		"agent.toml names another Project's": {from: other, configured: moved, refused: moved + ", is bound to Project \"else\"; set its checkout in agent.toml"},
+		"agent.toml names one that is gone":  {from: other, configured: gone, refused: "the folder named for it cannot be opened (stat " + gone},
+		"agent.toml names a broken one":      {from: other, configured: broken, refused: "the Binding of the folder named for it, " + broken + ", cannot be read (unsupported .kata.toml version 2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dirs := worker.Dirs{Config: t.TempDir(), State: t.TempDir()}
@@ -148,7 +148,7 @@ func TestANameNoProjectHasIsRefusedAsSuch(t *testing.T) {
 		}
 	}
 	refused("nope", lacking, "`kata projects list`", "name its folder as checkout in agent.toml")
-	refused("shpo", lacking, other+", is bound to Project \"shop\"; correct its checkout in agent.toml") // named in agent.toml, with the folder of another Project
+	refused("shpo", lacking, other+", is bound to Project \"shop\"; set its checkout in agent.toml") // named in agent.toml, with the folder of another Project
 	refused(h.project.Name, unknown)
 	refused("moved", unknown) // its run's folder is gone
 	if dir, err := h.gateway.CrunchFolder(t.Context(), from, "elsewhere"); err != nil || dir != elsewhere {

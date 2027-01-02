@@ -284,17 +284,17 @@ func (g *Gateway) CrunchFolder(ctx context.Context, workspace, project string) (
 	return "", fmt.Errorf("no folder serves Project %q: %s", project, unusableFolder(site.dir, project))
 }
 
-// unusableFolder says why dir, which a settings file names for the Project, is not its folder, and what to do. kata binds a folder
-// only when it has no Binding yet.
+// unusableFolder says why dir, which a settings file names for the Project, is not its folder, and what to do. kata init
+// refuses a folder bound to another Project, so it is offered only for one bound to none.
 func unusableFolder(dir, project string) string {
-	correct := "correct its checkout in " + AgentConfigFile
+	correct := "set its checkout in " + AgentConfigFile
 	if _, err := os.Stat(dir); err != nil {
 		return fmt.Sprintf("the folder named for it cannot be opened (%v); %s", err, correct)
 	}
 	bound, _, err := ResolveBinding(dir)
 	switch {
 	case err != nil:
-		return fmt.Sprintf("the Binding of the folder named for it, %s, cannot be read: %v", dir, err)
+		return fmt.Sprintf("the Binding of the folder named for it, %s, cannot be read (%v); repair that file, or %s", dir, err, correct)
 	case bound != "":
 		return fmt.Sprintf("the folder named for it, %s, is bound to Project %q; %s", dir, bound, correct)
 	default:
