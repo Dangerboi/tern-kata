@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,19 +128,21 @@ func TestANameNoProjectHasIsRefusedAsSuch(t *testing.T) {
 		t.Fatal(err)
 	}
 	const lacking, unknown = "kata has no active Project", "no checkout is known"
-	refused := func(name, want string) {
+	refused := func(name, want string, says ...string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		if dir, err := h.gateway.CrunchFolder(ctx, from, name); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: folder %q, error %v, want %q", name, dir, err, want)
+		} else if i := slices.IndexFunc(says, func(s string) bool { return !strings.Contains(err.Error(), s) }); i >= 0 {
+			t.Errorf("%s: %v, want it to say %q", name, err, says[i])
 		}
 		if ctx.Err() != nil {
 			t.Errorf("%s: only the caller's own deadline ended the read", name)
 		}
 	}
-	refused("nope", lacking)
-	refused("shpo", lacking) // named in agent.toml, with the folder of another Project
+	refused("nope", lacking, "`kata projects list`", "name its folder as checkout in agent.toml")
+	refused("shpo", lacking, "bind the folder known for it, "+other) // named in agent.toml, with the folder of another Project
 	refused(h.project.Name, unknown)
 	refused("moved", unknown) // its run's folder is gone
 	if dir, err := h.gateway.CrunchFolder(t.Context(), from, "elsewhere"); err != nil || dir != elsewhere {

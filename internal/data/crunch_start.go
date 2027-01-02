@@ -268,14 +268,14 @@ func (g *Gateway) CrunchFolder(ctx context.Context, workspace, project string) (
 	if err != nil && !errors.Is(err, model.ErrNoProjectFolder) {
 		return "", err
 	}
-	// A run of that name says the Project is there, perhaps on another daemon: its folder is what is missing.
+	// A recorded run of that name had a folder: that one is missing, and the daemon asked here may not be the run's.
 	hasRun := slices.ContainsFunc(runs, func(run model.CrunchRun) bool { return run.Project == project })
 	if !hasRun && g.lacksProject(ctx, workspace, project) {
-		unbound := ""
+		elsewhere := "name its folder as checkout in " + AgentConfigFile
 		if site.dir != "" {
-			unbound = fmt.Sprintf(", and the folder known for it, %s, is not bound to it", site.dir)
+			elsewhere = fmt.Sprintf("bind the folder known for it, %s, to it, or correct its checkout in %s", site.dir, AgentConfigFile)
 		}
-		return "", fmt.Errorf("kata has no active Project %q on the daemon this folder uses%s; `kata projects list` shows the names. For a Project on another daemon, name its folder as checkout in %s", project, unbound, AgentConfigFile)
+		return "", fmt.Errorf("kata has no active Project %q on the daemon this folder uses; `kata projects list` shows the names. For a Project on another daemon, %s", project, elsewhere)
 	}
 	if err != nil {
 		return "", err
