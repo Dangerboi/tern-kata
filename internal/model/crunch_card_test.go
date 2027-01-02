@@ -649,3 +649,75 @@ func TestANotSentCrunchCommandIsSaidNotSentAtTheSwitch(t *testing.T) {
 		})
 	}
 }
+
+// labelledCard is the card open on a Project with the labels bug, build and crunch-trial, as kata answered the card's own read.
+func labelledCard(t *testing.T) model.Model {
+	t.Helper()
+	m, cmds := press(crunchPane(t), "shift+z")
+	for _, cmd := range cmds {
+		if load, ok := cmd.(model.LoadFieldLabels); ok && load.ProjectID == 7 {
+			m, _ = model.Update(m, model.FieldLabelsLoaded{UID: load.UID, Labels: []string{"crunch-trial", "build", "bug"}})
+			return m
+		}
+	}
+	t.Fatalf("the card reads no labels: %v", cmds)
+	return m
+}
+
+func TestTheCrunchCardSuggestsTheProjectsLabels(t *testing.T) {
+	m := labelledCard(t)
+	if labels, _, _ := m.CrunchLabels(); !slices.Equal(labels, []string{"bug", "build", "crunch-trial"}) {
+		t.Fatalf("an empty field suggests %v", labels)
+	}
+	m = typeInto(m, model.CrunchCardLabel, "B")
+	m, _ = press(m, "down")
+	m, _ = press(m, "down") // stays on the last
+	if labels, picked, _ := m.CrunchLabels(); !slices.Equal(labels, []string{"bug", "build"}) || picked != 1 {
+		t.Fatalf("B suggests %v, on %d", labels, picked)
+	}
+	m, _ = press(m, "ctrl+space")
+	if labels, _, none := m.CrunchLabels(); m.Crunch.Values.Label != "build" || len(labels) != 0 || none {
+		t.Fatalf("completed to %q, then suggests %v, none %v", m.Crunch.Values.Label, labels, none)
+	}
+	m = typeInto(m, model.CrunchCardLimit, "2")
+	if labels, _, none := m.CrunchLabels(); len(labels) != 0 || none || m.Crunch.Values.Limit != "2" {
+		t.Errorf("another field suggests %v, none %v", labels, none)
+	}
+}
+
+func TestTheCrunchCardSaysThatNoLabelStartsWithWhatIsTyped(t *testing.T) {
+	m := labelledCard(t)
+	m = typeInto(m, model.CrunchCardLabel, "crunch-tra")
+	if labels, _, none := m.CrunchLabels(); len(labels) != 0 || !none {
+		t.Errorf("crunch-tra: %v, none %v", labels, none)
+	}
+	// Until the labels are read, and when that fails, it cannot tell.
+	unread, _ := press(crunchPane(t), "shift+z")
+	unread = typeInto(unread, model.CrunchCardLabel, "x")
+	if _, _, none := unread.CrunchLabels(); none {
+		t.Error("said so before the labels were read")
+	}
+}
+
+func TestLabelsReadForAnotherProjectAreNotSuggested(t *testing.T) {
+	m, cmds := press(crunchPane(t), "shift+z")
+	for _, cmd := range cmds {
+		if load, ok := cmd.(model.LoadFieldLabels); ok {
+			m.Crunch.ProjectID = 8
+			m, _ = model.Update(m, model.FieldLabelsLoaded{UID: load.UID, Labels: []string{"bug"}})
+		}
+	}
+	if labels, _, _ := m.CrunchLabels(); len(labels) != 0 {
+		t.Errorf("suggests %v", labels)
+	}
+}
+
+func TestTheArrowsScrollTheCrunchPreviewWhileItIsShown(t *testing.T) {
+	m := labelledCard(t)
+	m.Crunch.Preview = &model.CrunchPlan{Start: []model.CrunchCandidate{{UID: "a", Ref: "work#a"}, {UID: "b", Ref: "work#b"}}}
+	m.Crunch.PreviewOf = m.Crunch.Values
+	m, _ = press(m, "down")
+	if _, picked, _ := m.CrunchLabels(); m.Crunch.Cursor != 1 || picked != 0 {
+		t.Errorf("cursor %d, picked %d", m.Crunch.Cursor, picked)
+	}
+}

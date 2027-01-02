@@ -59,7 +59,7 @@ var readingActions = []Action{
 	RestartDaemonDecline, TokenCancel, RevokeCancel, DeclineNoticeRestartAction, SaveViewForm, CancelViewForm, EditViewAction, AskDeleteView,
 	ConfirmDeleteViewAction, KeepViewAction, OpenWorkerCard, WorkerSave, WorkerCancel, WorkerRestartIdle, WorkerRestartNow, WorkerLeave,
 	WorkerEdit, WorkerSupervision, WorkerOffIdle, WorkerOffNow, WorkerOffCancel, WorkflowStepAdd, WorkflowStepRemove, WorkflowStepMoveUp,
-	WorkflowStepMoveDown, OpenCrunchCard, CrunchCardCancel, CrunchCardPreview, CrunchCardStopKeep,
+	WorkflowStepMoveDown, OpenCrunchCard, CrunchCardCancel, CrunchCardPreview, CrunchCardComplete, CrunchCardStopKeep,
 	ShowCrunchPage, CrunchNextChoice, CrunchPreviousChoice, CrunchOwnCancel,
 }
 

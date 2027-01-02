@@ -38,6 +38,29 @@ func crunchLayer(m model.Model) tern.Element {
 	return crunchForm(m)
 }
 
+// crunchLabels is the line under the Label field: the Project's labels that fit what is typed, the picked one strong.
+func crunchLabels(m model.Model) []tern.Element {
+	labels, picked, none := m.CrunchLabels()
+	if none {
+		return []tern.Element{toneText("completion", ui.ToneWarning, "No label of this Project starts with that.")}
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	spans := make([]ui.Span, 0, 2*len(labels))
+	for i, label := range labels {
+		if i > 0 {
+			spans = append(spans, ui.Span{T: ", "})
+		}
+		style := ""
+		if i == picked {
+			style = "accent strong"
+		}
+		spans = append(spans, ui.Span{T: label, S: style})
+	}
+	return []tern.Element{ui.Text{Common: ui.Common{Key: "completion", Tone: ui.ToneMuted}, Spans: spans}}
+}
+
 func crunchOverlay(m model.Model) ui.Overlay {
 	return ui.Overlay{Common: ui.Common{Key: layerKey(model.CardCrunch)}, Head: ui.T(model.CrunchCardTitle), Meta: ui.T(m.Crunch.Project), Icon: ui.IconPlay, Modal: true, Size: ui.SizeLG}
 }
@@ -71,6 +94,9 @@ func crunchForm(m model.Model) tern.Element {
 				Common: ui.Common{Key: string(name), Tone: tone, Aria: words.label},
 				Field:  ui.Field{Text: text, Cursor: caretAt(form.Caret, name, text), Mode: "insert"},
 			})...)
+		}
+		if name == model.CrunchCardLabel {
+			children = append(children, crunchLabels(m)...)
 		}
 		if form.BadField == name && form.Err != nil {
 			children = append(children, toneText(string(name)+"-error", ui.ToneError, form.Err.Error()))

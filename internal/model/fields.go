@@ -86,9 +86,14 @@ type FieldWritten struct {
 func (FieldWritten) msg() {}
 
 func (m Model) FieldSuggestions() []string {
+	return labelsStarting(m.FieldForm.Labels, m.FieldForm.Value)
+}
+
+// labelsStarting are the labels that start with prefix, in any case, in order.
+func labelsStarting(all []string, prefix string) []string {
 	labels := []string{}
-	for _, label := range m.FieldForm.Labels {
-		if strings.HasPrefix(strings.ToLower(label), strings.ToLower(m.FieldForm.Value)) {
+	for _, label := range all {
+		if strings.HasPrefix(strings.ToLower(label), strings.ToLower(prefix)) {
 			labels = append(labels, label)
 		}
 	}

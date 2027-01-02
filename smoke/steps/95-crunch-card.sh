@@ -22,7 +22,7 @@ trap 'cr_status=$?; cr_stop; set +e; (exit $cr_status); cleanup' EXIT
 git -C "$cr_repo" init -q -b main
 git -C "$cr_repo" -c user.name=Smoke -c user.email=smoke@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m first
 kata --workspace "$cr_repo" init --project smokecr --json >/dev/null
-kata --workspace "$cr_repo" create "Smoke crunch card ready" --priority 2 --json >"$tmp/cr-issue.json"
+kata --workspace "$cr_repo" create "Smoke crunch card ready" --priority 2 --label smoke-crunch --json >"$tmp/cr-issue.json"
 cr_uid=$(jq -r '.issue.uid' "$tmp/cr-issue.json")
 cr_short=$(jq -r '.issue.short_id' "$tmp/cr-issue.json")
 kata --workspace "$cr_repo" create "Smoke crunch card later" --priority 3 --force-new --json >/dev/null
@@ -55,8 +55,19 @@ for cr_field in label limit parallel; do
   expect_tree "$(cr_at "$cr_field").empty" '.ok and .count == 1'
 done
 
+# The Label field suggests the Project's labels: one typed in part is filled in, and one that fits none is said at once.
+expect_tree "$(cr_at completion)" "$(cr_says smoke-crunch)"
+ctl type '"smo"'
+ctl key Ctrl+Space
+expect_tree "$(cr_at label)" "$(cr_says smoke-crunch)"
+expect_tree "$(cr_at completion)" '.ok and .count == 0'
+ctl key Escape
+expect_tree "$cr_card" '.ok and .count == 0'
+ctl key Z
+
 # A label no Issue has starts nothing: the card opens again and says why.
 ctl type '"crunch-trail"'
+expect_tree "$(cr_at completion)" "$(cr_says 'No label of this Project starts with that.')"
 ctl click "$(cr_button Background)"
 expect_tree "[data-id\$='.notice']" "$(cr_says 'no open Issue has the label')"
 expect_tree "$cr_card" '.ok and .count > 0'

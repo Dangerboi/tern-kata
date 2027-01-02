@@ -35,7 +35,7 @@ The keys to start with:
 | `C` | New comment, in the detail |
 | `X` | Close the Issue |
 | `/` | Search |
-| `1`-`6` | Switch Page: Issues, Jobs, Runs, Workflows, Board, Attention |
+| `1`-`6` | Switch Page: Issues, Jobs, Runs, Workflows, Board, Attention (`7` opens the [Crunch Page](docs/guide/crunch.md) while a run is on or paused) |
 | `?` | Every key of the current Page |
 | `Q` | Quit |
 

@@ -530,6 +530,7 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 			m.FieldForm.Found = nil
 		}
 	case FieldLabelsLoaded:
+		m = crunchLabelsLoaded(m, msg)
 		if m.FieldForm.Open && m.FieldForm.UID == msg.UID {
 			m.FieldForm.Labels = msg.Labels
 			if m.FieldForm.Err == nil {

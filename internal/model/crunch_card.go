@@ -27,6 +27,7 @@ const (
 	CrunchCardTab        Action = "crunch-tab"
 	CrunchCardBackground Action = "crunch-background"
 	CrunchCardPreview    Action = "crunch-preview"
+	CrunchCardComplete   Action = "crunch-complete"
 	CrunchCardCancel     Action = "crunch-cancel"
 
 	// CrunchCardPause pauses a running run, and continues a paused one whose lead is still there.
@@ -120,6 +121,28 @@ type CrunchCardState struct {
 	Cursor int
 	// AskStop is set while the card asks whether to stop a run that has Issues being worked.
 	AskStop bool
+	// Labels are the Project's, nil until they are read; Suggestion is the one of CrunchLabels the arrows are on.
+	Labels     []string
+	Suggestion int
+}
+
+// crunchLabelsUID names the card's read of its Project's labels, so a late answer for another Project or daemon is no match.
+func crunchLabelsUID(connection int, projectID int64) string {
+	return fmt.Sprintf("crunch-labels/%d/%d", connection, projectID)
+}
+
+// CrunchLabels are the Project's labels that start with what the Label field holds, while the field has the focus, and which of them
+// is picked. none says that no label starts with it. A label typed in full suggests nothing.
+func (m Model) CrunchLabels() (labels []string, picked int, none bool) {
+	typed := strings.TrimSpace(m.Crunch.Values.Label)
+	if m.Crunch.Field != CrunchCardLabel || slices.Contains(m.Crunch.Labels, typed) {
+		return nil, 0, false
+	}
+	labels = labelsStarting(m.Crunch.Labels, typed)
+	if len(labels) == 0 {
+		return nil, 0, m.Crunch.Labels != nil && typed != ""
+	}
+	return labels, min(m.Crunch.Suggestion, len(labels)-1), false
 }
 
 // crunchSent is the one start, pause, continue or stop that has not answered: what the Notice of its failure names.
@@ -210,6 +233,7 @@ func openCrunchCard(m Model) (Model, []Cmd) {
 	}
 	m.Crunch = CrunchCardState{formCard: formCard{Open: true, Field: CrunchCardLabel}, ProjectID: project.ID, Project: project.Name, Values: crunchDefaults}
 	m, cmds := driveCrunch(m, true)
+	cmds = append(cmds, LoadFieldLabels{Workspace: m.Workspace, UID: crunchLabelsUID(m.Connection, project.ID), ProjectID: project.ID})
 	// The lead is looked up among the agents, which another Pane may have changed since the last relay.
 	if m.Agents.inFlight {
 		m.Agents.again = true
@@ -218,6 +242,14 @@ func openCrunchCard(m Model) (Model, []Cmd) {
 	m.Agents.inFlight = true
 	m, ask := m.askRefresh(nil)
 	return m, append([]Cmd{ask}, cmds...)
+}
+
+// crunchLabelsLoaded takes the labels for the card's Label field. A failed read only leaves the suggestions out.
+func crunchLabelsLoaded(m Model, msg FieldLabelsLoaded) Model {
+	if m.Crunch.Open && msg.Err == nil && msg.UID == crunchLabelsUID(m.Connection, m.Crunch.ProjectID) {
+		m.Crunch.Labels = append([]string{}, msg.Labels...)
+	}
+	return m
 }
 
 // CrunchRunShown is the run of the card's Project, on the daemon the Pane is connected to.
@@ -311,7 +343,18 @@ func crunchCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		case CrunchCardCancel:
 			m.Crunch = CrunchCardState{}
 			return m, nil
+		case CrunchCardComplete:
+			if labels, picked, _ := m.CrunchLabels(); len(labels) > 0 {
+				m.Crunch.Values.Label, m.Crunch.Caret, m.Crunch.Suggestion = labels[picked], Caret{}, 0
+			}
+			return m, nil
 		case MoveDown, MoveUp, MoveFirst, MoveLast:
+			// With no preview to scroll, the arrows pick among the labels.
+			if labels, picked, _ := m.CrunchLabels(); mode == ModeCrunch && len(labels) > 0 && m.crunchSelectable() == 0 {
+				m.Crunch.Suggestion = picked
+				moveCursor(&m.Crunch.Suggestion, len(labels), binding.Action)
+				return m, nil
+			}
 			moveCursor(&m.Crunch.Cursor, m.crunchSelectable(), binding.Action)
 			return m, nil
 		case CrunchCardSplit:
@@ -343,7 +386,11 @@ func crunchCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		crunchTable.stepFocused(&m, false)
 		return m, nil
 	}
+	typed := form.Values.Label
 	crunchTable.typeKey(&m, binding, bound, msg)
+	if m.Crunch.Values.Label != typed {
+		m.Crunch.Suggestion = 0
+	}
 	return m, nil
 }
 

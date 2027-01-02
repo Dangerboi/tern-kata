@@ -28,7 +28,7 @@ Emacs keys also work: `Ctrl+N`, `Ctrl+P`, `Ctrl+V`, `Alt+V`, `Ctrl+Alt+<` and `C
 | `Ctrl+C` | Quit now |
 | `Esc` | Open the Menu, or end the search |
 | `Shift+L` | Switch the layout, on the Issues Page and the Board |
-| `1`-`6` | Switch Page: Issues, Jobs, Runs, Workflows, Board, Attention |
+| `1`-`6` | Switch Page: Issues, Jobs, Runs, Workflows, Board, Attention (`7` opens the [Crunch Page](crunch.md) while a run is on or paused) |
 | `Shift+T` | Attention Page |
 | `Shift+P` | Menu at the list of Projects |
 | `Shift+I` | Inbox |
@@ -123,7 +123,8 @@ With no run in the Project:
 |---|---|
 | `Ctrl+S`/`Ctrl+T`/`Ctrl+G` | Start with the lead in a split, a tab or the background |
 | `Ctrl+R` | Preview what a run would work on |
-| `↓`/`↑` | Scroll the preview |
+| `Ctrl+Space` | Fill in the suggested label |
+| `↓`/`↑` | Pick another suggested label; with a preview shown, scroll it |
 | `Space` | Next choice |
 | `Esc` | Cancel |
 
