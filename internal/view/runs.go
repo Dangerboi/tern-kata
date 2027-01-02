@@ -177,7 +177,7 @@ func runInspector(m model.Model, now time.Time) tern.Element {
 	if notice := m.RunNotice(); notice != "" {
 		title = ui.Col{Common: ui.Common{Key: "head"}, Gap: ui.GapSM, Children: ui.Nodes(title, toneText("notice", ui.ToneWarning, notice))}
 	}
-	return factInspector(m, title, lines)
+	return factInspector(m, run.UID, title, lines)
 }
 
 func runsTimeline(m model.Model, now time.Time) tern.Element {

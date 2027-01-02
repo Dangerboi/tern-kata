@@ -17,7 +17,7 @@ type factLine struct {
 
 // factInspector is an inspector: an optional head row (it carries the subject's hovercard), then the facts in the shared
 // property grid, so the keys line up as they do in the Issue detail.
-func factInspector(m model.Model, head tern.Element, lines []factLine) tern.Element {
+func factInspector(m model.Model, uid string, head tern.Element, lines []factLine) tern.Element {
 	rows := make([]tern.Element, len(lines))
 	for i, line := range lines {
 		value := line.Spans
@@ -31,7 +31,7 @@ func factInspector(m model.Model, head tern.Element, lines []factLine) tern.Elem
 		content = append(content, head)
 	}
 	content = append(content, propGrid(rows...))
-	list := ui.List{CommonWithoutMax: scrollerCommon("viewport"), Max: fillMax, Children: ui.Nodes(ui.Col{Common: ui.Common{Key: "content"}, Gap: ui.GapSM, Children: content})}
+	list := ui.List{CommonWithoutMax: subjectScroller(uid), Max: fillMax, Children: ui.Nodes(ui.Col{Common: ui.Common{Key: "content"}, Gap: ui.GapSM, Children: content})}
 	return panel(m, model.ColumnDetail, ui.Common{Key: "detail", Grow: 1, Basis: ui.BasisFrac(0.5)}, ui.GapMD, ui.Nodes(list))
 }
 

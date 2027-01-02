@@ -189,7 +189,7 @@ func inspector(m model.Model, now time.Time) tern.Element {
 			lines[i].Spans = []ui.Span{monoSpan(fact.Value, "")}
 		}
 	}
-	return factInspector(m, inspectorTitle(job.Name, m.JobIDs()), lines)
+	return factInspector(m, job.UID, inspectorTitle(job.Name, m.JobIDs()), lines)
 }
 
 // isTimeFact says an inspector row holds a time, which is drawn in the mono face.
