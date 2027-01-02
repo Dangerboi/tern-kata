@@ -161,9 +161,9 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	// The watch starts before serve listens, and takes the file at the path then as the one serve runs. On Linux an unlinked
 	// running image also counts, so a replacement between exec and this point is seen; elsewhere it is not.
 	if binary, err := serveBinary(); err != nil {
-		output.print(ctx, "tern-kata serve: not watching for a replaced binary: %v\n", err) //nolint:errcheck // serve runs without the line
+		output.print(ctx, "tern-kata serve: not watching for a replaced binary: %v\n", err)
 	} else if start, err := os.Stat(binary); err != nil {
-		output.print(ctx, "tern-kata serve: not watching %s for a replacement: %v\n", binary, err) //nolint:errcheck // serve runs without the line
+		output.print(ctx, "tern-kata serve: not watching %s for a replacement: %v\n", binary, err)
 	} else {
 		replaced := watchBinary(ctx, binary, start, serveImageGone, serveWatchEvery, serveProbe)
 		output.writing.Go(func() {
@@ -171,7 +171,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 			case <-ctx.Done():
 			case <-replaced:
 				stopPanes()
-				output.printf("tern-kata serve: %s was replaced; stopping so clients start the new one\n", binary) //nolint:errcheck // serve stops without the line
+				output.printf("tern-kata serve: %s was replaced; stopping so clients start the new one\n", binary)
 			}
 		})
 	}
