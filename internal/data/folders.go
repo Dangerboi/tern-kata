@@ -1,13 +1,10 @@
 package data
 
 import (
-	"context"
+	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
-	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
 // FoldersFile is in the state folder and holds, by Project name, a folder on this host that is bound to the Project: kata knows a
@@ -27,21 +24,6 @@ func boundTo(dir, project string) bool {
 	return err == nil && bound == project
 }
 
-// mainCheckout is the main checkout of the repository that gitRoot is a checkout of, "" when it has none because it is bare. git lists
-// it first.
-func mainCheckout(ctx context.Context, gitRoot string) (string, error) {
-	out, err := projectGit.Output(ctx, gitRoot, "worktree", "list", "--porcelain")
-	if err != nil {
-		return "", err
-	}
-	first, _, _ := strings.Cut(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n\n")
-	path, rest, _ := strings.Cut(first, "\n")
-	if slices.Contains(strings.Split(rest, "\n"), "bare") {
-		return "", nil
-	}
-	return filepath.FromSlash(strings.TrimPrefix(path, "worktree ")), nil
-}
-
 // knownFolder is the folder folders.json holds for the Project, "" when there is none that is still the Project's.
 func knownFolder(state, project string) string {
 	doc, err := readJSONDoc[foldersDoc](filepath.Join(state, FoldersFile))
@@ -51,26 +33,22 @@ func knownFolder(state, project string) string {
 	return ""
 }
 
-// RememberFolder notes the folder that workspace's Project is in, for a later command that names the Project from elsewhere. A
-// linked worktree counts as its main checkout, and is not noted when that one is not the Project's; a worktree of a bare repository
-// has none and counts as itself. A folder that still serves is kept, so that a copy made for one piece of work does not take its place. A folder without a Project is not noted.
-func RememberFolder(ctx context.Context, state, workspace string) error {
+// RememberFolder notes the folder that workspace's Project is in, for a later command that names the Project from elsewhere. Only a
+// repository with its git directory in it, or a folder without git, is noted: a linked worktree, an ovnfs checkout and the like keep
+// theirs elsewhere and are often made for one piece of work, so a Project that lives in one is named in agent.toml. A folder that
+// still serves is kept.
+func RememberFolder(state, workspace string) error {
 	project, root, err := ResolveBinding(workspace)
 	if err != nil || project == "" {
 		return err
 	}
-	_, own, err := discoverProjectRoots(workspace)
+	_, repository, err := discoverProjectRoots(workspace)
 	if err != nil {
 		return err
 	}
-	if own != "" {
-		main, err := mainCheckout(ctx, own)
-		switch {
-		case err != nil || main == "" || worktree.SamePath(main, own):
-		case boundTo(main, project):
-			root = main
-		default:
-			return nil
+	if repository != "" {
+		if git, err := os.Stat(filepath.Join(repository, ".git")); err != nil || !git.IsDir() {
+			return err
 		}
 	}
 	if knownFolder(state, project) != "" {

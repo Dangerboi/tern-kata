@@ -455,8 +455,15 @@ func TestEarlierRunsThatCouldNotBeReadAreAskedForAgainOnceKataAnswers(t *testing
 func isCrunchAnswer(cmd model.Cmd) bool { _, ok := cmd.(model.AnswerCrunch); return ok }
 
 func TestTheCursorStaysOnItsRowWhenARunOfAnotherProjectIsListedAboveIt(t *testing.T) {
+	for _, before := range []string{"", "a row of another Project"} {
+		cursorStays(t, before)
+	}
+}
+
+func cursorStays(t *testing.T, before string) {
+	t.Helper()
 	m := idleCrunchPage(t)
-	m.CrunchRuns, m.CrunchPage.Place = []model.CrunchRun{}, ""
+	m.CrunchRuns, m.CrunchPage.Place = []model.CrunchRun{}, before
 	m, _ = press(m, "n")
 	m, _ = press(m, "escape")
 	if at := m.SelectedCrunchPlace(); at != "e1" {
@@ -464,6 +471,6 @@ func TestTheCursorStaysOnItsRowWhenARunOfAnotherProjectIsListedAboveIt(t *testin
 	}
 	m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{inOtherProject()}})
 	if at := m.SelectedCrunchPlace(); at != "e1" {
-		t.Errorf("the cursor went to %q by itself", at)
+		t.Errorf("from %q the cursor went to %q by itself", before, at)
 	}
 }

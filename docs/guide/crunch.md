@@ -59,7 +59,7 @@ Without `--project` the command works on the Project of the folder you are in. `
 
 1. The folder its run already works in.
 2. Its `checkout` in `agent.toml`, or else the first checkout `worker.toml` lists for it ([Agents](agents.md)).
-3. A folder of that Project that you opened tern-kata in before, or ran `tern-kata crunch` in. It remembers the first one and keeps it while it is there, in `folders.json` in its state folder.
+3. A folder of that Project that you opened tern-kata in before, or ran `tern-kata crunch` in. It remembers the first one and keeps it while it is there, in `folders.json` in its state folder. Linked worktrees, ovnfs checkouts and other folders whose git directory is elsewhere are not remembered: name those as `checkout`.
 
 With none of them the preview and the start are refused and say what to add.
 

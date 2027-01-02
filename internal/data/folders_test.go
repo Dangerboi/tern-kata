@@ -9,7 +9,6 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
-	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
 // folderOf makes a folder bound to the Project, "" for one that is not bound.
@@ -80,7 +79,7 @@ func TestAProjectsFolderIsNotedOnceAndReplacedWhenItIsGone(t *testing.T) {
 	state, first, second, bare := t.TempDir(), folderOf(t, "work"), folderOf(t, "work"), folderOf(t, "")
 	note := func(dir, want string) {
 		t.Helper()
-		if err := RememberFolder(t.Context(), state, dir); err != nil {
+		if err := RememberFolder(state, dir); err != nil {
 			t.Fatal(err)
 		}
 		if got := knownFolder(state, "work"); got != want {
@@ -95,23 +94,6 @@ func TestAProjectsFolderIsNotedOnceAndReplacedWhenItIsGone(t *testing.T) {
 	}
 	note(second, second)
 	note(folderOf(t, "play"), second)
-}
-
-func TestALinkedWorktreeIsNotedAsItsMainCheckout(t *testing.T) {
-	main := folderOf(t, "work")
-	linked := filepath.Join(t.TempDir(), "linked")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"}, {"worktree", "add", "-q", linked}} {
-		if out, err := exec.Command("git", append([]string{"-C", main}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
-	state := t.TempDir()
-	if err := RememberFolder(t.Context(), state, linked); err != nil {
-		t.Fatal(err)
-	}
-	if got := knownFolder(state, "work"); !worktree.SamePath(got, main) {
-		t.Errorf("the folder is %q, want the main checkout %q", got, main)
-	}
 }
 
 func TestTwoRunsOfOneNameAreNotGuessedBetween(t *testing.T) {
@@ -136,45 +118,31 @@ func TestABrokenFoldersFileIsBegunAgain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(state, FoldersFile), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := RememberFolder(t.Context(), state, dir); err != nil || knownFolder(state, "work") != dir {
+	if err := RememberFolder(state, dir); err != nil || knownFolder(state, "work") != dir {
 		t.Errorf("folder %q (%v), want %q", knownFolder(state, "work"), err, dir)
 	}
 }
 
-func TestALinkedWorktreeWithoutABoundMainCheckoutIsNotNoted(t *testing.T) {
-	main, linked := folderOf(t, ""), filepath.Join(t.TempDir(), "linked")
-	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", "--allow-empty"}, {"worktree", "add", "-q", linked}} {
-		if out, err := exec.Command("git", append([]string{"-C", main}, args...)...).CombinedOutput(); err != nil {
+func TestOnlyARepositoryWithItsGitDirectoryInItIsNoted(t *testing.T) {
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(linked, ".kata.toml"), []byte("version = 1\n\n[project]\nname = \"work\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	state := t.TempDir()
-	if err := RememberFolder(t.Context(), state, linked); err != nil || knownFolder(state, "work") != "" {
-		t.Errorf("noted %q (%v)", knownFolder(state, "work"), err)
-	}
-}
-
-func TestAWorktreeOfABareRepositoryIsNoted(t *testing.T) {
-	for name, at := range map[string][2]string{"beside it": {"shop.git", "tree"}, "in the folder of its .git": {"shop/.git", "shop/tree"}} {
-		t.Run(name, func(t *testing.T) { bareWorktreeIsNoted(t, at[0], at[1]) })
-	}
-}
-
-func bareWorktreeIsNoted(t *testing.T, repository, checkout string) {
-	t.Helper()
-	dir := t.TempDir()
-	seed, bare, tree := folderOf(t, "work"), filepath.Join(dir, filepath.FromSlash(repository)), filepath.Join(dir, filepath.FromSlash(checkout))
-	for _, args := range [][]string{{"-C", seed, "init", "-q"}, {"-C", seed, "add", "."}, {"-C", seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"},
-		{"clone", "-q", "--bare", seed, bare}, {"-C", bare, "worktree", "add", "-q", tree}} {
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
+	main, linked, separate := folderOf(t, "work"), filepath.Join(t.TempDir(), "linked"), filepath.Join(t.TempDir(), "tree")
+	git("-C", main, "init", "-q")
+	git("-C", main, "add", ".")
+	git("-C", main, "commit", "-qm", "x")
+	git("-C", main, "worktree", "add", "-q", linked)
+	git("clone", "-q", "--separate-git-dir", filepath.Join(t.TempDir(), "store.git"), main, separate)
+	for name, tc := range map[string]struct{ dir, want string }{"main checkout": {main, main}, "linked worktree": {linked, ""}, "git directory elsewhere": {separate, ""}, "no git": {folderOf(t, "work"), "itself"}} {
+		if tc.want == "itself" {
+			tc.want = tc.dir
 		}
-	}
-	state := t.TempDir()
-	if err := RememberFolder(t.Context(), state, tree); err != nil || knownFolder(state, "work") != tree {
-		t.Errorf("noted %q (%v), want %q", knownFolder(state, "work"), err, tree)
+		state := t.TempDir()
+		if err := RememberFolder(state, tc.dir); err != nil || knownFolder(state, "work") != tc.want {
+			t.Errorf("%s: noted %q (%v), want %q", name, knownFolder(state, "work"), err, tc.want)
+		}
 	}
 }

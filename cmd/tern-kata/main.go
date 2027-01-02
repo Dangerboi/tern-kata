@@ -303,7 +303,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
 	// else on its default Page, and the daemon route as --env options, since Tern runs it without the user's shell.
 	reportResume(reporter, resumeProgram(), os.Args[1:], workspace, os.LookupEnv, filepath.Abs, data.KataHome)
-	go rememberFolder(ctx, workspace)
+	go rememberFolder(workspace)
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}
@@ -314,9 +314,9 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 }
 
 // rememberFolder notes the folder's Project for a command that names it from elsewhere. It is a hint, so a failure is not worth a word.
-func rememberFolder(ctx context.Context, workspace string) {
+func rememberFolder(workspace string) {
 	if dirs, err := worker.DefaultDirs(); err == nil && dirs.State != "" {
-		_ = data.RememberFolder(ctx, dirs.State, workspace)
+		_ = data.RememberFolder(dirs.State, workspace)
 	}
 }
 

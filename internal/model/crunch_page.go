@@ -544,6 +544,9 @@ func enterCrunchPage(m Model) (Model, []Cmd) {
 		m, cmds, _ = enterProjectPage(m, CrunchPageTitle)
 	}
 	m.CrunchPage.Choice = 0
+	if m.CrunchPage.Selected == crunchNoneSelected {
+		m.CrunchPage.Selected = ""
+	}
 	if questions := m.CrunchQuestions(); len(questions) > 0 && m.selectedCrunchIndex(questions) < 0 {
 		m = m.selectCrunchQuestion(questions[0].ID)
 	}
@@ -583,7 +586,7 @@ func (m Model) followCrunchPage(before Model, cmds []Cmd) (Model, []Cmd) {
 		return m, cmds
 	}
 	// The cursor of a Page without a run stays on the row it was drawn on when others are listed above it.
-	if m.CrunchPage.Place == "" {
+	if _, read, _ := m.CrunchEarlierRuns(); m.CrunchPage.Place == "" || read && !slices.Contains(m.crunchPlaces(), m.CrunchPage.Place) {
 		m.CrunchPage.Place = m.SelectedCrunchPlace()
 	}
 	if before.Page != PageCrunch {

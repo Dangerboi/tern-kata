@@ -288,7 +288,7 @@ func (g *Gateway) crunchCheckout(ctx context.Context, workspace, project, daemon
 		site.dir = dir
 		return site, nil
 	}
-	return site, fmt.Errorf("%w, or open tern-kata once in its folder", err)
+	return site, fmt.Errorf("%w, or open tern-kata once in its main checkout", err)
 }
 
 func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, daemonUID, daemonName, leadActor string) model.CrunchStarted {
@@ -351,7 +351,7 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 		return begun(errors.Join(err, g.closeUnusedCrunchIssue(ctx, run)))
 	}
 	// Only a hint for later commands: a run does not fail over it.
-	_ = RememberFolder(ctx, filepath.Dir(path), site.dir)
+	_ = RememberFolder(filepath.Dir(path), site.dir)
 	saved, entry, note, err := g.startCrunchLead(ctx, cmd, path, run)
 	if err != nil {
 		closeErr := g.closeUnusedCrunchIssue(ctx, run)
