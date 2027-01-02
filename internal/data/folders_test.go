@@ -1,11 +1,16 @@
 package data
 
 import (
+	"context"
+	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -26,6 +31,10 @@ func folderOf(t *testing.T, project string) string {
 func TestTheCrunchFolderOfAProjectIsFoundFromAnyFolder(t *testing.T) {
 	here, other, running, configured, last, moved, bare := folderOf(t, "work"), folderOf(t, "play"), folderOf(t, "work"), folderOf(t, "work"), folderOf(t, "work"), folderOf(t, "else"), folderOf(t, "")
 	gone := filepath.Join(t.TempDir(), "gone")
+	broken := folderOf(t, "")
+	if err := os.WriteFile(filepath.Join(broken, ".kata.toml"), []byte("version = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		from, running, configured, last string
 		want, refused                   string
@@ -39,12 +48,16 @@ func TestTheCrunchFolderOfAProjectIsFoundFromAnyFolder(t *testing.T) {
 		"a last folder that is gone":         {from: other, last: gone, refused: "no checkout is known for Project \"work\""},
 		"a last folder of another Project":   {from: other, last: moved, refused: "no checkout is known for Project \"work\""},
 		"nothing names one":                  {from: other, refused: "[projects.work] checkout to agent.toml"},
-		"agent.toml names an unbound one":    {from: other, configured: bare, last: last, refused: "is not bound to it; run `kata init --project 'work'` there"},
-		"agent.toml names another Project's": {from: other, configured: moved, refused: "is not bound to it"},
+		"agent.toml names an unbound one":    {from: other, configured: bare, last: last, refused: bare + ", is bound to no Project; run `kata init --project 'work'` there, or set its checkout in agent.toml"},
+		"agent.toml names another Project's": {from: other, configured: moved, refused: moved + ", is bound to Project \"else\"; set its checkout in agent.toml"},
+		"agent.toml names one that is gone":  {from: other, configured: gone, refused: "the folder named for it cannot be opened (stat " + gone},
+		"agent.toml names a broken one":      {from: other, configured: broken, refused: "the Binding of the folder named for it, " + broken + ", cannot be read (unsupported .kata.toml version 2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dirs := worker.Dirs{Config: t.TempDir(), State: t.TempDir()}
-			g := &Gateway{workerDirs: func() (worker.Dirs, error) { return dirs, nil }}
+			// With no daemon to ask, a name nothing is known for is taken to be a Project's.
+			g := &Gateway{deadline: time.Second, workerDirs: func() (worker.Dirs, error) { return dirs, nil },
+				locate: func(context.Context, string) (Target, error) { return Target{}, errors.New("no daemon") }}
 			path := CrunchFile(dirs.State)
 			if tc.last != "" {
 				if err := os.WriteFile(filepath.Join(dirs.State, FoldersFile), []byte(`{"folders":{"work":"`+filepath.ToSlash(tc.last)+`"}}`), 0o600); err != nil {
@@ -111,6 +124,54 @@ func TestTwoRunsOfOneNameAreNotGuessedBetween(t *testing.T) {
 	if got, err := g.CrunchFolder(t.Context(), b, "work"); err != nil || got != b {
 		t.Errorf("from its own folder: %q (%v)", got, err)
 	}
+}
+
+func TestANameNoProjectHasIsRefusedAsSuch(t *testing.T) {
+	h := newDriveHost(t)
+	from, elsewhere, other := folderOf(t, ""), folderOf(t, "elsewhere"), folderOf(t, "shop")
+	writeAgentFile(t, filepath.Join(h.dirs.Config, AgentConfigFile), "[projects.elsewhere]\ncheckout = '"+elsewhere+"'\n[projects.shpo]\ncheckout = '"+other+"'\n")
+	if err := AddCrunchRun(h.runsFile(), model.CrunchRun{IssueUID: "on", ProjectID: 9, Project: "moved", Checkout: filepath.Join(from, "gone")}); err != nil {
+		t.Fatal(err)
+	}
+	const lacking, unknown = "kata has no active Project", "no checkout is known"
+	refused := func(name, want string, says ...string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		if dir, err := h.gateway.CrunchFolder(ctx, from, name); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: folder %q, error %v, want %q", name, dir, err, want)
+		} else if i := slices.IndexFunc(says, func(s string) bool { return !strings.Contains(err.Error(), s) }); i >= 0 {
+			t.Errorf("%s: %v, want it to say %q", name, err, says[i])
+		}
+		if ctx.Err() != nil {
+			t.Errorf("%s: only the caller's own deadline ended the read", name)
+		}
+	}
+	refused("nope", lacking, "`kata projects list`", "name its folder as checkout in agent.toml")
+	refused("shpo", lacking, other+", is bound to Project \"shop\"; set its checkout in agent.toml") // named in agent.toml, with the folder of another Project
+	refused(h.project.Name, unknown)
+	refused("moved", unknown) // its run's folder is gone
+	if dir, err := h.gateway.CrunchFolder(t.Context(), from, "elsewhere"); err != nil || dir != elsewhere {
+		t.Errorf("a Project of another daemon with a folder: %q (%v)", dir, err)
+	}
+
+	h.gateway.callBudget = 100 * time.Millisecond
+	for name, answer := range map[string]func(http.ResponseWriter, *http.Request){
+		"stalls": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		"fails":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
+	} {
+		hook := func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path != "/api/v1/projects" {
+				return false
+			}
+			answer(w, r)
+			return true
+		}
+		h.kata.intercept.Store(&hook)
+		t.Log("the Project list", name)
+		refused("nope", unknown)
+	}
+	h.kata.intercept.Store(nil)
 }
 
 func TestABrokenFoldersFileIsBegunAgain(t *testing.T) {
