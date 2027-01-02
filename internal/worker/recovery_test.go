@@ -52,7 +52,7 @@ func (c *crash) wait(t *testing.T) string {
 	t.Helper()
 	select {
 	case <-c.killed:
-	case <-time.After(15 * time.Second):
+	case <-time.After(eventuallyLimit):
 		t.Fatalf("the worker never reached journal point %q", c.point)
 	}
 	c.mu.Lock()

@@ -451,7 +451,7 @@ func changeCrunch(m Model, action Action) (Model, []Cmd) {
 	}
 	m.crunchOut = &crunchSent{verb: verb, thing: "the Crunch run " + m.RefOf(run.IssueRef)}
 	m.Crunch.Saving = true
-	return m.say(Progress(progress, "the Crunch run")), []Cmd{SetCrunchState{Workspace: m.crunchWorkspace(run.ProjectID), IssueUID: run.IssueUID, IssueRef: run.IssueRef, Stop: stop}}
+	return m.say(Progress(progress, "the Crunch run")), []Cmd{SetCrunchState{Connection: m.Connection, Workspace: m.crunchWorkspace(run.ProjectID), IssueUID: run.IssueUID, IssueRef: run.IssueRef, Stop: stop}}
 }
 
 func previewCrunch(m Model) (Model, []Cmd) {
@@ -499,9 +499,7 @@ func crunchPreviewed(m Model, msg CrunchPreviewed) Model {
 
 func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 	sent := m.crunchOut
-	// A daemon switch forgets what was out, so an answer of the daemon left behind finds nothing.
-	// A Pane that has not learned its daemon's uid cannot tell, and must not stay waiting for an answer that came.
-	if sent == nil || m.Daemon.UID != "" && OtherDaemon(msg.Run.DaemonUID, m.Daemon.UID) {
+	if sent == nil {
 		return m, nil
 	}
 	m.crunchOut = nil
@@ -516,7 +514,7 @@ func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 		text := Cannot(sent.verb, sent.thing, msg.Err)
 		if none, ok := errors.AsType[*CrunchNoWorkError](msg.Err); ok {
 			// Only over the Issues Page as it was: the person may have gone on to something else.
-			if project, on := m.crunchProject(); on && project.ID == sent.card.ProjectID && m.Page == PageIssues && slices.Contains([]Mode{ModeList, ModeDetail, sent.under}, m.CurrentMode()) {
+			if project, on := m.crunchProject(); on && project.ID == sent.card.ProjectID && m.Page == PageIssues && slices.Contains([]Mode{ModeList, ModeDetail, ModeCollections, sent.under}, m.CurrentMode()) {
 				m.Crunch = sent.card
 				m.Crunch.BadField, m.Crunch.Err = "", errors.New(text)
 				if none.Unlabelled {

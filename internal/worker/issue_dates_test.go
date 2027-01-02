@@ -154,7 +154,8 @@ func TestADateSetAfterTheJobWasFirstSeenIsCaughtUpUnderTheJobsCatchup(t *testing
 					Trigger: cronjob.Trigger{Kind: cronjob.TriggerIssueScheduled, IssueUID: issue.UID}, Catchup: tc.catchup, GraceSeconds: workertest.Seconds(tc.grace)})
 				r := h.start(worker.Hooks{})
 				h.admitting(r)
-				h.quiet(job, 0) // the job is seen once while its Issue has no date
+				// The job is seen once while its Issue has no date.
+				h.eventually("the job to be seen with no date", func() bool { return h.checkpoint(job).DateSeen })
 				if clearFirst {
 					later := h.minuteIn(time.Hour)
 					h.kata.SetIssueDate(t, h.proj, issue.UID, "scheduled_on", later)

@@ -121,7 +121,7 @@ func TestAJobEventWhoseListingFailsListsAgainWithABackoff(t *testing.T) {
 	}
 	// The clock is bounded too: a failed listing is tried again within about a minute, not at the refresh a quarter of an
 	// hour on, which real-time steps would reach in seconds.
-	for deadline := time.Now().Add(15 * time.Second); failed.Load() < 2; step() {
+	for deadline := time.Now().Add(eventuallyLimit); failed.Load() < 2; step() {
 		if time.Now().After(deadline) || h.clock.Now().Sub(*firstFailAt.Load()) > 2*time.Minute {
 			t.Fatalf("a minute of failing listings tried %d times, the second not within 2 minutes of the first, want a few that back off", failed.Load())
 		}
@@ -136,7 +136,7 @@ func TestAJobEventWhoseListingFailsListsAgainWithABackoff(t *testing.T) {
 	// The next listing is at most the backoff away on the clock (under 4 minutes), not the refresh a quarter of an hour on; it
 	// is reached in steps the loop can act on, not one jump.
 	healedAt := h.clock.Now()
-	for deadline := time.Now().Add(15 * time.Second); r.w.Status().Projects[0].AdapterJobs != 2; step() {
+	for deadline := time.Now().Add(eventuallyLimit); r.w.Status().Projects[0].AdapterJobs != 2; step() {
 		if time.Now().After(deadline) || h.clock.Now().Sub(healedAt) > 4*time.Minute {
 			t.Fatal("the second job was not known within 4 minutes of the clock after the listing healed")
 		}
@@ -373,15 +373,15 @@ func TestAnIdleControlConnectionDoesNotDelayShutdown(t *testing.T) {
 	r.cancel()
 	select {
 	case <-r.ended:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the worker was still running 5s after it was asked to stop, held by an idle connection")
+	case <-time.After(eventuallyLimit): // under the two minutes a silent connection is held for
+		t.Fatal("the worker was still running after it was asked to stop, held by an idle connection")
 	}
 }
 
 // within polls cond in real time without moving the manual clock, for tests that must not let virtual time pass.
 func (h *harness) within(what string, cond func() bool) {
 	h.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(eventuallyLimit)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

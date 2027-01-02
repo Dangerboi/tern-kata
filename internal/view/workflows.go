@@ -161,7 +161,7 @@ func workflowInspector(m model.Model, paired bool, now time.Time) tern.Element {
 	if by := workflowCreated(m, w, now); len(by) > 0 {
 		parts = append(parts, ui.Text{Common: ui.Common{Key: "by"}, Spans: by})
 	}
-	body := ui.List{CommonWithoutMax: scrollerCommon("viewport"), Max: fillMax, Children: ui.Nodes(ui.Col{Common: ui.Common{Key: "content"}, Gap: ui.GapSM, Children: parts})}
+	body := ui.List{CommonWithoutMax: subjectScroller(w.UID), Max: fillMax, Children: ui.Nodes(ui.Col{Common: ui.Common{Key: "content"}, Gap: ui.GapSM, Children: parts})}
 	if paired {
 		common.Role = ColumnRole
 		return ui.Card{Common: common, Children: ui.Nodes(body)}

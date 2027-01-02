@@ -2,8 +2,12 @@ package worker_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -129,6 +133,35 @@ func (h *harness) quiet(job cronjob.Job, want int) {
 	if runs := h.jobRuns(job); len(runs) != want {
 		h.t.Fatalf("kata holds %d runs of %s, want %d: %v", len(runs), job.Name, want, occurrenceKeys(runs))
 	}
+}
+
+// checkpoint is what the worker has saved of the job's schedule, the zero value until it has saved any.
+func (h *harness) checkpoint(job cronjob.Job) (c struct {
+	DefinitionEventUID string      `json:"definition_event_uid"`
+	DateSeen           bool        `json:"date_seen"`
+	Parked             []time.Time `json:"parked"`
+}) {
+	h.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(h.dirs.ProjectDir(h.proj.UID), "schedule", job.UID+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return c
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &c)
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return c
+}
+
+// waitsParked waits for the occurrence at to be marked as waiting for the job's Issue. The Status' note does not say
+// which occurrence waits.
+func (h *harness) waitsParked(job cronjob.Job, at time.Time) {
+	h.t.Helper()
+	h.eventually("the occurrence "+at.Format(time.RFC3339)+" to be marked parked", func() bool {
+		return slices.ContainsFunc(h.checkpoint(job).Parked, at.Equal)
+	})
 }
 
 // capacity serves the Project with n slots.
@@ -270,9 +303,7 @@ func TestAOnceJobRunsOnceAndAManualJobOnlyOnRequest(t *testing.T) {
 	h.clock.Advance(30 * 24 * time.Hour)
 	h.quiet(once, 1)
 	h.quiet(manual, 0)
-	if !h.status(r).NextRun.IsZero() {
-		t.Fatalf("next run %s after the only occurrence passed", h.status(r).NextRun)
-	}
+	h.eventually("no next run after the only occurrence passed", func() bool { return h.status(r).NextRun.IsZero() })
 	// A request still runs the manual job.
 	resp := h.ask(worker.Request{Op: "run", Job: manual.UID})
 	if !resp.OK {

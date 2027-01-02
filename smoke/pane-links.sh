@@ -21,6 +21,8 @@ wait_for focused_cwd_is "$tmp/odd"
 odd_tab_source=$(focused_id)
 ctl key F9
 ctl plugins expect '"Plugin odd Issue"'
+# Tern marks the Pane of a program it lists as an agent; the kata Pane is none.
+ctl tree | jq -e '[.. | objects | .class? // empty | strings | select(startswith("tn-pane "))] | length > 0 and all(.[]; split(" ") | index("agent") | not)' >/dev/null || die "Tern lists the kata Pane as an agent"
 opened "$tmp/tab-state.json" "$odd_tab_source" --arg cwd "$tmp/odd" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 1 and .tabs[0].panes == 1 and .focused.cwd == $cwd'
 ctl key q
 one_tab() { [[ $(ctl state | jq '.tabs | length') == 1 ]]; }

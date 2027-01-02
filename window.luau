@@ -117,8 +117,8 @@ type OwedAction = { act: string, value: string }
 type PaneState = {
     -- The plugin started this Pane itself.
     launched: boolean,
-    -- The pump runs: the plugin is waiting on the Pane to go live.
-    pumping: boolean,
+    -- The pump's chain of looks; on while the plugin is waiting on the Pane to go live.
+    looks: panewatch.Looks,
     -- When the current watch of the Pane began (panewatch.luau).
     watch: panewatch.Watch,
     -- The agent states went to the Pane since its title last said tern-kata.
@@ -130,7 +130,7 @@ local paneStates: { [number]: PaneState } = {}
 local function paneState(pane: number): PaneState
     local st = paneStates[pane]
     if st then return st end
-    local created: PaneState = {launched = false, pumping = false, watch = panewatch.start(tern.now()), relayed = false, owed = {}}
+    local created: PaneState = {launched = false, looks = panewatch.looks(), watch = panewatch.start(tern.now()), relayed = false, owed = {}}
     paneStates[pane] = created
     return created
 end
@@ -158,7 +158,7 @@ end
 
 local function waiting(pane: number): boolean
     local st = paneStates[pane]
-    return st ~= nil and (st.launched or st.pumping)
+    return st ~= nil and (st.launched or st.looks.on)
 end
 
 -- Links reuse the first kata Pane of the focused Pane's tab that is waited on or live; a parked Pane has no tab. The action is
@@ -256,10 +256,12 @@ local function sendOwed(cx: WindowCx, pane: number)
     local st = paneStates[pane]
     if not st or #st.owed == 0 or not live(cx, cx.session:pane(pane)) then return end
     while #st.owed > 0 do
-        local item = table.remove(st.owed, 1) :: OwedAction
+        local item = st.owed[1]
         local ok, err = pcall(function()
             cx.session:event(pane, {ev = "action", id = "main.columns.list.issues", act = item.act, value = item.value})
         end)
+        -- After the send: one Tern stopped in it is sent again rather than lost, so the Pane may get it twice.
+        table.remove(st.owed, 1)
         if not ok then cx:toast("error", "Cannot send the action to tern-kata", tostring(err)) end
     end
 end
@@ -313,7 +315,8 @@ local function exitedRightAway(cx: WindowCx, pane: number, status: number)
     end
 end
 
--- A launched kata Pane is watched until it closes, every 100 ms for the first 2 s and then once a second. Tern closes the
+-- A launched kata Pane is watched until it closes, every 100 ms for the first 2 s and then once a second (a watch Tern stopped three
+-- looks in a row of ends, until a click is sent to the Pane or it says tern-kata again). Tern closes the
 -- Pane on a clean exit (a quick quit is fine) but keeps it, marked exited, on a failing one, so it is closed here: a failing exit
 -- before the Pane drew its screen (no look saw its surface) and before it titled itself "kata tui" (tern-kata handing over to the
 -- fallback, heard by the title event) means the binary is missing or failed at startup, and says so; one after either closes
@@ -331,24 +334,31 @@ end
 
 local function pump(pane: number)
     local st = paneState(pane)
-    if not st.pumping then st.watch = panewatch.start(tern.now()) end
-    st.pumping = true
-    tern.timer(panewatch.delay(st.launched, st.watch, tern.now()), function(cx)
-        if not cx or paneStates[pane] ~= st then return end
+    panewatch.waitFrom(st.looks, st.watch, tern.now())
+    panewatch.keepLooking(st.looks, function(run)
+        tern.timer(panewatch.delay(st.launched, st.watch, tern.now()), run)
+    end, function(cx: WindowCx?)
+        if not cx then return end
+        if paneStates[pane] ~= st then
+            st.looks.on = false
+            return
+        end
         local info = cx.session:pane(pane)
         if not info then
-            st.pumping = false
             dropOwed(cx, st)
+            st.looks.on = false
             return
         end
         if st.launched then
             local act = panewatch.launchedLook(st.watch, info, function() return surfaceUp(cx, info) end)
-            if act == "wait" then
-                pump(pane)
-                return
-            end
+            if act == "wait" then return end
             if act == "toast" or act == "close" then
-                if act == "toast" and info.exited ~= nil then exitedRightAway(cx, pane, info.exited) end
+                -- The Pane goes with what is owed to it: should the close be stopped, the next look says nothing of either.
+                st.owed = {}
+                if act == "toast" and info.exited ~= nil then
+                    exitedRightAway(cx, pane, info.exited)
+                    panewatch.saidFailure(st.watch)
+                end
                 cx.layout:close(pane)
                 return
             end
@@ -357,21 +367,29 @@ local function pump(pane: number)
             local ready = marked[pane] and live(cx, info)
             if ready then deliver(cx, pane) end
             if ready or not marked[pane] or st.relayed or panewatch.waitedLongEnough(st.watch, tern.now()) then
-                st.pumping = false
                 if not ready then dropOwed(cx, st) end
-                return
+                st.looks.on = false
             end
         end
-        pump(pane)
+    end, function(cx: WindowCx?)
+        if not cx or paneStates[pane] ~= st then return end
+        local clicked = false
+        for _, item in st.owed do
+            if item.act == "agent-states" then st.relayed = false else clicked = true end
+        end
+        st.owed = {}
+        if not clicked then return end
+        cx:toast("error", "Cannot send the click", "Tern stopped the plugin for taking too long. Try again.")
     end)
 end
 
 -- A new Pane running `command`: a split of the focused Pane, so it starts on the session host, or a tab when none is focused
--- or `inTab` asks for one. Tern starts a new tab on the focused Pane's host, in its directory.
+-- or `inTab` asks for one. Tern starts a new tab on the focused Pane's host, in its directory. `agent = false` (Tern 1.0.8, ignored
+-- before) keeps it out of Tern's Agents list: a kata Pane is a program the person uses, not an agent.
 local function launch(cx: WindowCx, command: string, inTab: boolean?): number?
     local target = cx.session:focused()
-    if target and not inTab then return cx.layout:split(target, "right", {command = command}) end
-    return cx.layout:new_tab({command = command})
+    if target and not inTab then return cx.layout:split(target, "right", {command = command, agent = false}) end
+    return cx.layout:new_tab({command = command, agent = false})
 end
 
 -- Where Open tern-kata (palette, F9) puts a new kata Pane: a split beside the focused Pane unless the palette toggle chose
@@ -386,8 +404,12 @@ local function openKata(cx: WindowCx, act: string?, value: string, inTab: boolea
     if act ~= nil then
         local existing = existingPane(cx)
         if existing then
-            cx.layout:focus(existing.pane)
+            -- Owed and watched before the focus and the send, which Tern may stop. The watch drops what an unmarked Pane is owed, so mark it.
             owe(existing.pane, act, value)
+            marked[existing.pane] = true
+            pump(existing.pane)
+            restyleMarks()
+            cx.layout:focus(existing.pane)
             sendOwed(cx, existing.pane)
             return
         end
@@ -858,6 +880,28 @@ if tern.git ~= nil and tern.git.line_item ~= nil then
     })
 end
 
+-- A tab's own menu opens the Issue of the agent in the tab's focused pane, in the current tab as a link does. Guarded: Tern has
+-- `tab_item` since 1.1.0. An agent on another host is not offered: this window knows panes of its own machine by their block only.
+if tern.chrome.tab_item ~= nil then
+    local function agentIssue(info: TabMenuInfo): string?
+        return promptfile.issueRef(info.tab.pane, ownAgents())
+    end
+    tern.chrome.tab_item({
+        id = "open-agent-issue",
+        title = function(info) return "Open " .. (agentIssue(info) or "") end,
+        icon = "list",
+        available = function(info) return promptfile.openable(agentIssue(info)) ~= nil end,
+        -- In a call of its own: the closing menu gives the focus back to the pane that had it, which would take it from the kata Pane.
+        run = function(info)
+            local project, shortID = promptfile.openable(agentIssue(info))
+            if project == nil or shortID == nil then return end
+            tern.timer(1, function(cx: WindowCx?)
+                if cx then openKata(cx, "select-issue", project .. "/" .. shortID) end
+            end)
+        end,
+    })
+end
+
 -- The agents as the sidebar's Waiting on you section reads them, taken from the window's own list: what a waiting agent asks is read
 -- from its transcript (waitingMessage), which only a waiting agent has.
 function watchWaiting(cx: WindowCx, closed: number?)
@@ -977,15 +1021,16 @@ local function followTitle(cx: WindowCx, ev: any)
     local st = paneState(ev.pane)
     if ev.title == "tern-kata" then st.relayed = false end
     if st.relayed then return end
+    -- Watched first: delivering reads transcripts, and Tern may stop the call there. The look ends once it is delivered.
+    pump(ev.pane)
     deliver(cx, ev.pane)
-    if not st.relayed and not st.pumping then pump(ev.pane) end
 end
 
 tern.on("title", function(ev, cx)
-    if ev.title == "tern-kata" or marked[ev.pane] then followTitle(cx, ev) end
-    -- After the marking, which may start a new watch (pump): the hand-over to the fallback belongs to the watch now running.
+    -- Before the calls Tern may stop. A Pane with no state yet has no watch the hand-over to the fallback could belong to.
     local watched = paneStates[ev.pane]
     if watched then panewatch.sawTitle(watched.watch, ev.title) end
+    if ev.title == "tern-kata" or marked[ev.pane] then followTitle(cx, ev) end
 end)
 
 local function agentChanged(cx: WindowCx, pane: number, new: string?)

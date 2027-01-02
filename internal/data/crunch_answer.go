@@ -67,7 +67,10 @@ func (g *Gateway) settleCrunchAnswer(ctx context.Context, file, workspace, runUI
 
 // answerCrunch settles what the Crunch Page asked, then tells the lead.
 func (g *Gateway) answerCrunch(ctx context.Context, cmd model.AnswerCrunch) model.CrunchSettled {
-	out := model.CrunchSettled{Connection: cmd.Connection, Kind: cmd.Kind, QuestionID: cmd.QuestionID}
+	out := model.CrunchSettled{Kind: cmd.Kind, QuestionID: cmd.QuestionID}
+	if out.Err = g.checkConnection(ctx); out.Err != nil {
+		return out
+	}
 	file, err := g.crunchRunsPath()
 	if err != nil {
 		out.Err = err
@@ -222,7 +225,7 @@ func (g *Gateway) tellCrunchAgents(ctx context.Context, workspace string, run mo
 // loadCrunch reads the records without writing, and the outlook of the run of cmd.ProjectID. An outlook that cannot be read is
 // left out: the Page then says what the record knows.
 func (g *Gateway) loadCrunch(ctx context.Context, cmd model.LoadCrunch) model.CrunchLoaded {
-	out := model.CrunchLoaded{Connection: cmd.Connection}
+	var out model.CrunchLoaded
 	file, err := g.crunchRunsPath()
 	if err != nil {
 		out.Err = err

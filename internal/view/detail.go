@@ -95,7 +95,7 @@ func detail(m model.Model, now time.Time) tern.Element {
 		parts = append(parts,
 			ui.Spacer{Common: ui.Common{Key: "gap-activity"}, Size: ui.GapMD},
 			ui.Col{Common: ui.Common{Key: activityKey}, Gap: ui.GapSM, Children: append(ui.Nodes(activityTabs(m)), activity...)})
-		children = append(children, ui.List{CommonWithoutMax: scrollerCommon("viewport"), Max: fillMax, Children: ui.Nodes(ui.Col{Common: ui.Common{Key: "content", Role: DetailContentRole}, Gap: ui.GapSM, Children: parts})})
+		children = append(children, ui.List{CommonWithoutMax: subjectScroller(issue.UID), Max: fillMax, Children: ui.Nodes(ui.Col{Common: ui.Common{Key: "content", Role: DetailContentRole}, Gap: ui.GapSM, Children: parts})})
 	}
 	return panel(m, model.ColumnDetail, ui.Common{Key: "detail", Grow: 1, Basis: ui.BasisFrac(0.5)}, ui.GapMD, children)
 }

@@ -29,11 +29,12 @@ local FOUND_POLL_MS = 200
 -- FALLBACK_TITLE, as it does just before it hands the Pane to `kata tui`, the fallback, which never draws a tern-kata surface (a
 -- failing quit of it is kata's, not a failed start).
 -- `exitSeen`: a look has already seen the Pane exited before either, and gave the title event one more look to arrive.
-export type Watch = { since: number, drew: boolean, handedOver: boolean, exitSeen: boolean }
+-- `toasted`: the startup failure was said, so a look that finds the Pane still there closes it silently.
+export type Watch = { since: number, drew: boolean, handedOver: boolean, exitSeen: boolean, toasted: boolean }
 
 -- A watch that begins at `now` (milliseconds).
 function M.start(now: number): Watch
-    return { since = now, drew = false, handedOver = false, exitSeen = false }
+    return { since = now, drew = false, handedOver = false, exitSeen = false, toasted = false }
 end
 
 -- The delay before the next look. A launched Pane is looked at every 100 ms while its startup window is open, then once a second.
@@ -64,14 +65,19 @@ end
 
 -- What a look that finds a launched Pane exited failing does: "silent" (close it) once it drew or handed over; else "wait" the first
 -- time, one more look, since Tern delivers the title event on its own path and a `kata tui` that fails at once may exit before it
--- arrives; then "toast" (a startup failure, close it).
+-- arrives; then "toast" (a startup failure, close it), until `M.saidFailure`.
 function M.exitVerdict(watch: Watch): "silent" | "wait" | "toast"
-    if not M.failedAtStartup(watch) then return "silent" end
+    if watch.toasted or not M.failedAtStartup(watch) then return "silent" end
     if not watch.exitSeen then
         watch.exitSeen = true
         return "wait"
     end
     return "toast"
+end
+
+-- The startup failure was said. Told after the toast call, so a look stopped at the toast is followed by one that says it.
+function M.saidFailure(watch: Watch)
+    watch.toasted = true
 end
 
 -- One look at a launched Pane, given the Pane's info (`exited` is set once it exited) and `surfaceUp`, which asks whether its own
@@ -93,6 +99,54 @@ end
 -- Whether a Pane found by its title has been waited on for as long as it is.
 function M.waitedLongEnough(watch: Watch, now: number): boolean
     return now - watch.since >= M.RELAY_MS
+end
+
+-- A chain of looks made of one-shot timers. `on`: something is still waited for, which the look ends by setting it false; `armed`:
+-- a timer for the next look is out; `turn` counts the armings, and only the newest one's timer runs; `stops` counts the looks in a
+-- row that did not run to their end. Tern stops a plugin call after 500 ms of wall time (1.1.0), a blocked native call included:
+-- every call after that raises, and nothing after it runs.
+export type Looks = { on: boolean, armed: boolean, turn: number, stops: number }
+
+-- How many looks in a row may be stopped before the chain ends: each stop pauses every timer of the plugin.
+local MAX_STOPS = 3
+
+function M.looks(): Looks
+    return { on = false, armed = false, turn = 0, stops = 0 }
+end
+
+-- A chain about to be started, or one whose arming was stopped, waits from `now`; what its looks saw of the Pane stays.
+function M.waitFrom(looks: Looks, watch: Watch, now: number)
+    if not (looks.on and looks.armed) then watch.since = now end
+end
+
+-- Starts the chain of `looks`, or leaves the one already out to carry on. `arm` runs a function once, later. Each look arms the
+-- next one before it does anything else, so a look that is stopped midway is followed by another. Should the arming itself be
+-- stopped, the next call here starts the chain again. After `MAX_STOPS` stopped looks in a row the chain ends, and `giveUp`
+-- runs in a call of its own; the next call here starts a new chain.
+function M.keepLooking(looks: Looks, arm: (run: (cx: any) -> ()) -> (), look: (cx: any) -> (), giveUp: ((cx: any) -> ())?)
+    local function armNext()
+        looks.turn += 1
+        local turn = looks.turn
+        arm(function(cx: any)
+            -- A stopped arming may have left its timer out, and a later one replaced it.
+            if turn ~= looks.turn then return end
+            looks.armed = false
+            if not looks.on then return end
+            if looks.stops >= MAX_STOPS then
+                looks.on = false
+                if giveUp ~= nil then giveUp(cx) end
+                return
+            end
+            armNext()
+            looks.stops += 1
+            look(cx)
+            looks.stops = 0
+        end)
+        looks.armed = true
+    end
+    if not looks.on then looks.stops = 0 end
+    looks.on = true
+    if not looks.armed then armNext() end
 end
 
 return M

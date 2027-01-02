@@ -145,6 +145,42 @@ focused_is "$wait_agent_pane" && die "the first tab still shows the agent"
 read -r sw_x sw_y < <(ctl tree "$sidebar_mount .sw-row" | jq -r '.nodes[0].rect | "\(.[0] + 20) \(.[1] + 8)"')
 ctl click "$sw_x" "$sw_y"
 wait_for focused_is "$wait_agent_pane"
+# A right-click on the agent's tab, from the first tab, offers its Issue (Tern 1.1.0); choosing it opens a kata Pane in the first
+# tab, which the person stays on. Another tab's menu offers none.
+jq --arg block "$wait_agent_pane" --arg ref "smoke#$second" '.agents[0] += {block: $block, issue_ref: $ref}' "$wait_state/agents.json" >"$tmp/wait-agents.json"
+cp "$tmp/wait-agents.json" "$wait_state/agents.json"
+menu_closed() { [[ $(ctl tree "[role='menuitem']" | jq '.count') == 0 ]]; }
+close_menu() { ctl key Escape && ctl --file "$tmp/motion-ends.ctl" && wait_for menu_closed; }
+tab_menu() { # tab_menu <position>: opens that tab's menu
+  local at
+  at=$(ctl tree ".tn-tab-icon" | jq -er --argjson n "$1" '(.nodes | sort_by(.rect[1]))[$n - 1].rect | "\(.[0] + .[2] / 2) \(.[1] + .[3] / 2)"') || return 1
+  # shellcheck disable=SC2086
+  ctl click $at right
+}
+menu_row() { ctl tree "[role='menuitem']" | jq -er --arg text "$1" '[.nodes[] | select(.text | contains($text))][0].rect | select(.) | "\(.[0] + .[2] / 2) \(.[1] + .[3] / 2)"'; }
+ctl tab 1
+ctl ready
+offers_issue() { # the host half names the block's Issue at its next poll
+  tab_menu 2 && menu_row "Open smoke#$second" >"$tmp/tab-issue.xy" && return
+  close_menu
+  return 1
+}
+wait_for offers_issue
+close_menu
+tab_menu 1
+menu_row "Rename" >/dev/null || die "the first tab's menu did not open"
+menu_row "Open smoke#" && die "the menu of a tab with no agent offers an Issue"
+close_menu
+tab_menu 2
+menu_row "Open smoke#$second" >"$tmp/tab-issue.xy"
+# shellcheck disable=SC2046
+ctl click $(<"$tmp/tab-issue.xy")
+kata_beside() { ctl state | jq -e '.tabs[0].active and .tabs[0].panes == 2 and .tabs[1].panes == 1' >/dev/null; }
+wait_for kata_beside
+ctl plugins expect '"Plugin second body"'
+ctl key q
+one_pane() { ctl state | jq -e '.tabs[0].panes == 1' >/dev/null; }
+wait_for one_pane
 # When the agent stops waiting the row leaves and the agent's tab goes with the agent.
 ctl --file "$tmp/wait-stop.ctl"
 wait_for sb_reads .sw-ref ""

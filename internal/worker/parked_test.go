@@ -290,8 +290,7 @@ func TestASkipJobParkedForHoursRunsOnlyTheNewestOccurrenceOnceItsIssueIsReady(t 
 	h.waitsFor(r, "Issue is someday")
 	for range 5 {
 		at = h.fire(r, at)
-		h.waitsFor(r, "Issue is someday")
-		h.quiet(job, 0) // the occurrence is marked parked before the next one comes due
+		h.waitsParked(job, at) // before the next one comes due
 	}
 	h.advanceTo(at.Add(5 * time.Minute)) // the newest occurrence is missed, not on time
 	h.quiet(job, 0)
@@ -352,7 +351,7 @@ func TestASkipJobWhoseOccurrenceFallsOnTheIssuesInstantRunsOnlyThatOccurrence(t 
 	at := first
 	for range 2 {
 		at = h.fire(r, at)
-		h.waitsFor(r, "Issue is scheduled for")
+		h.waitsParked(job, at)
 		h.quiet(job, 0)
 	}
 	h.advanceTo(instant)
@@ -399,7 +398,7 @@ func TestASkipJobWhoseIssueBecomesReadyInTheMiddleOfARoundRunsOnlyTheOccurrenceO
 	h.advanceTo(instant.Add(-time.Second)) // the next round begins
 	select {
 	case <-passed:
-	case <-time.After(30 * time.Second):
+	case <-time.After(eventuallyLimit):
 		t.Fatal("no round looked at the Issue")
 	}
 	runs := h.waitRuns(job, 1)
@@ -444,7 +443,7 @@ func TestAJobEventAnsweredAtTheSameClockReadingStillLetsIssueEventsReuseTheListi
 	before := h.listings()
 	h.kata.CreateWorkflow(t, h.proj, "unrelated", workertest.Step{Key: "noop", Command: "true"})
 	// Wait in real time only: the clock must not move between the event and the listing that answers it.
-	for deadline := time.Now().Add(10 * time.Second); h.listings() == before; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(eventuallyLimit); h.listings() == before; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the workflow event never made the worker list the jobs")
 		}
@@ -481,7 +480,8 @@ func TestAnIssueEventDoesNotAdmitADisabledJobFromAListingTakenBeforeItWasDisable
 			return cond()
 		})
 	})
-	h.quiet(job, 0) // the listing is applied, and the edit's wake taken before heard counts
+	h.within("the listing to be applied", func() bool { return h.checkpoint(job).DefinitionEventUID == job.DefinitionEventUID })
+	h.quiet(job, 0) // the edit's wake is taken before heard counts
 
 	off := edit
 	off.Disabled = true

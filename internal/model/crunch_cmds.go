@@ -26,6 +26,11 @@ func (StartCrunch) cmd() {}
 
 // CrunchStarted answers StartCrunch. Existing is the Project's run that kept another from starting.
 type CrunchStarted struct {
+	// Connection is the command's; an answer from an older one is dropped.
+	Connection int
+	// NotSent says the daemon connection changed before the start was sent.
+	NotSent bool
+
 	Run      CrunchRun
 	Resumed  bool
 	Lead     AgentEntry
@@ -40,6 +45,7 @@ func (CrunchStarted) msg() {}
 
 // SetCrunchState asks the gateway to pause or stop a run. Resuming is StartCrunch, since it may need a new lead.
 type SetCrunchState struct {
+	Connection                    int
 	Workspace, IssueUID, IssueRef string
 	Stop                          bool
 }
@@ -48,6 +54,9 @@ func (SetCrunchState) cmd() {}
 
 // CrunchStateSet answers SetCrunchState. Ended says that a stop found nothing being worked and ended the run at once.
 type CrunchStateSet struct {
+	Connection int
+	NotSent    bool
+
 	IssueRef string
 	Stop     bool
 	Ended    bool
@@ -79,6 +88,8 @@ type PreviewCrunch struct {
 func (PreviewCrunch) cmd() {}
 
 type CrunchPreviewed struct {
+	Connection int
+
 	ProjectID int64
 	Flags     CrunchFlags
 	Plan      CrunchPlan
@@ -103,6 +114,9 @@ func (DriveCrunch) cmd() {}
 
 // CrunchDriven answers DriveCrunch: the records as they stand, a line for each run that paused or ended, and what went wrong.
 type CrunchDriven struct {
+	Connection int
+	NotSent    bool
+
 	Runs     []CrunchRun
 	Lines    []string
 	Failures []string

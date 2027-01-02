@@ -27,7 +27,7 @@ func TestSecretValuesSkipAFifoWithoutBlocking(t *testing.T) {
 		if len(got) != 0 {
 			t.Errorf("secretValues = %q, want none", got)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(EventuallyLimit):
 		t.Fatal("secretValues blocked on a FIFO")
 	}
 }
@@ -47,7 +47,7 @@ func TestReadSecretReturnsFromAFifoWithoutBlocking(t *testing.T) {
 			if err == nil {
 				t.Errorf("%s read a FIFO", name)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(EventuallyLimit):
 			t.Fatalf("%s blocked on a FIFO", name)
 		}
 	}

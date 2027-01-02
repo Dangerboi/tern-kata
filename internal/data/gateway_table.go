@@ -242,22 +242,19 @@ func init() {
 	write(func(g *Gateway, ctx context.Context, cmd model.StartAgent) model.Msg { return g.startAgent(ctx, cmd) })
 	write(func(g *Gateway, ctx context.Context, cmd model.StartTeam) model.Msg { return g.startTeam(ctx, cmd) })
 	write(func(g *Gateway, ctx context.Context, cmd model.DriveTeams) model.Msg { return g.driveTeams(ctx, cmd) })
-	// The answers of a Crunch command carry no connection, so these pin theirs without stamping it: a start or a drive asked on a
-	// connection the Pane has left writes nothing.
-	local(func(g *Gateway, ctx context.Context, cmd model.StartCrunch) model.Msg {
-		return g.startCrunch(withConnection(ctx, cmd.Connection), cmd)
+	write(func(g *Gateway, ctx context.Context, cmd model.StartCrunch) model.Msg { return g.startCrunch(ctx, cmd) })
+	write(func(g *Gateway, ctx context.Context, cmd model.DriveCrunch) model.Msg { return g.driveCrunch(ctx, cmd) })
+	write(func(g *Gateway, ctx context.Context, cmd model.SetCrunchState) model.Msg {
+		return g.setCrunchState(ctx, cmd)
 	})
-	local(func(g *Gateway, ctx context.Context, cmd model.DriveCrunch) model.Msg {
-		return g.driveCrunch(withConnection(ctx, cmd.Connection), cmd)
+	write(func(g *Gateway, ctx context.Context, cmd model.AnswerCrunch) model.Msg {
+		return g.answerCrunch(ctx, cmd)
 	})
-	local((*Gateway).setCrunchState)
-	local(func(g *Gateway, ctx context.Context, cmd model.AnswerCrunch) model.Msg {
-		return g.answerCrunch(withConnection(ctx, cmd.Connection), cmd)
+	// The Crunch reads are declared as writes are, so that an old daemon's records and plan are never taken for the new one's.
+	write(func(g *Gateway, ctx context.Context, cmd model.LoadCrunch) model.Msg { return g.loadCrunch(ctx, cmd) })
+	write(func(g *Gateway, ctx context.Context, cmd model.PreviewCrunch) model.Msg {
+		return g.previewCrunch(ctx, cmd)
 	})
-	local(func(g *Gateway, ctx context.Context, cmd model.LoadCrunch) model.Msg {
-		return g.loadCrunch(withConnection(ctx, cmd.Connection), cmd)
-	})
-	local((*Gateway).previewCrunch)
 	local((*Gateway).crunchLead)
 	write((*Gateway).reconcileAgentsOnSwitch)
 	write(func(g *Gateway, ctx context.Context, cmd model.ReadDaemonUID) model.Msg {

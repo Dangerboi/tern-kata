@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -370,5 +373,194 @@ func TestServeArguments(t *testing.T) {
 		if _, refused := errors.AsType[usageError](err); !refused {
 			t.Errorf("serve %q: %v, want a usage error", args, err)
 		}
+	}
+}
+
+// A stdout nobody drains does not keep a replaced serve running, whether it stops taking output at the line that says where
+// the endpoint is or at the one that says the binary was replaced.
+func TestServeStopsWhenNobodyReadsItsOutput(t *testing.T) {
+	t.Run("stopped by a signal", func(t *testing.T) {
+		serveEnv(t)
+		reached, release := make(chan struct{}), make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		out := writerFunc(func(p []byte) (int, error) {
+			if bytes.Contains(p, []byte("endpoint in ")) {
+				close(reached)
+				<-release
+			}
+			return len(p), nil
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		done := make(chan error, 1)
+		go func() {
+			done <- runServe(ctx, []string{"--endpoint-file", filepath.Join(t.TempDir(), "serve.json")}, out)
+		}()
+		select {
+		case <-reached:
+		case <-time.After(10 * time.Second):
+			t.Fatal("serve never said where its endpoint is")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("serve stopped with %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("serve did not stop")
+		}
+	})
+	for _, stuck := range []string{"endpoint in ", "was replaced"} {
+		t.Run(stuck, func(t *testing.T) {
+			serveEnv(t)
+			dir, bin := watchedBinary(t)
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			out := writerFunc(func(p []byte) (int, error) {
+				if bytes.Contains(p, []byte("endpoint in ")) {
+					if err := replaceBinary(bin); err != nil {
+						t.Error(err)
+					}
+				}
+				if bytes.Contains(p, []byte(stuck)) {
+					<-release
+				}
+				return len(p), nil
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			done := make(chan error, 1)
+			go func() { done <- runServe(ctx, []string{"--endpoint-file", filepath.Join(dir, "serve.json")}, out) }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("serve stopped with %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("serve did not stop")
+			}
+		})
+	}
+}
+
+// A stop that arrives while serve is saying its binary was replaced: the line is out before serve returns.
+func TestServeWritesNothingAfterItReturns(t *testing.T) {
+	serveEnv(t)
+	dir, bin := watchedBinary(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	returned := make(chan struct{})
+	late := make(chan bool, 1)
+	out := writerFunc(func(p []byte) (int, error) {
+		if bytes.Contains(p, []byte("endpoint in ")) {
+			if err := replaceBinary(bin); err != nil {
+				t.Error(err)
+			}
+		}
+		if bytes.Contains(p, []byte("was replaced")) {
+			cancel()
+			// Room for a serve that does not wait for this write to return first.
+			select {
+			case <-returned:
+				late <- true
+			case <-time.After(500 * time.Millisecond):
+				late <- false
+			}
+		}
+		return len(p), nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		err := runServe(ctx, []string{"--endpoint-file", filepath.Join(dir, "serve.json")}, out)
+		close(returned)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve stopped with %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+	select {
+	case after := <-late:
+		if after {
+			t.Fatal("serve returned while the line was still being written")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the replacement was never said")
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// A replaced serve whose stdout has lost its reader removes its endpoint file before the write of that line ends it.
+func TestAReplacedServeWithAClosedStdoutRemovesItsEndpoint(t *testing.T) {
+	if file := os.Getenv("TERN_KATA_SERVE_ENDPOINT"); file != "" {
+		serveEnv(t)
+		_, bin := watchedBinary(t)
+		go func() {
+			// The parent closes stdin once it has closed the other end of stdout.
+			io.Copy(io.Discard, os.Stdin) //nolint:errcheck // an error ends the wait as well
+			if err := replaceBinary(bin); err != nil {
+				t.Error(err)
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		// Exits here, as the test's own result line would go to the closed stdout.
+		if err := runServe(ctx, []string{"--endpoint-file", file}, os.Stdout); err != nil {
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
+	file := filepath.Join(t.TempDir(), "serve.json")
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "TERN_KATA_SERVE_ENDPOINT="+file)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || !strings.Contains(line, "endpoint in ") {
+		cmd.Process.Kill() //nolint:errcheck // the test has failed
+		t.Fatalf("first line %q: %v\n%s", line, err, stderr.String())
+	}
+	stdout.Close()
+	stdin.Close()
+	ended := cmd.Wait()
+	if _, err := os.Stat(file); ended != nil || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("serve ended with %v; endpoint file: %v\n%s", ended, err, stderr.String())
+	}
+
+	// A reader gone before the first line: serve cannot say where its endpoint is, and leaves none.
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.Close()
+	cmd = exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "TERN_KATA_SERVE_ENDPOINT="+file)
+	cmd.Stdout = writer
+	ended = cmd.Run()
+	writer.Close()
+	if exit, ok := errors.AsType[*exec.ExitError](ended); !ok || !exit.Exited() {
+		t.Errorf("serve ended with %v, want an exit of its own", ended)
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("endpoint file left behind: %v", err)
 	}
 }

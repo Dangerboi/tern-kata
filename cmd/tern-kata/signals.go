@@ -85,8 +85,8 @@ func (g *handoffGate) drops(s os.Signal) bool {
 }
 
 // withSignals is parent ended by the first of signals as well; received is that signal, nil until one came, and stop
-// gives the signals back to their default handling. Only the first is caught: a second one ends the process at once, so a
-// command that does not wind down can still be killed with another ctrl+c.
+// gives the signals back to their default handling, after which received also names one caught before. Only the first is
+// caught: a second one ends the process at once, so a command that does not wind down can still be killed with another ctrl+c.
 func withSignals(parent context.Context, signals ...os.Signal) (ctx context.Context, received func() os.Signal, stop func()) {
 	return withGatedSignals(parent, nil, signals...)
 }
@@ -97,7 +97,9 @@ func withGatedSignals(parent context.Context, gate *handoffGate, signals ...os.S
 	arrived := make(chan os.Signal, 1)
 	signal.Notify(arrived, signals...)
 	var got atomic.Pointer[os.Signal]
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		s := firstStop(ctx, arrived, gate)
 		// Stop before cancelling, so a second signal is no longer caught and ends the process.
 		signal.Stop(arrived)
@@ -112,10 +114,10 @@ func withGatedSignals(parent context.Context, gate *handoffGate, signals ...os.S
 		}
 		return nil
 	}
-	return ctx, received, func() { signal.Stop(arrived); cancel() }
+	return ctx, received, func() { signal.Stop(arrived); cancel(); <-done }
 }
 
-// firstStop is the first signal of arrived the gate lets through, nil when ctx ends first.
+// firstStop is the first signal of arrived the gate lets through, nil when ctx ends and none is waiting.
 func firstStop(ctx context.Context, arrived <-chan os.Signal, gate *handoffGate) os.Signal {
 	for {
 		select {
@@ -124,6 +126,14 @@ func firstStop(ctx context.Context, arrived <-chan os.Signal, gate *handoffGate)
 				return s
 			}
 		case <-ctx.Done():
+			// One caught before ctx ended still counts: select picks between the two at random.
+			select {
+			case s := <-arrived:
+				if !gate.drops(s) {
+					return s
+				}
+			default:
+			}
 			return nil
 		}
 	}

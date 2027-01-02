@@ -206,6 +206,26 @@ func releaseNotSent(m Model, msg Msg) (Model, bool) {
 			return m, false
 		}
 		m.teamDrive = teamDriveState{}
+	case CrunchStarted:
+		if !msg.NotSent {
+			return m, false
+		}
+		m.crunchOut = nil
+	case CrunchStateSet:
+		if !msg.NotSent {
+			return m, false
+		}
+		m.crunchOut, m.Crunch.Saving = nil, false
+	case CrunchSettled:
+		if !msg.NotSent {
+			return m, false
+		}
+		m.CrunchPage.Sending = false
+	case CrunchDriven:
+		if !msg.NotSent {
+			return m, false
+		}
+		m.crunchDrive = teamDriveState{}
 	default:
 		return m, false
 	}
@@ -411,7 +431,13 @@ func outcomeOf(msg Msg) (connection int, how outcome, err error, ok bool) {
 	case AttachmentUnlinked:
 		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case CrunchSettled:
-		return msg.Connection, outcomeFor(false, msg.Err, false, false), msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
+	case CrunchStarted:
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, msg.Existing != nil), msg.Err, true
+	case CrunchStateSet:
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
+	case CrunchDriven:
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case DatesResultMsg:
 		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, msg.Record.Unknown, false), msg.Err, true
 	case IssueDeleted:
@@ -469,6 +495,22 @@ func outcomeOf(msg Msg) (connection int, how outcome, err error, ok bool) {
 type refusal struct {
 	phrase   string
 	cardless bool
+}
+
+// doing words the start or change that is out: "pausing the Crunch run work#r".
+func (s crunchSent) doing() string {
+	return map[string]string{"start": "starting ", "continue": "continuing ", "pause": "pausing ", "stop": "stopping "}[s.verb] + s.thing
+}
+
+// crunchPhrase words the start or change answered on connection: the one out, or for a late answer the one the switch forgot.
+func (m Model) crunchPhrase(connection int, unknown string) string {
+	switch {
+	case connection == m.Connection && m.crunchOut != nil:
+		return m.crunchOut.doing()
+	case connection != m.Connection && m.old != nil && m.old.crunch != "":
+		return m.old.crunch
+	}
+	return unknown
 }
 
 // refusalOf words the not-sent answer msg. It reports false for any answer that is not one.
@@ -553,11 +595,18 @@ func phraseOf(m Model, msg Msg) (string, bool) {
 		return "the request to cancel a run", true
 	case RunReaped:
 		return "marking a run unknown", true
+	case CrunchStarted:
+		return m.crunchPhrase(msg.Connection, "starting a Crunch run"), true
+	case CrunchStateSet:
+		return m.crunchPhrase(msg.Connection, "changing a Crunch run"), true
+	case CrunchDriven:
+		return "driving the Crunch runs", true
 	case CrunchSettled:
+		// A card that is open holds what was written, which the switch names.
 		if msg.QuestionID == "" {
 			return "taking the Crunch recommendations", true
 		}
-		return "the answer to question " + msg.QuestionID, true
+		return "the answer to question " + msg.QuestionID, !m.CrunchPage.Own.Open
 	case AgentRecordForgotten:
 		return "forgetting the agent on " + msg.Host, true
 	case AgentHandedOff:
@@ -725,6 +774,8 @@ type oldNames struct {
 	undos map[uint64]string
 	// tokenName is the name the token card held.
 	tokenName string
+	// crunch is the start or resume of a Crunch run that had not answered.
+	crunch string
 }
 
 // issueRef is how a Notice names the Issue: its project#id, else its short id.
@@ -786,6 +837,9 @@ func (m Model) namesBefore() *oldNames {
 		}
 	}
 	old.tokenName = strings.TrimSpace(m.TokenForm.Values.Name)
+	if sent := m.crunchOut; sent != nil {
+		old.crunch = sent.doing()
+	}
 	for _, job := range m.Jobs.Jobs {
 		old.jobs[job.UID] = job.Name
 	}

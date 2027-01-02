@@ -3,14 +3,16 @@ package data
 import (
 	"context"
 	"errors"
-	"github.com/Dangerboi/tern-kata/internal/program"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // openRunIssues counts the open run Issues of the Project.
@@ -40,6 +42,11 @@ func TestStartingCrunchRecordsTheRunAndItsLead(t *testing.T) {
 		t.Fatal("the run's Issue is not open")
 	}
 	ran := h.runCount()
+	stale := h.startCmd()
+	stale.Connection = 3
+	if got := as[model.CrunchStarted](t, run(t, h.gateway, stale)); got.Err == nil || got.Connection != 3 {
+		t.Errorf("a start on a connection left behind: %+v", got)
+	}
 	again := as[model.CrunchStarted](t, run(t, h.gateway, h.startCmd()))
 	if again.Err != nil || again.Existing == nil || again.Existing.IssueUID != record.IssueUID || h.runCount() != ran {
 		t.Fatalf("a second run: %+v", again)
@@ -108,6 +115,31 @@ func TestResumingCrunchKeepsALivingLeadAndTellsIt(t *testing.T) {
 	}
 }
 
+// The person switches daemons once the run's Issue is made: the start has written something, so it must not read as not sent.
+func TestACrunchStartOvertakenByASwitchAfterItsIssueWasMadeFailed(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Work", 1)
+	h.gateway.mu.Lock()
+	asked := h.gateway.connection
+	h.gateway.mu.Unlock()
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues") {
+			h.gateway.mu.Lock()
+			h.gateway.connection = asked + 1
+			h.gateway.mu.Unlock()
+		}
+		return false
+	}
+	h.kata.intercept.Store(&hook)
+	cmd := h.startCmd()
+	cmd.Connection = asked
+	got := as[model.CrunchStarted](t, run(t, h.gateway, cmd))
+	h.kata.intercept.Store(nil)
+	if got.Err == nil || got.NotSent || !strings.Contains(got.Err.Error(), "was made, but no run started on it") {
+		t.Fatalf("start %+v", got)
+	}
+}
+
 func TestResumingCrunchStartsANewLeadOnTheSameRun(t *testing.T) {
 	h := newDriveHost(t)
 	first := h.begin()
@@ -154,5 +186,34 @@ func TestStartingCrunchWithAnotherProgramRecordsItAndSaysWhatIsMissing(t *testin
 	got := h.begin()
 	if record := h.record(); record.Program() != program.Claude || !strings.Contains(got.Note, program.Claude.Missing(program.TimesQuestions)) {
 		t.Errorf("program %q, note %q", record.Program(), got.Note)
+	}
+}
+
+// Every Crunch command asked on a daemon connection the Pane has left writes nothing, and its answer says so to the model.
+func TestCrunchCommandsOfAConnectionLeftBehindAreNotSent(t *testing.T) {
+	h := newDriveHost(t)
+	run1 := h.begin().Run
+	before, ran := h.record(), h.runCount()
+	start := h.startCmd()
+	start.Connection = 3
+	for _, cmd := range []model.Cmd{
+		start,
+		model.SetCrunchState{Connection: 3, Workspace: h.workspace, IssueUID: run1.IssueUID, IssueRef: run1.IssueRef},
+		model.AnswerCrunch{Connection: 3, Workspace: h.workspace, RunUID: run1.IssueUID, Actor: run1.Actor, Kind: model.CrunchAnswerPutOff, QuestionID: "Q1"},
+		model.DriveCrunch{Connection: 3, Workspace: h.workspace, Actor: run1.Actor},
+	} {
+		answer := reflect.ValueOf(run(t, h.gateway, cmd))
+		failure, _ := answer.FieldByName("Err").Interface().(error)
+		if answer.FieldByName("Connection").Int() != 3 || !answer.FieldByName("NotSent").Bool() || !errors.Is(failure, errStaleConnection) {
+			t.Errorf("%T: %+v", cmd, answer.Interface())
+		}
+	}
+	for _, cmd := range []model.Cmd{model.LoadCrunch{Connection: 3, Workspace: h.workspace}, model.PreviewCrunch{Connection: 3, Workspace: h.workspace, ProjectID: h.project.ID}} {
+		if answer := reflect.ValueOf(run(t, h.gateway, cmd)); answer.FieldByName("Connection").Int() != 3 {
+			t.Errorf("%T: %+v", cmd, answer.Interface())
+		}
+	}
+	if after := h.record(); !reflect.DeepEqual(after, before) || h.runCount() != ran {
+		t.Errorf("record %+v, was %+v", after, before)
 	}
 }

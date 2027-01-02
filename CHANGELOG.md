@@ -21,11 +21,19 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Claude Code agents can be messaged and interrupted, continue their session after a restart, and can coordinate or join a Team. The Agent card shows the question or permission they wait on and a usage limit or login error.
 - The Agent badge and card show whether a Claude Code, pi or Codex agent is working, waiting for you, idle or exited. A waiting one raises an Attention request, as an omp agent does. An agent reads state unknown until its program has reported once, and can read unknown on another host or under Windows `cmd.exe`.
 
+#### Tern window
+
+- Right-click a Tern tab whose focused pane is an agent tern-kata started on this machine and choose **Open `project#id`** to open its Issue in the kata Pane. Needs Tern 1.1.0.
+
 ### Changed
 
 #### Agents
 
 - Where messages, interrupt or a team are off for a Claude Code, pi or Codex agent, the reason now names the program.
+
+#### Tern window
+
+- The kata Pane is no longer listed among Tern's agents (Tern 1.0.8 or later). It counts as a terminal now, so Tern's broadcast input can include it.
 
 ### Fixed
 
@@ -51,6 +59,15 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The worker widget shows again right after a plugin reload when nothing else is in the widget bar, not only at your next click (seen with Tern 1.0.8).
 - The worker widget comes back by itself when Tern cannot read the plugin's stored state at first.
+
+#### Tern window
+
+- A kata Pane that fails to start is closed with the reason also when Tern stopped the plugin once or twice for taking too long just before. It used to stay open without a word.
+
+#### Command line
+
+- `tern-kata serve` stops when its program is replaced even if nothing reads its output, and leaves no endpoint file behind when the reader of its output has gone.
+- A stop signal that comes just before `kata tui` opens in place of tern-kata ends the start instead of being ignored.
 
 ## [0.28.1] - 2026-12-28
 

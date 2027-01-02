@@ -274,6 +274,17 @@ func scrollerCommon(key string) ui.CommonWithoutMax {
 	return ui.CommonWithoutMax{Key: key, Role: FillRole, Grow: 1, Min: &ui.Bounds{H: ui.Lines(0)}}
 }
 
+// SubjectRole prefixes, in the role of a detail or inspector list, the uid of the Issue, job, run or workflow it shows. The list's
+// id is the same for every one, so a client that keeps a scroll offset per list reads the change of subject here.
+const SubjectRole = "tern-kata.subject-"
+
+// subjectScroller is the scroller of the record uid names.
+func subjectScroller(uid string) ui.CommonWithoutMax {
+	common := scrollerCommon("viewport")
+	common.Role += " " + SubjectRole + uid
+	return common
+}
+
 // fillMax is every column scroller's cap. ColumnFillCSS stretches a column's card body and its list to the column's height, so
 // the list fills its column and scrolls inside it whatever the Pane's size or Tern's density; the cap only gives the list
 // Tern's scrolling, never binds, and is the whole window until the style sheet is in.

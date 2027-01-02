@@ -268,6 +268,13 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 	}); err != nil {
 		return failed(err)
 	}
+	// A failure from here on left an Issue behind, so a connection that changed meanwhile must not read as "not sent".
+	begun := func(err error) model.CrunchStarted {
+		if errors.Is(err, errStaleConnection) {
+			err = errors.New("The Issue " + ref + " was made, but no run started on it: " + err.Error())
+		}
+		return failed(err)
+	}
 	now := g.now().UTC().Truncate(time.Second)
 	run.IssueUID, run.IssueRef, run.StartedAt, run.LeadSeen, run.LeadStarting = uid, ref, now, &now, &now
 	run.CheckoutBefore, run.CheckoutUnread = before, changesErr != nil
@@ -281,13 +288,13 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 			}
 			return model.CrunchStarted{Existing: &exists.Run}
 		}
-		return failed(errors.Join(err, g.closeUnusedCrunchIssue(ctx, run)))
+		return begun(errors.Join(err, g.closeUnusedCrunchIssue(ctx, run)))
 	}
 	saved, entry, note, err := g.startCrunchLead(ctx, cmd, path, run)
 	if err != nil {
 		closeErr := g.closeUnusedCrunchIssue(ctx, run)
 		_, _, removeErr := RemoveCrunchRun(path, uid)
-		return failed(errors.Join(err, closeErr, removeErr))
+		return begun(errors.Join(err, closeErr, removeErr))
 	}
 	if changesErr != nil {
 		note = joinNotes(note, "The checkout's changed files could not be read, so the run cannot tell which change later: "+model.Reason(changesErr)+".")
@@ -527,6 +534,9 @@ func (g *Gateway) wakeCrunchAgents(ctx context.Context, workspace string, run mo
 // setCrunchState pauses or stops a run. A stop that finds no Issue being worked ends it at once.
 func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) model.CrunchStateSet {
 	out := model.CrunchStateSet{IssueRef: cmd.IssueRef, Stop: cmd.Stop}
+	if out.Err = g.checkConnection(ctx); out.Err != nil {
+		return out
+	}
 	path, err := g.crunchRunsPath()
 	if err != nil {
 		out.Err = err
@@ -557,7 +567,8 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 		g.publishCrunchState(ctx, run)
 		if cmd.Stop && !crunchBusy(run) {
 			if out.Summary, out.Ended, err = g.endCrunch(ctx, run.IssueUID, crunchEnd{holdUntold: true}); err != nil {
-				err = fmt.Errorf("The run is stopping, but could not be ended now: %w", err)
+				// Not wrapped: the run is recorded as stopping, so a connection changed meanwhile must not read as "not sent".
+				err = errors.New("The run is stopping, but could not be ended now: " + err.Error())
 			}
 		}
 	}
@@ -571,7 +582,6 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 func (g *Gateway) previewCrunch(ctx context.Context, cmd model.PreviewCrunch) model.CrunchPreviewed {
 	run := model.CrunchRun{ProjectID: cmd.ProjectID, Flags: cmd.Flags, State: model.CrunchRunning, Checkout: cmd.Workspace}
 	out := model.CrunchPreviewed{ProjectID: cmd.ProjectID, Flags: cmd.Flags}
-	ctx = withConnection(ctx, cmd.Connection)
 	// A run works in the Project's own checkout, which is not the Pane's folder for another Project: merges are looked up there.
 	if err := g.onCrunchDaemon(ctx, cmd.Workspace, func(ctx context.Context, c *Client) error {
 		names, err := c.projectNames(ctx)

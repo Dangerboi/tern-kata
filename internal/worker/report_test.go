@@ -255,7 +255,7 @@ func TestAbandoningANotifyRunBeforeItSendsIsRefusedAndTheRunEndsSent(t *testing.
 	var uid string
 	select {
 	case uid = <-paused:
-	case <-time.After(15 * time.Second):
+	case <-time.After(eventuallyLimit):
 		t.Fatal("the notify run never reached the journal point before its send")
 	}
 	resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"})

@@ -712,7 +712,7 @@ func TestKittyCtrlCIsFoundWhateverTheLockKeys(t *testing.T) {
 	}
 }
 
-// An interrupt that comes as the gate opens ends the Pane's context no more than one dropped by it: the last look has it.
+// An interrupt that comes as the gate opens is not dropped, so it may end the Pane's context too; the last look still has it.
 func TestAnInterruptAsTheGateOpensIsStillRead(t *testing.T) {
 	gate := &handoffGate{ignored: []os.Signal{os.Interrupt}}
 	release := gate.holdWithoutGrace()

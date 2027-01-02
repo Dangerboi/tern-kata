@@ -95,4 +95,22 @@ test("the file the Pane opens to have an agent unparked names that agent, and no
     end
 end)
 
+test("the Issue of a pane is that of the agent in its block, and no other pane has one", function()
+    local agents = { ["agent-prompts/prompt-12-345.md"] = "demo#ab12", ["block:900"] = "agent-prompts/prompt-12-345.md" }
+    assert(promptfile.issueRef(900, agents) == "demo#ab12")
+    assert(promptfile.issueRef(901, agents) == nil)
+    assert(promptfile.issueRef(900 + 2 ^ 52, agents) == nil)
+    assert(promptfile.issueRef(900, nil) == nil)
+end)
+
+test("an agent's Issue is opened by its Project and short id, when tern-kata can open that Project", function()
+    local project, shortID = promptfile.openable("My Project#ab12")
+    assert(project == "My Project" and shortID == "ab12")
+    assert(promptfile.openable("a#b#ab12") == nil)
+    for _, ref in { "a/b#ab12", "100%#ab12", "why?#ab12", "a\\b#ab12", "demo", "#ab12" } do
+        assert(promptfile.openable(ref) == nil, ref)
+    end
+    assert(promptfile.openable(nil) == nil)
+end)
+
 harness.finish()
