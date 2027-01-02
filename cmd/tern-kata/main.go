@@ -230,6 +230,9 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		if handOver() {
 			return quitStart()
 		}
+		if ctx.Err() != nil { // a stop signal since the wait for Tern
+			return nil //nolint:nilerr // a stop signal ends the start cleanly
+		}
 		return fallBack(kata, plan)
 	}
 	session, err := connectTern(ctx, editorOptions(), interrupts)
