@@ -288,8 +288,9 @@ func TestServeSerialisesItsOutput(t *testing.T) {
 	if out.overlapped {
 		t.Fatal("another write entered while the endpoint line was being written")
 	}
-	if want := "tern-kata serve: " + bin + " was replaced"; !strings.Contains(out.text.String(), want) {
-		t.Fatalf("output %q lacks %q", out.text.String(), want)
+	_, after, found := strings.Cut(out.text.String(), "endpoint in ")
+	if want := "tern-kata serve: " + bin + " was replaced"; !found || !strings.Contains(after, want) {
+		t.Fatalf("output %q, want %q after the endpoint line", out.text.String(), want)
 	}
 }
 

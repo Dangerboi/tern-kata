@@ -1876,7 +1876,9 @@ func TestGatewayCloseWithoutAKeyIsRefusedAndWritesNothing(t *testing.T) {
 
 func TestGatewayACommandQueuedBehindAHungConnectGivesUpWithinOneDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		var dials atomic.Int32
 		gateway := NewGateway(func(ctx context.Context, _ string) (Target, error) {
+			dials.Add(1)
 			<-ctx.Done()
 			return Target{}, ctx.Err()
 		})
@@ -1885,12 +1887,18 @@ func TestGatewayACommandQueuedBehindAHungConnectGivesUpWithinOneDeadline(t *test
 		start := time.Now()
 		var wg sync.WaitGroup
 		for range 2 {
-			wg.Go(func() { run(t, gateway, model.ReadSnapshot{Request: 1}) })
+			wg.Go(func() {
+				run(t, gateway, model.ReadSnapshot{Request: 1})
+				if elapsed := time.Since(start); elapsed != gateway.deadline {
+					t.Errorf("a command took %v, want one deadline of %v", elapsed, gateway.deadline)
+				}
+			})
+		}
+		synctest.Wait()
+		if n := dials.Load(); n != 1 {
+			t.Errorf("%d connects are under way, want the second command to wait for the first's", n)
 		}
 		wg.Wait()
-		if elapsed := time.Since(start); elapsed != gateway.deadline {
-			t.Fatalf("two queued commands took %v, want one deadline of %v", elapsed, gateway.deadline)
-		}
 	})
 }
 
