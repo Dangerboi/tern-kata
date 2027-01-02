@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,12 +132,12 @@ func answerHello(t *testing.T, ws *websocket.Conn) {
 	}
 }
 
-// When the binary serve started from is replaced, serve says so, cuts a running Pane with no message and no surface close,
-// removes its endpoint file, frees its lock and returns nil.
-func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
-	serveEnv(t)
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "tern-kata")
+// watchedBinary makes a file serve takes for the binary it was started from, watched every 20 ms, and returns it with its
+// directory.
+func watchedBinary(t *testing.T) (dir, bin string) {
+	t.Helper()
+	dir = t.TempDir()
+	bin = filepath.Join(dir, "tern-kata")
 	if err := os.WriteFile(bin, []byte("one"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -148,6 +149,23 @@ func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 	serveImageGone = notGone
 	serveWatchEvery = 20 * time.Millisecond
 	serveProbe = func(context.Context, string) bool { return true }
+	return dir, bin
+}
+
+// replaceBinary puts another file that runs at bin's path.
+func replaceBinary(bin string) error {
+	next := bin + ".next"
+	if err := os.WriteFile(next, []byte("one"), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(next, bin)
+}
+
+// When the binary serve started from is replaced, serve says so, cuts a running Pane with no message and no surface close,
+// removes its endpoint file, frees its lock and returns nil.
+func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
+	serveEnv(t)
+	dir, bin := watchedBinary(t)
 
 	file := filepath.Join(dir, "serve.json")
 	var out bytes.Buffer
@@ -186,11 +204,7 @@ func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 		t.Fatalf("the Pane never opened its surface: %v", err)
 	}
 
-	next := filepath.Join(dir, "next")
-	if err := os.WriteFile(next, []byte("one"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(next, bin); err != nil {
+	if err := replaceBinary(bin); err != nil {
 		t.Fatal(err)
 	}
 
@@ -247,6 +261,66 @@ func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 	if !strings.Contains(out2.String(), "not watching for a replaced binary: no watch") {
 		t.Fatalf("output %q does not say the watch is off", out2.String())
 	}
+}
+
+// A binary replaced while serve is still printing where its endpoint is: the line that says so is written after that one,
+// never into it.
+func TestServeSerialisesItsOutput(t *testing.T) {
+	serveEnv(t)
+	dir, bin := watchedBinary(t)
+	out := &overlapWriter{other: make(chan struct{}, 1), during: func() {
+		if err := replaceBinary(bin); err != nil {
+			t.Error(err)
+		}
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- runServe(ctx, []string{"--endpoint-file", filepath.Join(dir, "serve.json")}, out) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve stopped with %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+	if out.overlapped {
+		t.Fatal("another write entered while the endpoint line was being written")
+	}
+	_, after, found := strings.Cut(out.text.String(), "endpoint in ")
+	if want := "tern-kata serve: " + bin + " was replaced"; !found || !strings.Contains(after, want) {
+		t.Fatalf("output %q, want %q after the endpoint line", out.text.String(), want)
+	}
+}
+
+// overlapWriter stays inside its Write of the endpoint line for a second after running during, or until another Write
+// enters, which it records in overlapped.
+type overlapWriter struct {
+	during     func()
+	other      chan struct{}
+	overlapped bool
+	mu         sync.Mutex
+	text       bytes.Buffer
+}
+
+func (w *overlapWriter) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("endpoint in ")) {
+		w.during()
+		select {
+		case <-w.other:
+			w.overlapped = true
+		case <-time.After(time.Second):
+		}
+	} else {
+		select {
+		case w.other <- struct{}{}:
+		default:
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.text.Write(p)
 }
 
 // When the binary's identity cannot be taken, serve runs without the watch and says so.

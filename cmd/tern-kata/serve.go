@@ -154,6 +154,8 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	// Each Pane ends with ctx, which ends below too when Serve fails on its own, so the wait cannot outlast the listener.
 	ctx, stopPanes := context.WithCancel(ctx)
 	defer stopPanes()
+	// The watch's goroutine and this one both write to out.
+	var outMu sync.Mutex
 	// The watch starts before serve listens, and takes the file at the path then as the one serve runs. On Linux an unlinked
 	// running image also counts, so a replacement between exec and this point is seen; elsewhere it is not.
 	if binary, err := serveBinary(); err != nil {
@@ -166,7 +168,9 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 			select {
 			case <-ctx.Done():
 			case <-replaced:
+				outMu.Lock()
 				fmt.Fprintf(out, "tern-kata serve: %s was replaced; stopping so clients start the new one\n", binary)
+				outMu.Unlock()
 				stopPanes()
 			}
 		}()
@@ -193,7 +197,10 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 		}
 	})
 	defer removeEndpoint()
-	if _, err := fmt.Fprintf(out, "tern-kata serve: protocol %d, endpoint in %s\n", serveProtocol, endpointFile); err != nil {
+	outMu.Lock()
+	_, err = fmt.Fprintf(out, "tern-kata serve: protocol %d, endpoint in %s\n", serveProtocol, endpointFile)
+	outMu.Unlock()
+	if err != nil {
 		listener.Close()
 		return err
 	}
