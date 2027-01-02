@@ -286,7 +286,7 @@ func TestCrunchFinishHandsOverWorkTheRunMayNotClose(t *testing.T) {
 	uid, ref, entry := f.started("One", model.CrunchRunCloses)
 	sha := f.work(entry, "one.txt")
 	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
-	if got := f.entry(uid); got.Stage != model.CrunchHanded || !got.Finished || got.Commit != sha || got.Fetch != "" {
+	if got := f.entry(uid); got.Stage != model.CrunchHanded || !got.Finished || got.Commit != sha || strings.Contains(got.Reason, "fetch") {
 		t.Fatalf("entry %+v", got)
 	}
 	state := f.state(uid)
@@ -296,26 +296,58 @@ func TestCrunchFinishHandsOverWorkTheRunMayNotClose(t *testing.T) {
 }
 
 // A finished branch that only the worktree's own repository has, as with an ovnfs checkout, comes with the command that fetches it.
-func TestCrunchFinishSaysHowToGetABranchTheCheckoutDoesNotHave(t *testing.T) {
+func TestCrunchSaysHowToGetABranchTheCheckoutDoesNotHave(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not on the PATH")
+	}
 	f := newLeadFixture(t, model.CrunchFlags{})
 	uid, ref, entry := f.started("One", model.CrunchRunCloses)
-	apart := filepath.Join(t.TempDir(), "apart")
+	apart := filepath.Join(t.TempDir(), "it's apart")
 	git(t, f.repo, "clone", "-q", "--branch", entry.Branch, f.repo, apart)
 	git(t, apart, "config", "user.name", "tester")
 	git(t, apart, "config", "user.email", "tester@example.com")
-	f.change(func(r *model.CrunchRun) { r.Issue(uid).Worktree = apart })
-	sha := f.work(f.entry(uid), "one.txt")
-	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
-	got := f.entry(uid)
-	if got.Stage != model.CrunchHanded || got.Fetch == "" || !strings.Contains(got.Reason, got.Fetch) || !strings.Contains(got.Reason, apart) {
-		t.Fatalf("entry %+v", got)
-	}
 	git(t, f.repo, "worktree", "remove", "--force", entry.Worktree)
-	if out, err := exec.Command("bash", "-c", got.Fetch).CombinedOutput(); err != nil {
-		t.Fatalf("%s: %v\n%s", got.Fetch, err, out)
+	git(t, f.repo, "branch", "-D", entry.Branch)
+	f.change(func(r *model.CrunchRun) { r.Issue(uid).Worktree = apart })
+	entry = f.entry(uid)
+	sha := f.work(entry, "one.txt")
+	command := crunchFetch(f.ctx, entry, sha)
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
+	if got := f.entry(uid); command == "" || got.Stage != model.CrunchHanded || !strings.Contains(got.Reason, command) || !strings.Contains(got.Reason, apart) {
+		t.Fatalf("command %q, entry %+v", command, got)
 	}
+	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "not in your repository yet: `"+command+"`") {
+		t.Errorf("the summary does not give the command:\n%s", text)
+	}
+
+	fetched := func(command, sha, branch string) {
+		t.Helper()
+		if out, err := exec.Command(bash, "-c", command).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", command, err, out)
+		}
+		if head := gitOutput(t, f.repo, "rev-parse", "refs/heads/"+branch); head != sha {
+			t.Errorf("%s is at %s, want %s", branch, head, sha)
+		}
+		if again := crunchFetch(f.ctx, entry, sha); again != "" {
+			t.Errorf("with the branch there, still %q", again)
+		}
+	}
+	fetched(command, sha, entry.Branch)
+	// The person looks at the first version while the agent writes it anew: theirs stays, the new one comes beside it.
+	git(t, f.repo, "checkout", "-q", entry.Branch)
+	git(t, apart, "commit", "-q", "--amend", "-m", "anew")
+	anew := gitOutput(t, apart, "rev-parse", "HEAD")
+	fetched(crunchFetch(f.ctx, entry, anew), anew, entry.Branch+"-"+anew[:7])
 	if head := gitOutput(t, f.repo, "rev-parse", entry.Branch); head != sha {
-		t.Errorf("the branch is at %s, want %s", head, sha)
+		t.Errorf("the person's branch moved to %s", head)
+	}
+
+	if err := os.RemoveAll(apart); err != nil {
+		t.Fatal(err)
+	}
+	if gone := crunchFetch(f.ctx, entry, strings.Repeat("a", 40)); gone != "" {
+		t.Errorf("a worktree that is gone gives %q", gone)
 	}
 }
 

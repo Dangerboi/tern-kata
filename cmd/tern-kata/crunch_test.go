@@ -346,9 +346,9 @@ func TestCrunchDryRunSaysWhyThereIsNothingToWorkOn(t *testing.T) {
 	}
 
 	f = newCrunchFake()
-	f.previewed = model.CrunchPreviewed{Plan: model.CrunchPlan{LeftOut: []model.CrunchLeft{{Ref: "demo#dd44", Why: "owned by sam"}}}}
+	f.previewed = model.CrunchPreviewed{Plan: model.CrunchPlan{LeftOut: []model.CrunchLeft{{Ref: "demo#dd44", Why: "owned by sam"}}, BelowFloor: 2}}
 	out, err = f.run(t, "--dry-run")
-	want := "Dry run in demo: nothing was started.\nNothing to work on: no Issue is ready (demo#dd44: owned by sam).\nLeft out:\n  demo#dd44: owned by sam\n"
+	want := "Dry run in demo: nothing was started.\nNothing to work on: no Issue at P3 or above is ready (demo#dd44: owned by sam); left out for a lower priority or none: 2.\nLeft out:\n  demo#dd44: owned by sam\n"
 	if err != nil || out != want {
 		t.Errorf("printed %q (%v), want %q", out, err, want)
 	}

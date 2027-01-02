@@ -237,22 +237,29 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 	if err != nil {
 		return failed(err)
 	}
+	run := model.CrunchRun{LeadActor: leadActor, ProjectID: cmd.ProjectID, Project: cmd.ProjectName, Actor: cmd.Actor, Flags: cmd.Flags,
+		State: model.CrunchRunning, Checkout: site.dir, DaemonUID: daemonUID, DaemonName: daemonName, Inbox: cmd.Inbox}
 	// Asked before anything is made or claimed: a run that cannot open its pull requests is refused.
-	var pulls model.CrunchRun
 	if cmd.Flags.PR {
-		pulls.Flags = cmd.Flags
-		if err := g.prepareCrunchPR(ctx, site.dir, &pulls); err != nil {
+		if err := g.prepareCrunchPR(ctx, site.dir, &run); err != nil {
 			return failed(err)
 		}
 	}
 	// A run with nothing to work on would end at once, after it made an Issue and opened a terminal.
-	asked := model.CrunchRun{ProjectID: cmd.ProjectID, Project: cmd.ProjectName, Flags: cmd.Flags, State: model.CrunchRunning, Checkout: site.dir}
-	issues, err := g.crunchIssues(ctx, asked)
+	issues, err := g.crunchIssues(ctx, run)
 	if err != nil {
 		return failed(err)
 	}
-	if plan := model.PlanCrunch(asked, issues); plan.NoWork() {
-		return failed(&model.CrunchNoWorkError{Why: plan.Nothing(cmd.Flags), Unlabelled: plan.Unlabelled})
+	if plan := model.PlanCrunch(run, issues); plan.Refused() {
+		// The Issues may be taken because another start was faster.
+		if runs, err := ReadCrunchRuns(path); err == nil {
+			if other, found := crunchRunOf(runs, cmd.ProjectID, daemonUID); found {
+				return model.CrunchStarted{Existing: &other}
+			}
+		}
+		// The daemon tells this answer from that of a start on another one.
+		return model.CrunchStarted{Run: model.CrunchRun{DaemonUID: daemonUID},
+			Err: &model.CrunchNoWorkError{Why: plan.Nothing(cmd.Flags), Unlabelled: plan.Unlabelled}}
 	}
 	// Read before the lead starts, so that nothing it does counts as having been there.
 	before, changesErr := crunchChanges(ctx, site.dir)
@@ -264,11 +271,8 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 		return failed(err)
 	}
 	now := g.now().UTC().Truncate(time.Second)
-	run := model.CrunchRun{LeadActor: leadActor, IssueUID: uid, IssueRef: ref, ProjectID: cmd.ProjectID, Project: cmd.ProjectName, Actor: cmd.Actor, Flags: cmd.Flags,
-		State: model.CrunchRunning, Checkout: site.dir, CheckoutBefore: before, CheckoutUnread: changesErr != nil, StartedAt: now,
-		LeadSeen: &now, LeadStarting: &now, DaemonUID: daemonUID, DaemonName: daemonName, Inbox: cmd.Inbox,
-		MayMerge: pulls.MayMerge, MergeRepo: pulls.MergeRepo, MergeNote: pulls.MergeNote,
-		BaseRemote: pulls.BaseRemote, BaseBranch: pulls.BaseBranch}
+	run.IssueUID, run.IssueRef, run.StartedAt, run.LeadSeen, run.LeadStarting = uid, ref, now, &now, &now
+	run.CheckoutBefore, run.CheckoutUnread = before, changesErr != nil
 	if err := AddCrunchRun(path, run); err != nil {
 		if exists, ok := errors.AsType[*CrunchRunExistsError](err); ok {
 			// Two starts at once get the same Issue from kata; then it is the other's run and stays open.
@@ -589,6 +593,7 @@ func (g *Gateway) previewCrunch(ctx context.Context, cmd model.PreviewCrunch) mo
 			out.Err = err
 			return out
 		}
+		run.MergeRepo, run.BaseRemote, run.BaseBranch = pulls.repo.Name, pulls.target.Remote, pulls.repo.DefaultBranch
 		if cmd.Flags.Merge {
 			out.Merging = cmp.Or(pulls.mergeNote, fmt.Sprintf("You may merge in %s.", pulls.repo.Name))
 		}

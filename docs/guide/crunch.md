@@ -50,6 +50,8 @@ tern-kata crunch                                # start, with the lead in a new 
 tern-kata crunch --label bug --priority P2 --limit 5 --parallel 2
 ```
 
+A start that would find nothing to work on fails with the reason, and `--dry-run` gives the same one.
+
 | Option | On the card | Does |
 |---|---|---|
 | `--priority <P0-P4>` | Lowest priority | The least urgent priority to take, P3 unless you change it. `P2`, `p2` and `2` mean the same. |
@@ -298,7 +300,7 @@ A closed Issue waits for the lead to accept it: the lead reads the report and ru
 
 The run writes a summary as a comment on its own Issue, titled "Crunch run", and closes that Issue. The summary lists what was closed, handed over, needs you, is blocked and by what, was skipped and was left out, and the questions that got no answer. After a stop it also lists what was not started. Every Issue the run took is linked to it as related.
 
-A finished branch the run hands to you is in your repository when its worktree is a git one. An ovnfs checkout has a repository of its own, so the summary and the message on the Issue then also give the `git fetch` command that brings the branch over.
+A finished branch is in your repository when its worktree is a git one. An ovnfs checkout has a repository of its own, so the summary then also gives the `git fetch` command that brings the branch over, as does the message on an Issue handed to you. When you have a branch of that name already, the command makes a second one and leaves yours alone.
 
 These stay after the run:
 

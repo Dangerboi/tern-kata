@@ -1,6 +1,7 @@
 package data
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -50,16 +51,35 @@ func crunchResolve(ctx context.Context, dir, rev string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-// crunchFetch is the command that brings the finished branch of t into the checkout it was made from, "" when sha is there already:
-// a git worktree shares its repository, an ovnfs checkout has its own. A checkout git cannot read gives "" too.
+// crunchFetch is the command that brings the finished branch of t into the checkout it was made from, "" when a branch there has sha
+// already: a git worktree shares its repository, an ovnfs checkout has its own. A branch of that name without sha is the person's, so
+// the command makes another one beside it. A worktree that is gone, or a checkout git cannot read, gives "" too.
 func crunchFetch(ctx context.Context, t model.CrunchIssue, sha string) string {
-	if t.Worktree == "" || t.Checkout == "" || t.Branch == "" {
+	if t.Worktree == "" || t.Checkout == "" || t.Branch == "" || len(sha) < 7 {
 		return ""
 	}
-	if have, err := crunchResolve(ctx, t.Checkout, sha); err != nil || have != "" {
+	if _, err := os.Stat(t.Worktree); err != nil {
 		return ""
 	}
-	return fmt.Sprintf("git -C %s fetch %s %s", quoteArg(t.Checkout), quoteArg(t.Worktree), quoteArg(t.Branch+":"+t.Branch))
+	name := ""
+	for _, branch := range []string{t.Branch, t.Branch + "-" + sha[:7]} {
+		tip, err := crunchResolve(ctx, t.Checkout, "refs/heads/"+branch)
+		switch {
+		case err != nil:
+			return ""
+		case tip == "":
+			name = cmp.Or(name, branch)
+		default:
+			// A commit the repository does not have fails the question, and then no branch holds it.
+			if has, err := crunchReaches(ctx, t.Checkout, sha, tip); err == nil && has {
+				return ""
+			}
+		}
+	}
+	if name == "" {
+		return ""
+	}
+	return fmt.Sprintf("git -C %s fetch %s %s", quoteArg(t.Checkout), quoteArg(t.Worktree), quoteArg("refs/heads/"+t.Branch+":refs/heads/"+name))
 }
 
 // crunchReaches reports whether tip's history holds commit.

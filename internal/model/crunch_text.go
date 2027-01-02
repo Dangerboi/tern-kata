@@ -120,6 +120,14 @@ func CrunchFlagsText(flags CrunchFlags) string {
 	return "A Crunch run over this Project.\n\n" + strings.Join(lines, "\n")
 }
 
+// crunchApart says how to get a finished branch that the person's repository does not have.
+func crunchApart(t CrunchIssue) string {
+	if t.Fetch == "" {
+		return ""
+	}
+	return ", not in your repository yet: `" + t.Fetch + "`"
+}
+
 // CrunchSummary is what the run did, for its Issue when it ends.
 func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 	var closed, parked, handed, needs, skipped, blocked, left, unaccepted []string
@@ -134,6 +142,9 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		}
 		switch t.Stage {
 		case CrunchClosed:
+			if t.Fetch != "" {
+				line += " (branch " + oneLine(t.Branch) + crunchApart(t) + ")"
+			}
 			closed = append(closed, line)
 		case CrunchParked:
 			if t.PR != nil {
@@ -146,11 +157,7 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		case CrunchHanded:
 			if t.Finished {
 				if t.Branch != "" {
-					line += " (branch " + oneLine(t.Branch)
-					if t.Fetch != "" {
-						line += ", not in your repository yet: `" + t.Fetch + "`"
-					}
-					line += ")"
+					line += " (branch " + oneLine(t.Branch) + crunchApart(t) + ")"
 				}
 				handed = append(handed, line)
 			} else {

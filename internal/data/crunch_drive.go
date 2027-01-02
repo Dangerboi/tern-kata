@@ -905,6 +905,12 @@ func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.Cru
 	}
 	plan := model.PlanCrunch(run, issues)
 	run.Issues = append(run.Issues, closedUnstarted...)
+	// Looked up now: the person may have fetched a branch since it was finished.
+	for i, t := range run.Issues {
+		if t.Commit != "" && (t.Stage == model.CrunchClosed || t.Stage == model.CrunchHanded && t.Finished) {
+			run.Issues[i].Fetch = crunchFetch(ctx, t, t.Commit)
+		}
+	}
 	summary := model.CrunchSummary(run, plan)
 	why := "The Crunch run ended with no Issue left that it can work on."
 	if run.Stopped {

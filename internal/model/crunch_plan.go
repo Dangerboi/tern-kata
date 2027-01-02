@@ -53,7 +53,11 @@ func (p CrunchPlan) NoWork() bool {
 	return len(p.Working) == 0 && len(p.Merging) == 0 && len(p.Prepare) == 0 && len(p.Check) == 0 && len(p.Start) == 0 && len(p.Ask) == 0 && len(p.Close) == 0
 }
 
-// Nothing says why a run with flags finds nothing to work on, as a clause; it is for a plan with NoWork.
+// Refused says that a start with this plan is refused: it would find no work, or only what an earlier run left to close while the
+// label it asks for is on no Issue.
+func (p CrunchPlan) Refused() bool { return p.Unlabelled || p.NoWork() }
+
+// Nothing says why a run with flags finds nothing to work on, as a clause; it is for a plan that is Refused.
 func (p CrunchPlan) Nothing(flags CrunchFlags) string {
 	if p.Unlabelled {
 		return fmt.Sprintf("no open Issue has the label %q", oneLine(flags.Label))
@@ -62,7 +66,7 @@ func (p CrunchPlan) Nothing(flags CrunchFlags) string {
 	if flags.Label != "" {
 		why += fmt.Sprintf(" with the label %q", oneLine(flags.Label))
 	}
-	if p.BelowFloor > 0 {
+	if !flags.All {
 		floor := CrunchDefaultFloor
 		if flags.Priority != nil {
 			floor = *flags.Priority
@@ -70,7 +74,8 @@ func (p CrunchPlan) Nothing(flags CrunchFlags) string {
 		why += fmt.Sprintf(" at P%d or above", floor)
 	}
 	why += " is ready"
-	if held := slices.Concat(p.LeftOut, p.Waiting); len(held) > 0 {
+	// What waits names its own reason; what is left out may be a blocker that was not asked for.
+	if held := slices.Concat(p.Waiting, p.LeftOut); len(held) > 0 {
 		why += " (" + oneLine(held[0].Ref+": "+held[0].Why)
 		if more := len(held) - 1; more > 0 {
 			why += fmt.Sprintf(", and %d more", more)
@@ -78,7 +83,7 @@ func (p CrunchPlan) Nothing(flags CrunchFlags) string {
 		why += ")"
 	}
 	if p.BelowFloor > 0 {
-		why += fmt.Sprintf("; %d below that left out", p.BelowFloor)
+		why += fmt.Sprintf("; left out for a lower priority or none: %d", p.BelowFloor)
 	}
 	return why
 }

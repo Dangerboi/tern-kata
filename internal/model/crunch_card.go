@@ -125,8 +125,9 @@ type CrunchCardState struct {
 // crunchSent is the one start, pause, continue or stop that has not answered: what the Notice of its failure names.
 type crunchSent struct {
 	verb, thing string
-	// card is the form a start was sent from, which opens again when there is nothing to work on.
-	card CrunchCardState
+	// card is the form a start was sent from, and under what lay beneath it: it opens again when there is nothing to work on.
+	card  CrunchCardState
+	under Mode
 }
 
 var crunchTable = fieldTable[CrunchCardState]{
@@ -392,11 +393,13 @@ func startCrunch(m Model, action Action, placement AgentPlacement) (Model, []Cmd
 	if !ok {
 		return m, nil
 	}
+	// A preview still out finds the card closed, and one on show says what the start may contradict.
+	m = m.dropCrunchPreview()
 	card := m.Crunch
 	cmd := StartCrunch{Connection: m.Connection, Workspace: m.crunchWorkspace(card.ProjectID), PaneBlock: m.PaneBlock, Actor: m.MessageActor(),
 		ProjectID: card.ProjectID, ProjectName: card.Project, Flags: flags, Placement: placement, Inbox: strings.TrimSpace(m.InboxUser)}
-	m.crunchOut = &crunchSent{verb: "start", thing: "a Crunch run on " + card.Project, card: card}
 	m.Crunch = CrunchCardState{}
+	m.crunchOut = &crunchSent{verb: "start", thing: "a Crunch run on " + card.Project, card: card, under: m.CurrentMode()}
 	return m.say(Progress("Starting", "Crunch on "+card.Project)), []Cmd{cmd}
 }
 
@@ -463,10 +466,16 @@ func previewCrunch(m Model) (Model, []Cmd) {
 	return m, []Cmd{PreviewCrunch{Connection: m.Connection, Workspace: m.crunchWorkspace(m.Crunch.ProjectID), ProjectID: m.Crunch.ProjectID, Flags: flags}}
 }
 
+// dropCrunchPreview takes away a preview that is shown or still out.
+func (m Model) dropCrunchPreview() Model {
+	m.Crunch.Previewing, m.Crunch.Preview, m.Crunch.PreviewMerging, m.Crunch.Cursor = false, nil, "", 0
+	return m
+}
+
 // settleCrunchPreview drops a preview, shown or asked for, once a field no longer holds what it was asked with.
 func (m Model) settleCrunchPreview() Model {
 	if (m.Crunch.Previewing || m.Crunch.Preview != nil) && m.Crunch.Values != m.Crunch.PreviewOf {
-		m.Crunch.Previewing, m.Crunch.Preview, m.Crunch.Cursor = false, nil, 0
+		m = m.dropCrunchPreview()
 	}
 	return m
 }
@@ -506,8 +515,8 @@ func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 	case msg.Err != nil:
 		text := Cannot(sent.verb, sent.thing, msg.Err)
 		if none, ok := errors.AsType[*CrunchNoWorkError](msg.Err); ok {
-			// Only over the list it was opened from: the person may have gone on to something else.
-			if project, on := m.crunchProject(); on && project.ID == sent.card.ProjectID && m.CurrentMode() == ModeList {
+			// Only where it was sent from: the person may have gone on to something else.
+			if project, on := m.crunchProject(); on && project.ID == sent.card.ProjectID && m.Page == PageIssues && m.CurrentMode() == sent.under {
 				m.Crunch = sent.card
 				m.Crunch.BadField, m.Crunch.Err = "", errors.New(text)
 				if none.Unlabelled {
@@ -825,7 +834,7 @@ func (m Model) crunchPreviewRows(plan CrunchPlan) []CrunchRow {
 // CrunchNothing says that a previewed run would find nothing to work on, and why; "" when it would.
 func (m Model) CrunchNothing() string {
 	p := m.Crunch.Preview
-	if p == nil || !p.NoWork() {
+	if p == nil || !p.Refused() {
 		return ""
 	}
 	flags, _, _ := m.Crunch.PreviewOf.flags()

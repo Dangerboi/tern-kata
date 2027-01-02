@@ -430,9 +430,19 @@ func TestTheCardNamesTheClosesThatWaitToBeAccepted(t *testing.T) {
 }
 
 func TestAStartWithNothingToWorkOnOpensTheCardAgainAtTheLabel(t *testing.T) {
-	m, _ := press(crunchPane(t), "shift+z")
+	for name, focus := range map[string]model.Column{"list": model.ColumnList, "detail": model.ColumnDetail} {
+		t.Run(name, func(t *testing.T) { startsWithNothing(t, focus) })
+	}
+}
+
+func startsWithNothing(t *testing.T, focus model.Column) {
+	m := crunchPane(t)
+	m.Focus = focus
+	m, _ = press(m, "shift+z")
 	m = typeInto(m, model.CrunchCardLabel, "crunch-trail")
 	m, _ = model.Update(m, model.SwitchMsg{Field: model.CrunchCardVerify, On: true})
+	// The preview is still out when the start goes, and its answer finds no card.
+	m, _ = press(m, "ctrl+r")
 	m, _ = press(m, "ctrl+t")
 	none := model.CrunchStarted{Err: &model.CrunchNoWorkError{Why: `no open Issue has the label "crunch-trail"`, Unlabelled: true}}
 	again, _ := model.Update(m, none)
@@ -445,6 +455,9 @@ func TestAStartWithNothingToWorkOnOpensTheCardAgainAtTheLabel(t *testing.T) {
 	}
 	if _, cmds := press(again, "ctrl+t"); len(cmds) == 0 {
 		t.Error("the card cannot start again")
+	}
+	if _, cmds := press(again, "ctrl+r"); len(cmds) == 0 {
+		t.Error("the card cannot preview again")
 	}
 
 	// A person who went on to something else keeps it.
