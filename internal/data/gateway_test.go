@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/gittest"
@@ -1874,21 +1875,23 @@ func TestGatewayCloseWithoutAKeyIsRefusedAndWritesNothing(t *testing.T) {
 }
 
 func TestGatewayACommandQueuedBehindAHungConnectGivesUpWithinOneDeadline(t *testing.T) {
-	gateway := NewGateway(func(ctx context.Context, _ string) (Target, error) {
-		<-ctx.Done()
-		return Target{}, ctx.Err()
+	synctest.Test(t, func(t *testing.T) {
+		gateway := NewGateway(func(ctx context.Context, _ string) (Target, error) {
+			<-ctx.Done()
+			return Target{}, ctx.Err()
+		})
+		t.Cleanup(gateway.Close)
+		gateway.deadline = 300 * time.Millisecond
+		start := time.Now()
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() { run(t, gateway, model.ReadSnapshot{Request: 1}) })
+		}
+		wg.Wait()
+		if elapsed := time.Since(start); elapsed != gateway.deadline {
+			t.Fatalf("two queued commands took %v, want one deadline of %v", elapsed, gateway.deadline)
+		}
 	})
-	t.Cleanup(gateway.Close)
-	gateway.deadline = 300 * time.Millisecond
-	start := time.Now()
-	var wg sync.WaitGroup
-	for range 2 {
-		wg.Go(func() { run(t, gateway, model.ReadSnapshot{Request: 1}) })
-	}
-	wg.Wait()
-	if elapsed := time.Since(start); elapsed > 450*time.Millisecond {
-		t.Fatalf("two queued commands took %v, want about one deadline of 300ms", elapsed)
-	}
 }
 
 func TestGatewaySendsTheIdempotencyKeyOnCommentsRepliesAndCreates(t *testing.T) {
