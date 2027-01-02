@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,17 +121,48 @@ func TestTwoRunsOfOneNameAreNotGuessedBetween(t *testing.T) {
 
 func TestANameNoProjectHasIsRefusedAsSuch(t *testing.T) {
 	h := newDriveHost(t)
-	if err := os.Remove(filepath.Join(h.dirs.Config, AgentConfigFile)); err != nil {
+	from, elsewhere, other := folderOf(t, ""), folderOf(t, "elsewhere"), folderOf(t, "shop")
+	writeAgentFile(t, filepath.Join(h.dirs.Config, AgentConfigFile), "[projects.elsewhere]\ncheckout = '"+elsewhere+"'\n[projects.shpo]\ncheckout = '"+other+"'\n")
+	if err := AddCrunchRun(h.runsFile(), model.CrunchRun{IssueUID: "on", ProjectID: 9, Project: "moved", Checkout: filepath.Join(from, "gone")}); err != nil {
 		t.Fatal(err)
 	}
-	from := folderOf(t, "")
-	_, err := h.gateway.CrunchFolder(t.Context(), from, "nope")
-	if err == nil || errors.Is(err, model.ErrNoProjectFolder) || !strings.Contains(err.Error(), `kata has no Project "nope"`) {
-		t.Errorf("a name no Project has: %v", err)
+	const lacking, unknown = "kata has no active Project", "no checkout is known"
+	refused := func(name, want string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		if dir, err := h.gateway.CrunchFolder(ctx, from, name); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: folder %q, error %v, want %q", name, dir, err, want)
+		}
+		if ctx.Err() != nil {
+			t.Errorf("%s: only the caller's own deadline ended the read", name)
+		}
 	}
-	if _, err = h.gateway.CrunchFolder(t.Context(), from, h.project.Name); !errors.Is(err, model.ErrNoProjectFolder) {
-		t.Errorf("a Project with no known folder: %v", err)
+	refused("nope", lacking)
+	refused("shpo", lacking) // named in agent.toml, with the folder of another Project
+	refused(h.project.Name, unknown)
+	refused("moved", unknown) // its run's folder is gone
+	if dir, err := h.gateway.CrunchFolder(t.Context(), from, "elsewhere"); err != nil || dir != elsewhere {
+		t.Errorf("a Project of another daemon with a folder: %q (%v)", dir, err)
 	}
+
+	h.gateway.callBudget = 100 * time.Millisecond
+	for name, answer := range map[string]func(http.ResponseWriter, *http.Request){
+		"stalls": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		"fails":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
+	} {
+		hook := func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path != "/api/v1/projects" {
+				return false
+			}
+			answer(w, r)
+			return true
+		}
+		h.kata.intercept.Store(&hook)
+		t.Log("the Project list", name)
+		refused("nope", unknown)
+	}
+	h.kata.intercept.Store(nil)
 }
 
 func TestABrokenFoldersFileIsBegunAgain(t *testing.T) {

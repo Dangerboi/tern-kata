@@ -262,25 +262,35 @@ func (g *Gateway) CrunchFolder(ctx context.Context, workspace, project string) (
 		return "", fmt.Errorf("Crunch works in %d Projects named %q; run this in the folder of the one you mean: %s", len(working), project, strings.Join(working, " or "))
 	}
 	site, err := g.crunchCheckout(ctx, "", project, "")
-	if errors.Is(err, model.ErrNoProjectFolder) && g.lacksProject(ctx, workspace, project) {
-		return "", fmt.Errorf("kata has no Project %q on the daemon this folder uses; `kata projects list` shows the names. For a Project on another daemon, add [projects.%s] checkout to %s", project, project, AgentConfigFile)
+	if err == nil && boundTo(site.dir, project) {
+		return site.dir, nil
+	}
+	if err != nil && !errors.Is(err, model.ErrNoProjectFolder) {
+		return "", err
+	}
+	// A run of that name says the Project is there, perhaps on another daemon: its folder is what is missing.
+	hasRun := slices.ContainsFunc(runs, func(run model.CrunchRun) bool { return run.Project == project })
+	if !hasRun && g.lacksProject(ctx, workspace, project) {
+		unbound := ""
+		if site.dir != "" {
+			unbound = fmt.Sprintf(", and the folder known for it, %s, is not bound to it", site.dir)
+		}
+		return "", fmt.Errorf("kata has no active Project %q on the daemon this folder uses%s; `kata projects list` shows the names. For a Project on another daemon, name its folder as checkout in %s", project, unbound, AgentConfigFile)
 	}
 	if err != nil {
 		return "", err
 	}
-	if !boundTo(site.dir, project) {
-		return "", fmt.Errorf("the folder known for Project %q, %s, is not bound to it; run `kata init --project %s` there, or correct its checkout in %s", project, site.dir, QuoteArg(project), AgentConfigFile)
-	}
-	return site.dir, nil
+	return "", fmt.Errorf("the folder known for Project %q, %s, is not bound to it; run `kata init --project %s` there, or correct its checkout in %s", project, site.dir, QuoteArg(project), AgentConfigFile)
 }
 
-// lacksProject says the daemon of workspace answered and has no Project of that name. One that cannot be asked lacks nothing.
+// lacksProject says the daemon of workspace answered and has no active Project of that name. It is false when the daemon cannot be
+// asked or does not answer in time.
 func (g *Gateway) lacksProject(ctx context.Context, workspace, project string) bool {
-	c, err := g.client(ctx, workspace)
-	if err != nil {
-		return false
-	}
-	names, err := c.projectNames(ctx)
+	var names map[int64]string
+	_, err := g.call(ctx, workspace, func(ctx context.Context, c *Client) (_ model.Msg, err error) {
+		names, err = c.projectNames(ctx)
+		return nil, err
+	})
 	return err == nil && !slices.Contains(slices.Collect(maps.Values(names)), project)
 }
 
