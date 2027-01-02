@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/program"
@@ -215,5 +216,33 @@ func TestCrunchCommandsOfAConnectionLeftBehindAreNotSent(t *testing.T) {
 	}
 	if after := h.record(); !reflect.DeepEqual(after, before) || h.runCount() != ran {
 		t.Errorf("record %+v, was %+v", after, before)
+	}
+}
+
+func TestTheEarlierRunsOfAProjectAreReadOnceItHasNoneOn(t *testing.T) {
+	h := newDriveHost(t)
+	load := func() model.CrunchLoaded {
+		return as[model.CrunchLoaded](t, run(t, h.gateway, model.LoadCrunch{Workspace: h.workspace, ProjectID: h.project.ID}))
+	}
+	if got := load(); got.EarlierOf != h.project.ID || len(got.Earlier) != 0 || got.EarlierErr != nil {
+		t.Fatalf("before any run: %+v", got)
+	}
+	h.issue("Work", 1)
+	var uids []string
+	for range 2 {
+		uids = append([]string{h.begin().Run.IssueUID}, uids...)
+		if got := load(); got.EarlierOf != 0 {
+			t.Errorf("while a run is on: earlier runs of %d were read", got.EarlierOf)
+		}
+		record := h.record()
+		ended := as[model.CrunchStateSet](t, run(t, h.gateway, model.SetCrunchState{Workspace: h.workspace, IssueUID: record.IssueUID, IssueRef: record.IssueRef, Stop: true}))
+		if ended.Err != nil || !ended.Ended {
+			t.Fatalf("stop %+v", ended)
+		}
+		h.later(time.Minute)
+	}
+	got := load()
+	if got.EarlierErr != nil || len(got.Earlier) != 2 || got.Earlier[0].UID != uids[0] || got.Earlier[1].UID != uids[1] || got.Earlier[0].Ended.IsZero() {
+		t.Errorf("earlier %+v (%v), want %v", got.Earlier, got.EarlierErr, uids)
 	}
 }

@@ -13,6 +13,7 @@ import (
 var CrunchListID = LayerID(model.CardCrunch) + ".list"
 
 var crunchFieldWords = map[model.Field]struct{ label, hint string }{
+	model.CrunchCardProject:  {"Project", ""},
 	model.CrunchCardLabel:    {"Label", "Only Issues with this label, and what blocks them. Empty takes any."},
 	model.CrunchCardPriority: {"Lowest priority", ""},
 	model.CrunchCardAll:      {"Every priority", ""},
@@ -54,6 +55,8 @@ func crunchLabels(m model.Model) tern.Element {
 	switch {
 	case form.LabelsErr != nil:
 		return said(ui.ToneMuted, "The Project's labels could not be read: "+model.Reason(form.LabelsErr))
+	case form.ProjectID == 0:
+		return said(ui.ToneMuted, "Choose a Project to see its labels.")
 	case form.Labels == nil:
 		return said(ui.TonePending, model.Progress("Reading", "the Project's labels"))
 	case len(form.Labels) == 0:

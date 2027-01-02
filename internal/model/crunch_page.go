@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
-// The Crunch Page is where the person answers a run's questions and reads how far the run is. It exists only while a run of the
-// shown Project is on or paused: the Page bar, the Menu and its key offer it only then, and it is left when the run ends. The
-// questions come from the run record the Pane last drove or read; what each holds up, and what waits and is left out, come with
+// The Crunch Page is where the person answers the questions of the shown Project's run and reads how far the run is. Without a run
+// it lists the Project's earlier ones and offers a start; the runs of other Projects are listed either way. The questions come from the run record the Pane last drove or read; what each holds up, and what waits and is left out, come with
 // LoadCrunch, as the Pane does not read the Project's Issues for that itself.
 
 const (
@@ -28,6 +28,8 @@ const (
 	CrunchOwnWords       Action = "crunch-own-words"
 	CrunchPutOffQuestion Action = "crunch-put-off"
 	CrunchTakeAll        Action = "crunch-take-all"
+	CrunchNewRun         Action = "crunch-new-run"
+	CrunchNextRun        Action = "crunch-next-run"
 	CrunchOwnSend        Action = "crunch-own-send"
 	CrunchOwnCancel      Action = "crunch-own-cancel"
 )
@@ -80,12 +82,49 @@ type CrunchPageState struct {
 	Choice   int
 	Sending  bool
 	Outlooks map[string]CrunchOutlook
-	Own      CrunchOwnAnswer
-	loading  bool
-	again    bool
+	// Place is the uid of the run the cursor is on while the shown Project has no run of its own.
+	Place string
+	// Earlier are the ended runs of the Project EarlierOf, the last one first, or EarlierErr why they could not be read.
+	Earlier    []CrunchEarlier
+	EarlierOf  int64
+	EarlierErr error
+	Own        CrunchOwnAnswer
+	loading    bool
+	again      bool
 	// overtaken says newer records arrived while the read that is out was running, so its records are dropped.
 	overtaken bool
 }
+
+// CrunchEarlier is a run that ended, as its own Issue tells of it. Issues are how many stood in each stage at its end.
+type CrunchEarlier struct {
+	UID, Ref string
+	Ended    time.Time
+	Flags    CrunchFlags
+	Issues   map[CrunchStage]int
+}
+
+// Outcome says in a few words what became of the run's Issues.
+func (e CrunchEarlier) Outcome() string {
+	var said []string
+	for _, part := range []struct {
+		stage CrunchStage
+		words string
+	}{{CrunchClosed, "closed"}, {CrunchHanded, "handed over"}, {CrunchSkipped, "skipped"}} {
+		if n := e.Issues[part.stage]; n > 0 {
+			said = append(said, fmt.Sprintf("%d %s", n, part.words))
+		}
+	}
+	if len(said) == 0 {
+		return "nothing was worked"
+	}
+	return strings.Join(said, ", ")
+}
+
+// CrunchPlaceSelectMsg is a click on a run of another Project or an earlier run: it goes there.
+type CrunchPlaceSelectMsg struct{ UID string }
+
+func (CrunchPlaceSelectMsg) msg()        {}
+func (CrunchPlaceSelectMsg) userAction() {}
 
 // CrunchOwnAnswer is the card that takes an answer in the person's own words.
 type CrunchOwnAnswer struct {
@@ -147,7 +186,8 @@ type CrunchSettled struct {
 
 func (CrunchSettled) msg() {}
 
-// LoadCrunch reads the run records, writing nothing, and the outlook of the run of ProjectID (0: none). A read-only Pane uses it in
+// LoadCrunch reads the run records, writing nothing, and for ProjectID (0: none) the outlook of its run, or its earlier runs when it
+// has none. A read-only Pane uses it in
 // place of DriveCrunch.
 type LoadCrunch struct {
 	Connection int
@@ -161,6 +201,10 @@ type CrunchLoaded struct {
 	Connection int
 	Runs       []CrunchRun
 	Outlooks   map[string]CrunchOutlook
+	// Earlier are the ended runs of the Project EarlierOf, 0 when they were not read.
+	Earlier    []CrunchEarlier
+	EarlierOf  int64
+	EarlierErr error
 	Err        error
 }
 
@@ -171,21 +215,104 @@ func (m Model) CrunchPageRun() (CrunchRun, bool) {
 	if len(m.CrunchRuns) == 0 {
 		return CrunchRun{}, false
 	}
-	project, ok := m.crunchProject()
-	if !ok {
-		return CrunchRun{}, false
-	}
-	i := slices.IndexFunc(m.CrunchRuns, func(r CrunchRun) bool { return r.ProjectID == project.ID && !OtherDaemon(r.DaemonUID, m.Daemon.UID) })
-	if i < 0 {
-		return CrunchRun{}, false
-	}
-	return m.CrunchRuns[i], true
+	project, _ := m.crunchProject()
+	return m.crunchRunOf(project.ID)
 }
 
-// CrunchPageShown says the Page exists: a run of the shown Project is on or paused.
-func (m Model) CrunchPageShown() bool {
-	_, ok := m.CrunchPageRun()
-	return ok
+// CrunchPageProject is the name of the Project the Page is about.
+func (m Model) CrunchPageProject() string {
+	project, _ := m.crunchProject()
+	return project.Name
+}
+
+// CrunchOtherRuns are the runs of the connected daemon's other Projects, by Project name.
+func (m Model) CrunchOtherRuns() []CrunchRun {
+	shown, _ := m.crunchProject()
+	var runs []CrunchRun
+	for _, run := range m.CrunchRuns {
+		if run.ProjectID != shown.ID && !OtherDaemon(run.DaemonUID, m.Daemon.UID) {
+			runs = append(runs, run)
+		}
+	}
+	slices.SortFunc(runs, func(a, b CrunchRun) int {
+		return strings.Compare(strings.ToLower(a.Project), strings.ToLower(b.Project))
+	})
+	return runs
+}
+
+// CrunchEarlierRuns are the ended runs the Page lists: the shown Project's, while it has no run and they are read.
+func (m Model) CrunchEarlierRuns() (runs []CrunchEarlier, read bool, err error) {
+	shown, ok := m.crunchProject()
+	if _, on := m.CrunchPageRun(); on || !ok || m.CrunchPage.EarlierOf != shown.ID {
+		return nil, false, nil
+	}
+	return m.CrunchPage.Earlier, true, m.CrunchPage.EarlierErr
+}
+
+// crunchPlaces are the uids of the rows the cursor moves over while the shown Project has no run.
+func (m Model) crunchPlaces() []string {
+	var uids []string
+	for _, run := range m.CrunchOtherRuns() {
+		uids = append(uids, run.IssueUID)
+	}
+	earlier, _, _ := m.CrunchEarlierRuns()
+	for _, e := range earlier {
+		uids = append(uids, e.UID)
+	}
+	return uids
+}
+
+// SelectedCrunchPlace is the row the cursor is on while the shown Project has no run, "" for none.
+func (m Model) SelectedCrunchPlace() string {
+	if _, on := m.CrunchPageRun(); on {
+		return ""
+	}
+	places := m.crunchPlaces()
+	if slices.Contains(places, m.CrunchPage.Place) {
+		return m.CrunchPage.Place
+	}
+	if len(places) > 0 {
+		return places[0]
+	}
+	return ""
+}
+
+// openCrunchPlace shows the Project of another run on the Page, or an earlier run's own Issue.
+func (m Model) openCrunchPlace(uid string) (Model, []Cmd) {
+	for _, run := range m.CrunchOtherRuns() {
+		if run.IssueUID == uid {
+			return m.showCrunchProject(run)
+		}
+	}
+	earlier, _, _ := m.CrunchEarlierRuns()
+	if i := slices.IndexFunc(earlier, func(e CrunchEarlier) bool { return e.UID == uid }); i >= 0 {
+		m.CrunchPage.Place = uid
+		// By its ref, as the Issue is closed and the list mostly holds open ones.
+		return openIssue(m.leavePage(), strings.Replace(earlier[i].Ref, "#", "/", 1))
+	}
+	return m, nil
+}
+
+func (m Model) showCrunchProject(run CrunchRun) (Model, []Cmd) {
+	target, listed := m.catalogProject(run.ProjectID)
+	if !listed {
+		return m.fail(Refused("show", "the Crunch run on "+run.Project, "its Project is not in the list")), nil
+	}
+	m.Collection = ProjectCollection(target.Project.UID, target.Project.Name)
+	m.CrunchPage.Selected, m.CrunchPage.Choice = "", 0
+	m, cmds := m.collectionChosen()
+	return m.selectFirstCrunchQuestion(), cmds
+}
+
+// nextCrunchRun goes to the next Project that has a run, by name, and from the last to the first.
+func nextCrunchRun(m Model) (Model, []Cmd) {
+	runs := m.CrunchOtherRuns()
+	if len(runs) == 0 {
+		return m.fail(Refused("show", "the next run", "no other Project has one")), nil
+	}
+	shown := strings.ToLower(m.CrunchPageProject())
+	i := slices.IndexFunc(runs, func(r CrunchRun) bool { return strings.ToLower(r.Project) > shown })
+	return m.showCrunchProject(runs[max(i, 0)])
 }
 
 func (m Model) OnCrunch() bool { return m.Page == PageCrunch }
@@ -422,10 +549,13 @@ func clearCrunchPage(m Model) Model {
 	return m
 }
 
-// settleCrunchPage leaves the Page once it no longer exists: its run ended, or another Project or daemon is shown. A card with a
-// written answer holds the Page until it is closed, so that the text can still be read.
+// settleCrunchPage keeps the Page right once its run ended or no Project is shown any more, which leaves it. An answer card closes
+// with its run, but one with a written answer stays until it is closed, so that the text can still be read.
 func (m Model) settleCrunchPage() Model {
-	if m.Page != PageCrunch || m.CrunchPageShown() {
+	if m.Page != PageCrunch {
+		return m
+	}
+	if _, on := m.CrunchPageRun(); on {
 		return m
 	}
 	if own := m.CrunchPage.Own; own.Open && strings.TrimSpace(own.Text) != "" {
@@ -434,7 +564,26 @@ func (m Model) settleCrunchPage() Model {
 		}
 		return m
 	}
-	return m.leavePage()
+	m.CrunchPage.Own = CrunchOwnAnswer{}
+	if _, ok := m.crunchProject(); !ok {
+		return m.leavePage()
+	}
+	return m
+}
+
+// followCrunchPage reads the open Page again when it came to be about something else: another Project, or its run started or ended.
+func (m Model) followCrunchPage(before Model, cmds []Cmd) (Model, []Cmd) {
+	if m.Page != PageCrunch || before.Page != PageCrunch {
+		return m, cmds
+	}
+	was, _ := before.CrunchPageRun()
+	now, _ := m.CrunchPageRun()
+	if was.IssueUID == now.IssueUID && before.Collection.ProjectUID == m.Collection.ProjectUID {
+		return m, cmds
+	}
+	m.CrunchPage.EarlierOf = 0
+	m, load := loadCrunch(m)
+	return m, append(cmds, load...)
 }
 
 // loadCrunch asks for the records and the shown run's outlook, one read at a time.
@@ -470,6 +619,9 @@ func crunchLoaded(m Model, msg CrunchLoaded) (Model, []Cmd) {
 			m.CrunchRuns = msg.Runs
 		}
 		m.CrunchPage.Outlooks = msg.Outlooks
+		if msg.EarlierOf != 0 {
+			m.CrunchPage.Earlier, m.CrunchPage.EarlierOf, m.CrunchPage.EarlierErr = msg.Earlier, msg.EarlierOf, msg.EarlierErr
+		}
 		m = m.selectFirstCrunchQuestion()
 	}
 	if !m.CrunchPage.again {
@@ -500,6 +652,13 @@ func (m Model) selectFirstCrunchQuestion() Model {
 }
 
 func moveCrunchQuestion(m Model, action Action) Model {
+	if at := m.SelectedCrunchPlace(); at != "" {
+		places := m.crunchPlaces()
+		i := slices.Index(places, at)
+		moveCursor(&i, len(places), action)
+		m.CrunchPage.Place = places[i]
+		return m
+	}
 	questions := m.CrunchQuestions()
 	if len(questions) == 0 {
 		return m
@@ -550,6 +709,9 @@ func answerCrunch(m Model, kind CrunchAnswerKind, id, text string, ids ...string
 }
 
 func chooseCrunch(m Model) (Model, []Cmd) {
+	if at := m.SelectedCrunchPlace(); at != "" {
+		return m.openCrunchPlace(at)
+	}
 	if q, ok := m.SelectedCrunchQuestion(); ok && len(q.Choices()) == 0 && m.CrunchPageRefusal(CrunchOwnWords) == "" {
 		return ownCrunch(m)
 	}
@@ -665,6 +827,12 @@ func updateCrunchPage(m Model, msg Msg) (Model, []Cmd, bool) {
 		return m, cmds, true
 	case CrunchQuestionSelectMsg:
 		return m.selectCrunchQuestion(msg.ID), nil, true
+	case CrunchPlaceSelectMsg:
+		if !m.OnCrunch() || m.covered() {
+			return m, nil, true
+		}
+		m, cmds := m.openCrunchPlace(msg.UID)
+		return m, cmds, true
 	case CrunchOptionMsg:
 		if !m.OnCrunch() || m.covered() {
 			return m, nil, true
@@ -686,12 +854,14 @@ var crunchPageRows = func() []actionEntry {
 		return actionEntry{action: action, modes: modes, keys: bound, help: help, footer: modes, sheet: []sheetLine{{sheetCrunch, rank, line}}, handle: handle}
 	}
 	return []actionEntry{
-		row(CrunchChoose, keys("enter", "enter"), "answer", "Answer with the highlighted choice", 3, chooseCrunch),
+		row(CrunchChoose, keys("enter", "enter"), "answer", "Answer with the highlighted choice, or open the selected run", 3, chooseCrunch),
 		row(CrunchNextChoice, keys("right", "→", "l", "l"), "choice", "Highlight the next choice", 4, pure(stepCrunchChoice(false))),
 		row(CrunchPreviousChoice, keys("left", "←", "h", "h"), "previous choice", "Highlight the previous choice", 5, pure(stepCrunchChoice(true))),
 		row(CrunchOwnWords, keys("o", "o"), "own words", "Answer in your own words", 6, ownCrunch),
 		row(CrunchPutOffQuestion, keys("p", "p"), "put off", "Put the question off", 7, putOffCrunch),
 		row(CrunchTakeAll, keys("a", "a"), "take all", "Take all recommendations", 8, takeAllCrunch),
+		row(CrunchNewRun, keys("n", "n"), "new run", "Start a run, in any Project", 9, newCrunchCard),
+		row(CrunchNextRun, keys("s", "s"), "next run", "Show the next Project with a run", 10, nextCrunchRun),
 	}
 }()
 

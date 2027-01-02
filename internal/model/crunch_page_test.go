@@ -32,36 +32,89 @@ func onCrunchPage(t *testing.T, run model.CrunchRun) model.Model {
 	return m
 }
 
-func hasCrunchEntry(m model.Model) (bar, menu bool) {
-	bar = slices.ContainsFunc(m.PageBar(), func(e model.PageBarEntry) bool { return e.ID == "crunch" })
-	m, _ = press(m, "escape")
-	menu = slices.ContainsFunc(m.PickerEntries(), func(e model.PickerEntry) bool { return e.Kind == model.EntryLettered && e.Page == model.PageCrunch })
-	return bar, menu
-}
-
-func TestTheCrunchPageExistsOnlyWhileARunOfTheShownProjectDoes(t *testing.T) {
+func TestTheCrunchPageIsThereWithAndWithoutARun(t *testing.T) {
 	m := crunchPane(t)
-	m.Collections = []model.Collection{m.Collection}
-	other := crunchAsking()
-	other.ProjectID = 8
-	for name, runs := range map[string][]model.CrunchRun{"no run": nil, "another Project's run": {other}} {
-		m.CrunchRuns = runs
-		if bar, menu := hasCrunchEntry(m); bar || menu {
-			t.Errorf("%s: in the Page bar %v, in the Menu %v", name, bar, menu)
-		}
-		if after, _ := press(m, "7"); after.Page == model.PageCrunch {
-			t.Errorf("%s: 7 opened the Page", name)
-		}
-	}
-	m.CrunchRuns = []model.CrunchRun{crunchRun(model.CrunchPaused)}
-	if bar, menu := hasCrunchEntry(m); !bar || !menu {
-		t.Errorf("paused run: in the Page bar %v, in the Menu %v", bar, menu)
+	inBar := slices.ContainsFunc(m.PageBar(), func(e model.PageBarEntry) bool { return e.ID == "crunch" })
+	m, cmds := press(m, "7")
+	load, asked := agentCmd[model.LoadCrunch](cmds)
+	if !inBar || m.Page != model.PageCrunch || !asked || load.ProjectID != 7 {
+		t.Fatalf("in the Page bar %v, page %v, read %+v (%v)", inBar, m.Page, load, asked)
 	}
 
 	m = onCrunchPage(t, crunchAsking())
-	m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{}})
-	if m.Page != model.PageIssues || !strings.Contains(m.Notice, "ended") {
+	m, _ = model.Update(m, model.CrunchLoaded{Connection: m.Connection, Runs: m.CrunchRuns})
+	m.CrunchPage.EarlierOf = 7 // read before the run started
+	m, cmds = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{}})
+	if _, again := agentCmd[model.LoadCrunch](cmds); !again {
+		t.Error("the earlier runs are not read again once the run ended")
+	}
+	if _, read, _ := m.CrunchEarlierRuns(); read {
+		t.Error("the list from before the run is still shown")
+	}
+	if m.Page != model.PageCrunch || !strings.Contains(m.Notice, "ended") || len(m.CrunchQuestions()) != 0 {
 		t.Errorf("after the run ended: page %v, notice %q", m.Page, m.Notice)
+	}
+}
+
+func inOtherProject() model.CrunchRun {
+	run := crunchAsking()
+	run.IssueUID, run.IssueRef, run.ProjectID, run.Project = "r8", "play#r8", 8, "play"
+	return run
+}
+
+// idleCrunchPage is the Page of work, which has no run but two earlier ones, while play has one.
+func idleCrunchPage(t *testing.T) model.Model {
+	t.Helper()
+	m := crunchPane(t)
+	m.Snapshot.Catalog = []model.CatalogProject{{Project: model.Project{ID: 7, UID: "p", Name: "work"}}, {Project: model.Project{ID: 8, UID: "p8", Name: "play"}}}
+	m.Collection = model.ProjectCollection("p", "work")
+	m.CrunchRuns = []model.CrunchRun{inOtherProject()}
+	m, _ = press(m, "7")
+	m, _ = model.Update(m, model.CrunchLoaded{Connection: m.Connection, Runs: m.CrunchRuns, EarlierOf: 7,
+		Earlier: []model.CrunchEarlier{{UID: "e1", Ref: "work#e1"}, {UID: "e2", Ref: "work#e2"}}})
+	return m
+}
+
+func TestTheCursorOfAPageWithoutARunMovesOverOtherAndEarlierRuns(t *testing.T) {
+	m := idleCrunchPage(t)
+	for _, want := range []string{"r8", "e1", "e2", "e2"} {
+		if got := m.SelectedCrunchPlace(); got != want {
+			t.Fatalf("on %q, want %q", got, want)
+		}
+		m, _ = press(m, "down")
+	}
+	opened, cmds := press(m, "enter")
+	if open, ok := agentCmd[model.OpenIssue](cmds); opened.Page != model.PageIssues || !ok || open.Ref != "work/e2" {
+		t.Errorf("enter on an earlier run: page %v, open %+v (%v)", opened.Page, open, ok)
+	}
+}
+
+func TestARunOfAnotherProjectIsShownOnThePage(t *testing.T) {
+	for name, open := range map[string]func(model.Model) (model.Model, []model.Cmd){
+		"enter": func(m model.Model) (model.Model, []model.Cmd) { return press(m, "enter") },
+		"click": func(m model.Model) (model.Model, []model.Cmd) {
+			return model.Update(m, model.CrunchPlaceSelectMsg{UID: "r8"})
+		},
+		"s": func(m model.Model) (model.Model, []model.Cmd) { return press(m, "s") },
+	} {
+		m, cmds := open(idleCrunchPage(t))
+		if load, ok := agentCmd[model.LoadCrunch](cmds); !ok || load.ProjectID != 8 {
+			t.Errorf("%s: read %+v (%v)", name, load, ok)
+		}
+		if run, on := m.CrunchPageRun(); m.Page != model.PageCrunch || !on || run.Project != "play" || len(m.CrunchQuestions()) == 0 {
+			t.Errorf("%s: page %v, run %q (%v), %d questions", name, m.Page, run.Project, on, len(m.CrunchQuestions()))
+		}
+		if q, ok := m.SelectedCrunchQuestion(); !ok {
+			t.Errorf("%s: no question is selected: %+v", name, q)
+		}
+	}
+}
+
+func TestEarlierRunsOfAnotherProjectAreNotShown(t *testing.T) {
+	m := idleCrunchPage(t)
+	m, _ = model.Update(m, model.CrunchLoaded{Connection: m.Connection, EarlierOf: 8, Earlier: []model.CrunchEarlier{{UID: "x"}}})
+	if runs, read, _ := m.CrunchEarlierRuns(); read && len(runs) == 1 && runs[0].UID == "x" {
+		t.Error("the earlier runs of another Project are listed")
 	}
 }
 
@@ -224,8 +277,8 @@ func TestAWrittenCrunchAnswerOutlivesItsRun(t *testing.T) {
 	if len(cmds) != 0 || m.CrunchPage.Own.Text != "mine" {
 		t.Errorf("send into an ended run: %#v, %+v", cmds, m.CrunchPage.Own)
 	}
-	if m, _ = press(m, "escape"); m.Page != model.PageIssues {
-		t.Errorf("after closing the card: page %v", m.Page)
+	if m, _ = press(m, "escape"); m.Page != model.PageCrunch || m.CrunchPage.Own.Open {
+		t.Errorf("after closing the card: page %v, card %+v", m.Page, m.CrunchPage.Own)
 	}
 }
 

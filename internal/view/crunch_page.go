@@ -12,6 +12,9 @@ import (
 // CrunchPageListID is the list of the Crunch Page: the waiting questions and the state of the run.
 const CrunchPageListID = "main.columns.list.crunch"
 
+// CrunchPlaceClick goes to a run of another Project, or to an earlier run's Issue.
+func CrunchPlaceClick(uid string) string { return click(crunchPlaceAct, uid) }
+
 // CrunchQuestionClick selects a question's card; CrunchOptionClick answers it with its choice number option.
 func CrunchQuestionClick(id string) string { return click(crunchQuestionAct, id) }
 
@@ -40,7 +43,7 @@ func crunchBlock(text string) string {
 func crunchPage(m model.Model) tern.Element {
 	run, ok := m.CrunchPageRun()
 	if !ok {
-		return listPanel(m, 1, nil)
+		return crunchIdlePage(m)
 	}
 	questions := m.CrunchQuestions()
 	count := ""
@@ -51,7 +54,7 @@ func crunchPage(m model.Model) tern.Element {
 	if run.State != model.CrunchRunning {
 		tone = ui.ToneWarning
 	}
-	children := ui.Nodes(pageHead("heading", model.CrunchPageTitle, count), toneText("state", tone, model.CrunchStateText(run)))
+	children := ui.Nodes(crunchPageHead(m, count), toneText("state", tone, model.CrunchStateText(run)))
 	for i, line := range model.CrunchNeeds(run) {
 		children = append(children, toneText("needs"+strconv.Itoa(i), ui.ToneWarning, line))
 	}
@@ -82,11 +85,75 @@ func crunchPage(m model.Model) tern.Element {
 		}
 		items = append(items, item)
 	}
+	items = append(items, crunchOtherRuns(m)...)
 	list := ui.List{CommonWithoutMax: scrollerCommon("crunch"), Max: fillMax, Children: items}
 	if selected.ID != "" {
 		list.Selected = itemID(CrunchPageListID, selected.ID)
 	}
 	return listPanel(m, 1, append(children, list))
+}
+
+// crunchPageHead is the Page's title with the button that starts another run.
+func crunchPageHead(m model.Model, count string) tern.Element {
+	return ui.Row{Common: ui.Common{Key: "head"}, Gap: ui.GapMD, Align: ui.AlignCenter, Wrap: true, Children: append(
+		ui.Nodes(pageHead("heading", model.CrunchPageTitle, count)), emptyButton(m, "new-run", model.CrunchNewRun, "New run…", false)...)}
+}
+
+// crunchIdlePage is the Page of a Project with no run: the runs of other Projects and the Project's earlier ones.
+func crunchIdlePage(m model.Model) tern.Element {
+	project := model.PlainText(m.CrunchPageProject())
+	children := ui.Nodes(crunchPageHead(m, ""), toneText("state", ui.ToneMuted, "No Crunch run is on in "+project+"."))
+	selected := m.SelectedCrunchPlace()
+	items := crunchOtherRuns(m)
+	earlier, read, err := m.CrunchEarlierRuns()
+	items = append(items, ui.Text{Common: ui.Common{Key: "earlier"}, Spans: []ui.Span{{T: "Earlier runs", S: "strong"}}})
+	switch {
+	case err != nil:
+		items = append(items, toneText("earlier-state", ui.ToneMuted, "They could not be read: "+model.Reason(err)))
+	case !read:
+		items = append(items, toneText("earlier-state", ui.TonePending, model.Progress("Reading", "earlier runs")))
+	case len(earlier) == 0:
+		items = append(items, toneText("earlier-state", ui.ToneMuted, "None yet. A run works through the Project's ready Issues with a lead agent."))
+	}
+	for _, e := range earlier {
+		label := []ui.Span{monoSpan(model.PlainText(m.RefOf(e.Ref)), ""), {T: " " + model.RelativeTime(e.Ended, m.Now)}}
+		if e.Flags.Label != "" {
+			label = append(label, ui.Span{T: ", label " + model.PlainText(e.Flags.Label)})
+		}
+		items = append(items, crunchPlace(e.UID, label, e.Outcome()))
+	}
+	list := ui.List{CommonWithoutMax: scrollerCommon("crunch"), Max: fillMax, Children: items}
+	if selected != "" {
+		list.Selected = itemID(CrunchPageListID, selected)
+	}
+	return listPanel(m, 1, append(children, list))
+}
+
+// crunchOtherRuns are the rows of the runs in other Projects, none without one.
+func crunchOtherRuns(m model.Model) []tern.Element {
+	runs := m.CrunchOtherRuns()
+	if len(runs) == 0 {
+		return nil
+	}
+	items := ui.Nodes(ui.Text{Common: ui.Common{Key: "others"}, Spans: []ui.Span{{T: "Runs in other Projects", S: "strong"}}})
+	for _, run := range runs {
+		waiting := 0
+		for _, q := range run.Questions {
+			if q.State == model.CrunchWaiting {
+				waiting++
+			}
+		}
+		detail := model.CrunchStateText(run)
+		if waiting > 0 {
+			detail += " " + model.Count(waiting, "question", "") + " for you."
+		}
+		items = append(items, crunchPlace(run.IssueUID, []ui.Span{{T: model.PlainText(run.Project)}}, detail))
+	}
+	return items
+}
+
+func crunchPlace(uid string, label []ui.Span, detail string) tern.Element {
+	return ui.Item{Common: ui.Common{Key: uid, Actions: &ui.Actions{Click: CrunchPlaceClick(uid)}}, Label: ui.Spans(label...), Detail: ui.T(model.PlainText(detail))}
 }
 
 // crunchQuestionCard is one waiting question. The selected one shows all of it and its actions, the others its first line.

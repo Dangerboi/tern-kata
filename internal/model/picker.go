@@ -74,7 +74,7 @@ const (
 	EntryNotice    // a version notice: Title is its headline and Index its VersionNoticeKind
 	EntryRetry     // the daemon error screen's Menu: read from the daemon again
 	EntryQuit      // the daemon error screen's Menu: quit the Pane
-	EntryCrunch    // the Crunch card for the Project shown
+	EntryCrunch    // the Crunch card
 )
 
 // The Sections of the Menu's top level: each one after the first is drawn under a labelled divider. The unlabelled section holds
@@ -179,11 +179,11 @@ func (m Model) menuEntries(level MenuLevel, filter string, popup bool) []PickerE
 		entries = append(entries, PickerEntry{Collection: Collection{Title: ProjectsTitle}, Kind: EntryProjects})
 	}
 	for _, def := range pageDefs {
-		if (def.lettered || def.shown != nil && def.shown(m)) && match(def.label) {
+		if def.lettered && match(def.label) {
 			entries = append(entries, PickerEntry{Collection: Collection{Title: def.label}, Kind: EntryLettered, Page: def.page, Section: SectionPages, Hint: def.chord})
 		}
 	}
-	if _, ok := m.crunchProject(); ok && popup && match(CrunchCardTitle) {
+	if m.CrunchOffered() && popup && match(CrunchCardTitle) {
 		entries = append(entries, PickerEntry{Collection: Collection{Title: CrunchCardTitle}, Kind: EntryCrunch, Section: SectionActions})
 	}
 	if match(RestoreTitle) && !m.IssueScoped {

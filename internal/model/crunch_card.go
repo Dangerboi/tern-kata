@@ -43,6 +43,7 @@ const (
 
 const (
 	CrunchCardLabel    Field = "label"
+	CrunchCardProject  Field = "project"
 	CrunchCardPriority Field = "priority"
 	CrunchCardAll      Field = "all"
 	CrunchCardLimit    Field = "limit"
@@ -58,11 +59,12 @@ const CrunchCardTitle = "Crunch"
 
 // Why a button of the card is off.
 const (
-	CrunchNoSplitReason  = "A split needs a Pane inside Tern."
-	CrunchSendingReason  = "The last change is still being sent."
-	CrunchLeadGoneReason = "The lead is gone."
-	CrunchStoppingReason = "The run is stopping already."
-	CrunchNoRunReason    = "This Project has no Crunch run."
+	CrunchNoProjectReason = "Choose a Project first."
+	CrunchNoSplitReason   = "A split needs a Pane inside Tern."
+	CrunchSendingReason   = "The last change is still being sent."
+	CrunchLeadGoneReason  = "The lead is gone."
+	CrunchStoppingReason  = "The run is stopping already."
+	CrunchNoRunReason     = "This Project has no Crunch run."
 )
 
 var crunchPriorityLabels = []string{"P0", "P1", "P2", "P3", "P4"}
@@ -144,8 +146,10 @@ func (m Model) CrunchLabels() (labels []string, picked int) {
 type crunchSent struct {
 	verb, thing string
 	// card is the form a start was sent from, and under what lay beneath it: it opens again when there is nothing to work on.
-	card  CrunchCardState
-	under Mode
+	card       CrunchCardState
+	under      Mode
+	page       Page
+	collection Collection
 }
 
 var crunchTable = fieldTable[CrunchCardState]{
@@ -158,6 +162,15 @@ var crunchTable = fieldTable[CrunchCardState]{
 		return name == CrunchCardPriority && m.Crunch.Values.All
 	},
 	fields: []formField[CrunchCardState]{
+		{
+			name: CrunchCardProject,
+			step: func(m *Model, _ *CrunchCardState, back bool) {
+				set := m.crunchProjectChoices()
+				m.takeCrunchProject(cycleIndex(set.Chosen, len(set.Labels), back))
+			},
+			choose: func(m *Model, _ *CrunchCardState, i int) bool { return m.takeCrunchProject(i) },
+			state:  func(f *CrunchCardState) any { return f.ProjectID },
+		},
 		textField(CrunchCardLabel, func(f *CrunchCardState) *string { return &f.Values.Label }),
 		choiceField(CrunchCardPriority,
 			func(f *CrunchCardState, back bool) {
@@ -184,6 +197,8 @@ var CrunchCardFields = crunchTable.specs()
 
 func crunchChoiceSet(m Model, name Field) (ChoiceSet, bool) {
 	switch name {
+	case CrunchCardProject:
+		return m.crunchProjectChoices(), true
 	case CrunchCardPriority:
 		return newChoices(ControlTabs, crunchPriorityLabels, m.Crunch.Values.Priority), true
 	case CrunchCardAll:
@@ -212,23 +227,106 @@ func (m Model) crunchProject() (Project, bool) {
 	return entry.Project, ok
 }
 
-// CrunchOffered says the list shows a Project's Issues, where the card's button is drawn.
-func (m Model) CrunchOffered() bool { return crunchOnList(m) }
-
-// crunchOnList says the key and the button of the card are on offer: a Project's Issues are listed.
-func crunchOnList(m Model) bool {
-	_, ok := m.crunchProject()
-	return ok && m.Page == PageIssues
+// crunchProjects are the Projects a new run can be started in: those of the catalog that have no run, and the one the card holds.
+func (m Model) crunchProjects() []Project {
+	var projects []Project
+	add := func(p Project) {
+		known := slices.ContainsFunc(projects, func(have Project) bool { return have.ID == p.ID })
+		if p.ID != 0 && !known && !p.Archived && (p.ID == m.Crunch.ProjectID || !m.crunchRuns(p.ID)) {
+			projects = append(projects, p)
+		}
+	}
+	for _, entry := range m.Snapshot.Catalog {
+		add(entry.Project)
+	}
+	if m.Bound {
+		add(m.Project)
+	}
+	slices.SortFunc(projects, func(a, b Project) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	return projects
 }
 
+func (m Model) crunchRuns(projectID int64) bool {
+	_, on := m.crunchRunOf(projectID)
+	return on
+}
+
+// crunchProjectChoices are the Project field's choices. A card that holds no Project yet has one more, which says to choose.
+func (m Model) crunchProjectChoices() ChoiceSet {
+	var labels []string
+	chosen := 0
+	if m.Crunch.ProjectID == 0 {
+		labels = append(labels, "Choose a Project")
+	}
+	for _, p := range m.crunchProjects() {
+		if p.ID == m.Crunch.ProjectID {
+			chosen = len(labels)
+		}
+		labels = append(labels, p.Name)
+	}
+	return newChoices(ControlSelect, labels, chosen)
+}
+
+// takeCrunchProject puts the choice at index i into the card, and drops what belonged to the Project before it.
+func (m *Model) takeCrunchProject(i int) bool {
+	projects := m.crunchProjects()
+	if m.Crunch.ProjectID == 0 {
+		i--
+	}
+	if i < 0 || i >= len(projects) {
+		return i == -1 && m.Crunch.ProjectID == 0
+	}
+	if p := projects[i]; p.ID != m.Crunch.ProjectID {
+		*m = m.dropCrunchPreview()
+		m.Crunch.ProjectID, m.Crunch.Project = p.ID, p.Name
+		m.Crunch.Labels, m.Crunch.LabelsErr, m.Crunch.Suggestion = nil, nil, ""
+		m.Crunch.BadField, m.Crunch.Err = "", nil
+	}
+	return true
+}
+
+// followCrunchProject reads the labels of the Project the card was just moved to.
+func (m Model) followCrunchProject(before Model, cmds []Cmd) []Cmd {
+	if m.Crunch.Open && before.Crunch.Open && m.Crunch.ProjectID != before.Crunch.ProjectID {
+		cmds = append(cmds, m.loadCrunchLabels())
+	}
+	return cmds
+}
+
+// CrunchOffered says the key and the button of the card are on offer: Issues are listed, or the Crunch Page is open, and some
+// Project is known. A Pane on one Issue starts no run.
+func (m Model) CrunchOffered() bool {
+	return !m.IssueScoped && (m.Page == PageIssues || m.Page == PageCrunch) && (m.Bound || len(m.Snapshot.Catalog) > 0)
+}
+
+// openCrunchCard opens the card on the Project shown: its run's card when it has one, else the options.
 func openCrunchCard(m Model) (Model, []Cmd) {
 	project, ok := m.crunchProject()
-	if !ok {
-		return m, nil
+	if !ok && m.Bound && !m.crunchRuns(m.Project.ID) {
+		project = m.Project
 	}
-	m.Crunch = CrunchCardState{formCard: formCard{Open: true, Field: CrunchCardLabel}, ProjectID: project.ID, Project: project.Name, Values: crunchDefaults}
+	return openCrunchOn(m, project)
+}
+
+// newCrunchCard opens the options, also while the Project shown has a run: another one is then to be chosen.
+func newCrunchCard(m Model) (Model, []Cmd) {
+	project, _ := m.crunchProject()
+	if m.crunchRuns(project.ID) {
+		project = Project{}
+	}
+	return openCrunchOn(m, project)
+}
+
+func openCrunchOn(m Model, project Project) (Model, []Cmd) {
+	field := CrunchCardLabel
+	if project.ID == 0 {
+		field = CrunchCardProject
+	}
+	m.Crunch = CrunchCardState{formCard: formCard{Open: true, Field: field}, ProjectID: project.ID, Project: project.Name, Values: crunchDefaults}
 	m, cmds := driveCrunch(m, true)
-	cmds = append(cmds, m.loadCrunchLabels())
+	if project.ID != 0 {
+		cmds = append(cmds, m.loadCrunchLabels())
+	}
 	// The lead is looked up among the agents, which another Pane may have changed since the last relay.
 	if m.Agents.inFlight {
 		m.Agents.again = true
@@ -255,9 +353,12 @@ func crunchLabelsLoaded(m Model, msg FieldLabelsLoaded) Model {
 }
 
 // CrunchRunShown is the run of the card's Project, on the daemon the Pane is connected to.
-func (m Model) CrunchRunShown() (CrunchRun, bool) {
+func (m Model) CrunchRunShown() (CrunchRun, bool) { return m.crunchRunOf(m.Crunch.ProjectID) }
+
+// crunchRunOf is the run of a Project on the daemon the Pane is connected to.
+func (m Model) crunchRunOf(projectID int64) (CrunchRun, bool) {
 	i := slices.IndexFunc(m.CrunchRuns, func(r CrunchRun) bool {
-		return r.ProjectID == m.Crunch.ProjectID && !OtherDaemon(r.DaemonUID, m.Daemon.UID)
+		return projectID != 0 && r.ProjectID == projectID && !OtherDaemon(r.DaemonUID, m.Daemon.UID)
 	})
 	if i < 0 {
 		return CrunchRun{}, false
@@ -300,6 +401,9 @@ func crunchWorked(run CrunchRun) int {
 
 // CrunchUnavailable is why action cannot run on the card now, "" when it can. The card's buttons are drawn disabled with it.
 func (m Model) CrunchUnavailable(action Action) string {
+	if action == CrunchCardPreview && m.Crunch.ProjectID == 0 {
+		return CrunchNoProjectReason
+	}
 	if action == CrunchCardCancel || action == CrunchCardPreview || action == CrunchCardStopKeep {
 		return ""
 	}
@@ -318,6 +422,9 @@ func (m Model) CrunchUnavailable(action Action) string {
 	}
 	switch action {
 	case CrunchCardSplit, CrunchCardTab, CrunchCardBackground:
+		if m.Crunch.ProjectID == 0 {
+			return CrunchNoProjectReason
+		}
 		return ""
 	}
 	switch {
@@ -445,7 +552,7 @@ func startCrunch(m Model, action Action, placement AgentPlacement) (Model, []Cmd
 	cmd := StartCrunch{Connection: m.Connection, Workspace: m.crunchWorkspace(card.ProjectID), PaneBlock: m.PaneBlock, Actor: m.MessageActor(),
 		ProjectID: card.ProjectID, ProjectName: card.Project, Flags: flags, Placement: placement, Inbox: strings.TrimSpace(m.InboxUser)}
 	m.Crunch = CrunchCardState{}
-	m.crunchOut = &crunchSent{verb: "start", thing: "a Crunch run on " + card.Project, card: card, under: m.CurrentMode()}
+	m.crunchOut = &crunchSent{verb: "start", thing: "a Crunch run on " + card.Project, card: card, under: m.CurrentMode(), page: m.Page, collection: m.Collection}
 	return m.say(Progress("Starting", "Crunch on "+card.Project)), []Cmd{cmd}
 }
 
@@ -504,6 +611,9 @@ func previewCrunch(m Model) (Model, []Cmd) {
 	if _, on := m.CrunchRunShown(); on || m.Crunch.Previewing {
 		return m, nil
 	}
+	if reason := m.CrunchUnavailable(CrunchCardPreview); reason != "" {
+		return m.fail(Refused("preview", "the Crunch run", Clause(reason))), nil
+	}
 	m, flags, ok := crunchFlags(m)
 	if !ok {
 		return m, nil
@@ -561,7 +671,7 @@ func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 		var cmds []Cmd
 		if none, ok := errors.AsType[*CrunchNoWorkError](msg.Err); ok {
 			// Only over the Issues Page as it was: the person may have gone on to something else.
-			if project, on := m.crunchProject(); on && project.ID == sent.card.ProjectID && m.Page == PageIssues && slices.Contains([]Mode{ModeList, ModeDetail, ModeCollections, sent.under}, m.CurrentMode()) {
+			if m.Collection == sent.collection && m.Page == sent.page && slices.Contains([]Mode{ModeList, ModeDetail, ModeCollections, sent.under}, m.CurrentMode()) {
 				m.Crunch = sent.card
 				m.Crunch.BadField, m.Crunch.Err = "", errors.New(text)
 				if none.Unlabelled {

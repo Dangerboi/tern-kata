@@ -59,7 +59,7 @@ func editingCards() []editingCard {
 			lap:     []model.Field{model.DaemonWhere, model.DaemonURL, model.DaemonAuth, model.DaemonInsecure, model.DaemonName}},
 		{name: "Crunch", card: model.CardCrunch, open: crunchCardOpen,
 			focused: func(m model.Model) model.Field { return m.Crunch.Field },
-			lap:     []model.Field{model.CrunchCardPriority, model.CrunchCardAll, model.CrunchCardLimit, model.CrunchCardParallel, model.CrunchCardVerify, model.CrunchCardPR, model.CrunchCardMerge, model.CrunchCardFull, model.CrunchCardLabel}},
+			lap:     []model.Field{model.CrunchCardPriority, model.CrunchCardAll, model.CrunchCardLimit, model.CrunchCardParallel, model.CrunchCardVerify, model.CrunchCardPR, model.CrunchCardMerge, model.CrunchCardFull, model.CrunchCardProject, model.CrunchCardLabel}},
 		{name: "Recurrence", card: model.CardRecurrence, open: popupOpener("Recurrence"),
 			focused: func(m model.Model) model.Field { return m.RecurrenceForm.Field },
 			hidden:  []model.Field{model.RecurrenceDay, model.RecurrenceMonth, model.RecurrenceEnd},

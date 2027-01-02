@@ -156,7 +156,7 @@ func TestPickerEntries(t *testing.T) {
 		want   []string
 	}{
 		{"bound Project is pinned first", true, "", []string{"smoke", "Views", "Projects", "Credentials", "Federation", "Daemons", "Config", "Crunch", "Restore a deleted Issue", "New Project"}},
-		{"unbound lists no Project inline", false, "", []string{"Views", "Projects", "Credentials", "Federation", "Daemons", "Config", "Restore a deleted Issue", "New Project"}},
+		{"unbound lists no Project inline", false, "", []string{"Views", "Projects", "Credentials", "Federation", "Daemons", "Config", "Crunch", "Restore a deleted Issue", "New Project"}},
 		{"filter finds a fixed Collection from the top", true, "tod", []string{"Today"}},
 		{"filter finds the Views entry and New view by title", true, "view", []string{"Views", "New view"}},
 		{"filter finds the restore entry by title", true, "restore", []string{"Restore a deleted Issue"}},

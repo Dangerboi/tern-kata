@@ -3,6 +3,7 @@ package data
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	gen "go.kenn.io/kata/pkg/client/generated"
 )
 
 // settleCrunchAnswer answers the question id of a run, for the lead's `answer` and the Crunch Page alike. The record takes it
@@ -222,7 +224,7 @@ func (g *Gateway) tellCrunchAgents(ctx context.Context, workspace string, run mo
 	return notes
 }
 
-// loadCrunch reads the records without writing, and the outlook of the run of cmd.ProjectID. An outlook that cannot be read is
+// loadCrunch reads the records without writing, and the outlook of the run of cmd.ProjectID, or its earlier runs without one. An outlook that cannot be read is
 // left out: the Page then says what the record knows.
 func (g *Gateway) loadCrunch(ctx context.Context, cmd model.LoadCrunch) model.CrunchLoaded {
 	var out model.CrunchLoaded
@@ -233,18 +235,59 @@ func (g *Gateway) loadCrunch(ctx context.Context, cmd model.LoadCrunch) model.Cr
 	}
 	runs, err := ReadCrunchRuns(file)
 	out.Runs, out.Err = append([]model.CrunchRun{}, runs...), err
-	if err != nil || cmd.ProjectID == 0 || len(runs) == 0 {
+	if err != nil || cmd.ProjectID == 0 {
 		return out
 	}
 	daemon, _ := g.CurrentDaemon(ctx, cmd.Workspace)
 	run, found := crunchRunOf(runs, cmd.ProjectID, daemon)
 	if !found {
+		out.EarlierOf = cmd.ProjectID
+		out.EarlierErr = g.onCrunchDaemon(ctx, cmd.Workspace, func(ctx context.Context, c *Client) (err error) {
+			out.Earlier, err = c.earlierCrunchRuns(ctx, cmd.ProjectID)
+			return err
+		})
 		return out
 	}
 	if issues, err := g.crunchIssues(ctx, run); err == nil {
 		out.Outlooks = map[string]model.CrunchOutlook{run.IssueUID: model.OutlookOfCrunch(run, issues)}
 	}
 	return out
+}
+
+// earlierCrunchShown is how many ended runs the Page lists.
+const earlierCrunchShown = 10
+
+// earlierCrunchRuns reads the last ended runs of the Project, the last one first. One without the run's own progress on it, such as
+// a start that was undone, is left out.
+func (c *Client) earlierCrunchRuns(ctx context.Context, projectID int64) ([]model.CrunchEarlier, error) {
+	closed, limit := gen.ListIssuesQueryStatusClosed, int64(50)
+	page, err := c.ListIssuesWithResponse(ctx, &gen.ListIssuesRequestOptions{PathParams: &gen.ListIssuesPath{ProjectID: projectID},
+		Query: &gen.ListIssuesQuery{Status: &closed, Limit: &limit, Label: []string{crunchRunLabel}}})
+	if err != nil {
+		return nil, daemonError(err)
+	}
+	var earlier []model.CrunchEarlier
+	for _, issue := range page.JSON200.Issues {
+		raw, err := json.Marshal(issue.Metadata[crunchRunKey])
+		if err != nil {
+			continue
+		}
+		var said struct {
+			State  model.CrunchState         `json:"state"`
+			Flags  model.CrunchFlags         `json:"flags"`
+			Issues map[model.CrunchStage]int `json:"issues"`
+		}
+		if json.Unmarshal(raw, &said) != nil || said.State != crunchEndedState {
+			continue
+		}
+		run := model.CrunchEarlier{UID: issue.UID, Ref: issue.QualifiedID, Flags: said.Flags, Issues: said.Issues}
+		if issue.ClosedAt != nil {
+			run.Ended = *issue.ClosedAt
+		}
+		earlier = append(earlier, run)
+	}
+	slices.SortStableFunc(earlier, func(a, b model.CrunchEarlier) int { return b.Ended.Compare(a.Ended) })
+	return earlier[:min(len(earlier), earlierCrunchShown)], nil
 }
 
 // crunchAttentionMessage is the request of an Issue with a waiting question. It never changes, so that the run knows its own.
