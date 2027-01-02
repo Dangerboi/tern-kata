@@ -61,7 +61,7 @@ Without `--project` the command works on the Project of the folder you are in. `
 2. Its `checkout` in `agent.toml`, or else the first checkout `worker.toml` lists for it ([Agents](agents.md)).
 3. A folder of that Project that you opened tern-kata in before, or ran `tern-kata crunch` in. It remembers the first one and keeps it while it is there, in `folders.json` in its state folder. Linked worktrees, ovnfs checkouts of a git repository and other folders whose git directory is elsewhere are not remembered: name those as `checkout`.
 
-With none of them the preview and the start are refused and say what to add.
+With none of them the preview and the start are refused and say what to add. A name the daemon has no Project for is refused as such.
 
 A start that would find nothing to work on fails with the reason, and `--dry-run` gives the same one.
 

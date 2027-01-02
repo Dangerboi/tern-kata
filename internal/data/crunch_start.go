@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -261,6 +262,9 @@ func (g *Gateway) CrunchFolder(ctx context.Context, workspace, project string) (
 		return "", fmt.Errorf("Crunch works in %d Projects named %q; run this in the folder of the one you mean: %s", len(working), project, strings.Join(working, " or "))
 	}
 	site, err := g.crunchCheckout(ctx, "", project, "")
+	if errors.Is(err, model.ErrNoProjectFolder) && g.lacksProject(ctx, workspace, project) {
+		return "", fmt.Errorf("kata has no Project %q on the daemon this folder uses; `kata projects list` shows the names. For a Project on another daemon, add [projects.%s] checkout to %s", project, project, AgentConfigFile)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -268,6 +272,16 @@ func (g *Gateway) CrunchFolder(ctx context.Context, workspace, project string) (
 		return "", fmt.Errorf("the folder known for Project %q, %s, is not bound to it; run `kata init --project %s` there, or correct its checkout in %s", project, site.dir, QuoteArg(project), AgentConfigFile)
 	}
 	return site.dir, nil
+}
+
+// lacksProject says the daemon of workspace answered and has no Project of that name. One that cannot be asked lacks nothing.
+func (g *Gateway) lacksProject(ctx context.Context, workspace, project string) bool {
+	c, err := g.client(ctx, workspace)
+	if err != nil {
+		return false
+	}
+	names, err := c.projectNames(ctx)
+	return err == nil && !slices.Contains(slices.Collect(maps.Values(names)), project)
 }
 
 // crunchCheckout is issueCheckout, with the folder tern-kata knows from its use when nothing else names one. daemonUID, when known, is

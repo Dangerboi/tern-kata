@@ -118,9 +118,12 @@ func TestARunOfAnotherProjectIsShownOnThePage(t *testing.T) {
 
 func TestEarlierRunsOfAnotherProjectAreNotShown(t *testing.T) {
 	m := idleCrunchPage(t)
-	m, _ = model.Update(m, model.CrunchLoaded{Connection: m.Connection, EarlierOf: 8, Earlier: []model.CrunchEarlier{{UID: "x"}}})
-	if runs, read, _ := m.CrunchEarlierRuns(); read && len(runs) == 1 && runs[0].UID == "x" {
-		t.Error("the earlier runs of another Project are listed")
+	if runs, read, _ := m.CrunchEarlierRuns(); !read || len(runs) != 2 {
+		t.Fatalf("the shown Project's earlier runs: %v, read %v", runs, read)
+	}
+	m.CrunchPage.EarlierOf = 8
+	if runs, read, _ := m.CrunchEarlierRuns(); read || len(runs) != 0 {
+		t.Errorf("the earlier runs of another Project are listed: %v", runs)
 	}
 }
 

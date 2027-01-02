@@ -86,7 +86,7 @@ tern-kata crunch stop                    # the same, then end with a summary on 
 - Without `--pr`, finished work stays on its branch. Issues that depend on it start only once it is merged: into the remote's default branch as last fetched, or the checked-out branch without a remote.
 - Before resuming, read the pause reason in `status` and have its cause fixed.
 - Leave the Issues that `status` lists as working to the run, with their worktrees and branches.
-- `--project NAME` works from any folder, also with `status`, `pause` and `stop`. When it says no checkout is known, pass on what it says to add; do not guess a folder.
+- `--project NAME` works from any folder, also with `status`, `pause` and `stop`. When it says no checkout is known, pass on what it says to add; do not guess a folder. When it says kata has no such Project, look the name up with `kata projects list`.
 - `tern-kata crunch-lead` is for the run's lead only (`TERN_KATA_CRUNCH` is set in its session). If that is you, run `tern-kata crunch-lead next` and do what it says.
 - Guide: https://github.com/Dangerboi/tern-kata/blob/main/docs/guide/crunch.md
 

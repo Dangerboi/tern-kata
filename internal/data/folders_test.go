@@ -1,11 +1,14 @@
 package data
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -44,7 +47,9 @@ func TestTheCrunchFolderOfAProjectIsFoundFromAnyFolder(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dirs := worker.Dirs{Config: t.TempDir(), State: t.TempDir()}
-			g := &Gateway{workerDirs: func() (worker.Dirs, error) { return dirs, nil }}
+			// With no daemon to ask, a name nothing is known for is taken to be a Project's.
+			g := &Gateway{deadline: time.Second, workerDirs: func() (worker.Dirs, error) { return dirs, nil },
+				locate: func(context.Context, string) (Target, error) { return Target{}, errors.New("no daemon") }}
 			path := CrunchFile(dirs.State)
 			if tc.last != "" {
 				if err := os.WriteFile(filepath.Join(dirs.State, FoldersFile), []byte(`{"folders":{"work":"`+filepath.ToSlash(tc.last)+`"}}`), 0o600); err != nil {
@@ -110,6 +115,21 @@ func TestTwoRunsOfOneNameAreNotGuessedBetween(t *testing.T) {
 	}
 	if got, err := g.CrunchFolder(t.Context(), b, "work"); err != nil || got != b {
 		t.Errorf("from its own folder: %q (%v)", got, err)
+	}
+}
+
+func TestANameNoProjectHasIsRefusedAsSuch(t *testing.T) {
+	h := newDriveHost(t)
+	if err := os.Remove(filepath.Join(h.dirs.Config, AgentConfigFile)); err != nil {
+		t.Fatal(err)
+	}
+	from := folderOf(t, "")
+	_, err := h.gateway.CrunchFolder(t.Context(), from, "nope")
+	if err == nil || errors.Is(err, model.ErrNoProjectFolder) || !strings.Contains(err.Error(), `kata has no Project "nope"`) {
+		t.Errorf("a name no Project has: %v", err)
+	}
+	if _, err = h.gateway.CrunchFolder(t.Context(), from, h.project.Name); !errors.Is(err, model.ErrNoProjectFolder) {
+		t.Errorf("a Project with no known folder: %v", err)
 	}
 }
 
