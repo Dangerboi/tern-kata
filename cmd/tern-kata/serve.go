@@ -110,7 +110,8 @@ func serveArgs(args []string) (endpointFile string, help bool, rest []string, er
 // runServe runs serve until ctx ends: it refuses a command line serve cannot run (a usageError), and fails when another serve
 // holds the endpoint file. It also ends, as a stop signal does (every Pane cut with no message, the endpoint file removed, a
 // nil return), when the binary it was started from is replaced by another file that runs, so a client starts the new one. It
-// returns once every Pane it ran has closed.
+// returns once every Pane it ran has closed, and writes nothing to out after that unless out took longer than
+// serveOutputWait to accept a line.
 func runServe(ctx context.Context, args []string, out io.Writer) error {
 	endpointFile, help, rest, err := serveArgs(args)
 	if err != nil {
@@ -138,6 +139,9 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	if err := os.MkdirAll(filepath.Dir(endpointFile), 0o700); err != nil {
 		return err
 	}
+	output := &serveOutput{out: out}
+	// Runs after the deferred calls below: the lock is free and the watch's goroutine has been told to stop.
+	defer output.wait(serveOutputWait)
 	// One serve per endpoint file: a second start finds the lock held and leaves the running one its endpoint.
 	lock, err := os.OpenFile(endpointFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -154,26 +158,22 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	// Each Pane ends with ctx, which ends below too when Serve fails on its own, so the wait cannot outlast the listener.
 	ctx, stopPanes := context.WithCancel(ctx)
 	defer stopPanes()
-	// The watch's goroutine and this one both write to out.
-	var outMu sync.Mutex
 	// The watch starts before serve listens, and takes the file at the path then as the one serve runs. On Linux an unlinked
 	// running image also counts, so a replacement between exec and this point is seen; elsewhere it is not.
 	if binary, err := serveBinary(); err != nil {
-		fmt.Fprintf(out, "tern-kata serve: not watching for a replaced binary: %v\n", err)
+		output.print(ctx, "tern-kata serve: not watching for a replaced binary: %v\n", err) //nolint:errcheck // serve runs without the line
 	} else if start, err := os.Stat(binary); err != nil {
-		fmt.Fprintf(out, "tern-kata serve: not watching %s for a replacement: %v\n", binary, err)
+		output.print(ctx, "tern-kata serve: not watching %s for a replacement: %v\n", binary, err) //nolint:errcheck // serve runs without the line
 	} else {
 		replaced := watchBinary(ctx, binary, start, serveImageGone, serveWatchEvery, serveProbe)
-		go func() {
+		output.writing.Go(func() {
 			select {
 			case <-ctx.Done():
 			case <-replaced:
-				outMu.Lock()
-				fmt.Fprintf(out, "tern-kata serve: %s was replaced; stopping so clients start the new one\n", binary)
-				outMu.Unlock()
 				stopPanes()
+				output.printf("tern-kata serve: %s was replaced; stopping so clients start the new one\n", binary) //nolint:errcheck // serve stops without the line
 			}
-		}()
+		})
 	}
 	var listen net.ListenConfig
 	listener, err := listen.Listen(ctx, "tcp", "127.0.0.1:0")
@@ -197,10 +197,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 		}
 	})
 	defer removeEndpoint()
-	outMu.Lock()
-	_, err = fmt.Fprintf(out, "tern-kata serve: protocol %d, endpoint in %s\n", serveProtocol, endpointFile)
-	outMu.Unlock()
-	if err != nil {
+	if err := output.print(ctx, "tern-kata serve: protocol %d, endpoint in %s\n", serveProtocol, endpointFile); err != nil {
 		listener.Close()
 		return err
 	}
@@ -242,6 +239,48 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	return nil
+}
+
+// serveOutputWait bounds how long serve, about to return, waits for out to take its last lines.
+const serveOutputWait = 2 * time.Second
+
+// serveOutput writes serve's lines to out one at a time. out may be a pipe nobody drains, so no write holds up the stop.
+type serveOutput struct {
+	out     io.Writer
+	mu      sync.Mutex
+	writing sync.WaitGroup // every goroutine that may still write
+}
+
+func (o *serveOutput) printf(format string, args ...any) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	_, err := fmt.Fprintf(o.out, format, args...)
+	return err
+}
+
+// print writes a line and returns once out has taken it or ctx has ended; a write still under way then goes on.
+func (o *serveOutput) print(ctx context.Context, format string, args ...any) error {
+	written := make(chan error, 1)
+	o.writing.Go(func() { written <- o.printf(format, args...) })
+	select {
+	case err := <-written:
+		return err
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// wait gives the writes under way up to limit to finish.
+func (o *serveOutput) wait(limit time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		o.writing.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(limit):
+	}
 }
 
 // serveTracker counts the Panes serve runs, so it returns only after they have closed; a Pane that would start after the

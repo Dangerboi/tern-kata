@@ -372,3 +372,93 @@ func TestServeArguments(t *testing.T) {
 		}
 	}
 }
+
+// A stdout nobody drains does not keep a replaced serve running, whether it stops taking output at the line that says where
+// the endpoint is or at the one that says the binary was replaced.
+func TestServeStopsWhenNobodyReadsItsOutput(t *testing.T) {
+	for _, stuck := range []string{"endpoint in ", "was replaced"} {
+		t.Run(stuck, func(t *testing.T) {
+			serveEnv(t)
+			dir, bin := watchedBinary(t)
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			out := writerFunc(func(p []byte) (int, error) {
+				if bytes.Contains(p, []byte("endpoint in ")) {
+					if err := replaceBinary(bin); err != nil {
+						t.Error(err)
+					}
+				}
+				if bytes.Contains(p, []byte(stuck)) {
+					<-release
+				}
+				return len(p), nil
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			done := make(chan error, 1)
+			go func() { done <- runServe(ctx, []string{"--endpoint-file", filepath.Join(dir, "serve.json")}, out) }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("serve stopped with %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("serve did not stop")
+			}
+		})
+	}
+}
+
+// A stop that arrives while serve is saying its binary was replaced: the line is out before serve returns.
+func TestServeWritesNothingAfterItReturns(t *testing.T) {
+	serveEnv(t)
+	dir, bin := watchedBinary(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	returned := make(chan struct{})
+	late := make(chan bool, 1)
+	out := writerFunc(func(p []byte) (int, error) {
+		if bytes.Contains(p, []byte("endpoint in ")) {
+			if err := replaceBinary(bin); err != nil {
+				t.Error(err)
+			}
+		}
+		if bytes.Contains(p, []byte("was replaced")) {
+			cancel()
+			// Room for a serve that does not wait for this write to return first.
+			select {
+			case <-returned:
+				late <- true
+			case <-time.After(500 * time.Millisecond):
+				late <- false
+			}
+		}
+		return len(p), nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		err := runServe(ctx, []string{"--endpoint-file", filepath.Join(dir, "serve.json")}, out)
+		close(returned)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve stopped with %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+	select {
+	case after := <-late:
+		if after {
+			t.Fatal("serve returned while the line was still being written")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the replacement was never said")
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
