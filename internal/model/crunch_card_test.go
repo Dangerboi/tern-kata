@@ -478,7 +478,11 @@ func TestAPreviewWithNothingToWorkOnSaysWhy(t *testing.T) {
 	m = typeInto(m, model.CrunchCardLabel, "crunch-trail")
 	m, cmds := press(m, "ctrl+r")
 	ask, _ := agentCmd[model.PreviewCrunch](cmds)
-	m, _ = model.Update(m, model.CrunchPreviewed{ProjectID: 7, Flags: ask.Flags, Plan: model.CrunchPlan{Unlabelled: true}})
+	m, _ = model.Update(m, model.CrunchPreviewed{ProjectID: 7, Flags: ask.Flags, Plan: model.CrunchPlan{Unlabelled: true,
+		Close: []model.CrunchCandidate{{UID: "m", Ref: "work#m", Title: "merged"}}}})
+	if rows := m.CrunchRows(); len(rows) != 0 {
+		t.Errorf("the preview lists %v, which the start would not close", rows)
+	}
 	if got := m.CrunchNothing(); got != `Nothing to work on: no open Issue has the label "crunch-trail".` {
 		t.Errorf("preview says %q", got)
 	}

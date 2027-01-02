@@ -339,7 +339,7 @@ func TestCrunchDryRunPrintsThePlanAndStartsNothing(t *testing.T) {
 
 func TestCrunchDryRunSaysWhyThereIsNothingToWorkOn(t *testing.T) {
 	f := newCrunchFake()
-	f.previewed = model.CrunchPreviewed{Plan: model.CrunchPlan{Unlabelled: true}}
+	f.previewed = model.CrunchPreviewed{Plan: model.CrunchPlan{Unlabelled: true, Close: []model.CrunchCandidate{{UID: "m", Ref: "demo#mm55"}}}}
 	out, err := f.run(t, "--label", "crunch-trail", "--dry-run")
 	if want := "Dry run in demo: nothing was started.\nNothing to work on: no open Issue has the label \"crunch-trail\".\n"; err != nil || out != want {
 		t.Errorf("printed %q (%v), want %q", out, err, want)

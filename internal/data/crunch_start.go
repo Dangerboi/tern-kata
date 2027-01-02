@@ -226,8 +226,6 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 	default:
 		out = g.newCrunch(ctx, cmd, path, daemonUID, daemonName, g.crunchLeadActor(ctx, cmd, cfg.For(cmd.ProjectName)))
 	}
-	// A Pane that changed its daemon since tells this answer from the one it waits for now.
-	out.Run.DaemonUID = cmp.Or(out.Run.DaemonUID, daemonUID)
 	runs, err = ReadCrunchRuns(path)
 	out.Runs, out.Err = runs, cmp.Or(out.Err, err)
 	return out

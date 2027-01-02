@@ -87,8 +87,7 @@ func crunchForm(m model.Model) tern.Element {
 		if nothing != "" {
 			children = append(children, toneText("nothing", ui.ToneMuted, nothing))
 		}
-		// What an earlier run left to close is not for a run that asks for a label no Issue has.
-		if len(m.CrunchRows()) > 0 && !form.Preview.Unlabelled {
+		if len(m.CrunchRows()) > 0 {
 			children = append(children, crunchList(m))
 		}
 		if below := m.CrunchBelowFloor(); below != "" && nothing == "" {

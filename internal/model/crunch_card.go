@@ -811,8 +811,11 @@ func (m Model) crunchPreviewRows(plan CrunchPlan) []CrunchRow {
 		}
 		work.rows = append(work.rows, row)
 	}
-	for _, c := range plan.Close {
-		closing.rows = append(closing.rows, CrunchRow{Ref: m.RefOf(c.Ref), Title: crunchPlain(c.Title)})
+	// What an earlier run left to close is not for a run refused over its label.
+	if !plan.Unlabelled {
+		for _, c := range plan.Close {
+			closing.rows = append(closing.rows, CrunchRow{Ref: m.RefOf(c.Ref), Title: crunchPlain(c.Title)})
+		}
 	}
 	// The plan's waiting and left-out rows carry no title; the list the Pane holds has most of them.
 	leftRow := func(l CrunchLeft) CrunchRow {

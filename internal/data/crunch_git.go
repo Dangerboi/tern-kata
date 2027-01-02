@@ -16,7 +16,6 @@ import (
 
 	gitcmd "go.kenn.io/kit/git/cmd"
 
-	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
@@ -48,47 +47,6 @@ func crunchResolve(ctx context.Context, dir, rev string) (string, error) {
 		return "", nil
 	}
 	return strings.TrimSpace(out), err
-}
-
-// crunchFetch is the command, as a code span, that brings the finished commit of t into the checkout it was made from; "" when a
-// branch there holds it already: a git worktree shares its repository, an ovnfs checkout has its own. It names the commit, since the
-// worktree's branch may have moved on, and a branch of that name without the commit is the person's, so another one is made beside
-// it. A worktree that is gone, or a checkout git cannot read, gives "" too.
-func crunchFetch(ctx context.Context, t model.CrunchIssue, sha string) string {
-	if t.Worktree == "" || t.Checkout == "" || t.Branch == "" || len(sha) < 7 {
-		return ""
-	}
-	if _, err := os.Stat(t.Worktree); err != nil {
-		return ""
-	}
-	have, err := crunchResolve(ctx, t.Checkout, sha)
-	if err != nil {
-		return ""
-	}
-	if have != "" {
-		held, err := crunchGit(ctx, t.Checkout, "for-each-ref", "--count=1", "--contains="+sha, "refs/heads", "refs/remotes")
-		if err != nil || held != "" {
-			return ""
-		}
-	}
-	name := t.Branch
-	taken, err := crunchResolve(ctx, t.Checkout, "refs/heads/"+name)
-	if err != nil {
-		return ""
-	}
-	if taken != "" {
-		name += "-" + sha[:7]
-	}
-	return codeSpan(fmt.Sprintf("git -C %s fetch %s %s", quoteArg(t.Checkout), quoteArg(t.Worktree), quoteArg(sha+":refs/heads/"+name)))
-}
-
-// crunchOnlyIn is crunchFetch as a sentence for a message on the Issue, with the space before it.
-func crunchOnlyIn(ctx context.Context, t model.CrunchIssue, sha string) string {
-	fetch := crunchFetch(ctx, t, sha)
-	if fetch == "" {
-		return ""
-	}
-	return fmt.Sprintf(" The branch is only in %s so far: %s brings it to your repository.", t.Worktree, fetch)
 }
 
 // crunchReaches reports whether tip's history holds commit.

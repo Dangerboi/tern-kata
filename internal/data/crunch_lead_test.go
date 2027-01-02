@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -286,80 +285,12 @@ func TestCrunchFinishHandsOverWorkTheRunMayNotClose(t *testing.T) {
 	uid, ref, entry := f.started("One", model.CrunchRunCloses)
 	sha := f.work(entry, "one.txt")
 	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
-	if got := f.entry(uid); got.Stage != model.CrunchHanded || !got.Finished || got.Commit != sha || strings.Contains(got.Reason, "fetch") {
+	if got := f.entry(uid); got.Stage != model.CrunchHanded || !got.Finished || got.Commit != sha || !strings.Contains(got.Reason, entry.Worktree) {
 		t.Fatalf("entry %+v", got)
 	}
 	state := f.state(uid)
 	if state.Status != "open" || state.Owner != "" || state.Mark == nil || state.Mark.Commit != sha || !slices.Contains(state.Labels, needsReviewLabel) {
 		t.Errorf("state %+v", state)
-	}
-}
-
-// A finished branch that only the worktree's own repository has, as with an ovnfs checkout, comes with the command that fetches it.
-func TestCrunchSaysHowToGetABranchTheCheckoutDoesNotHave(t *testing.T) {
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash is not on the PATH")
-	}
-	f := newLeadFixture(t, model.CrunchFlags{})
-	uid, ref, entry := f.started("One", model.CrunchRunCloses)
-	apart := filepath.Join(t.TempDir(), "it's apart")
-	git(t, f.repo, "clone", "-q", "--branch", entry.Branch, f.repo, apart)
-	git(t, apart, "config", "user.name", "tester")
-	git(t, apart, "config", "user.email", "tester@example.com")
-	git(t, f.repo, "worktree", "remove", "--force", entry.Worktree)
-	git(t, f.repo, "branch", "-D", entry.Branch)
-	f.change(func(r *model.CrunchRun) { r.Issue(uid).Worktree = apart })
-	entry = f.entry(uid)
-	sha := f.work(entry, "one.txt")
-	command := crunchFetch(f.ctx, entry, sha)
-	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
-	if got := f.entry(uid); command == "" || got.Stage != model.CrunchHanded || !strings.Contains(got.Reason, command) || !strings.Contains(got.Reason, apart) {
-		t.Fatalf("command %q, entry %+v", command, got)
-	}
-	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "not in your repository yet: "+command) {
-		t.Errorf("the summary does not give the command:\n%s", text)
-	}
-
-	fetched := func(command, sha, branch string) {
-		t.Helper()
-		if out, err := exec.Command(bash, "-c", strings.Trim(command, "`")).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v\n%s", command, err, out)
-		}
-		if head := gitOutput(t, f.repo, "rev-parse", "refs/heads/"+branch); head != sha {
-			t.Errorf("%s is at %s, want %s", branch, head, sha)
-		}
-		if again := crunchFetch(f.ctx, entry, sha); again != "" {
-			t.Errorf("with the branch there, still %q", again)
-		}
-	}
-	fetched(command, sha, entry.Branch)
-	// The person looks at the first version while the agent writes it anew: theirs stays, the new one comes beside it.
-	git(t, f.repo, "checkout", "-q", entry.Branch)
-	git(t, apart, "commit", "-q", "--amend", "-m", "anew")
-	anew := gitOutput(t, apart, "rev-parse", "HEAD")
-	// Written anew once more after it was finished: the command still brings the finished commit.
-	git(t, apart, "commit", "-q", "--amend", "-m", "once more")
-	fetched(crunchFetch(f.ctx, entry, anew), anew, entry.Branch+"-"+anew[:7])
-	if head := gitOutput(t, f.repo, "rev-parse", entry.Branch); head != sha {
-		t.Errorf("the person's branch moved to %s", head)
-	}
-
-	// Merged, with its own branch deleted, it is there all the same.
-	git(t, f.repo, "checkout", "-q", "-b", "trunk")
-	git(t, f.repo, "merge", "-q", "-s", "ours", "-m", "merge", entry.Branch+"-"+anew[:7])
-	git(t, f.repo, "branch", "-D", entry.Branch, entry.Branch+"-"+anew[:7])
-	for _, merged := range []string{sha, anew} {
-		if again := crunchFetch(f.ctx, entry, merged); again != "" {
-			t.Errorf("merged, still %q", again)
-		}
-	}
-
-	if err := os.RemoveAll(apart); err != nil {
-		t.Fatal(err)
-	}
-	if gone := crunchFetch(f.ctx, entry, strings.Repeat("a", 40)); gone != "" {
-		t.Errorf("a worktree that is gone gives %q", gone)
 	}
 }
 

@@ -166,9 +166,6 @@ type CrunchIssue struct {
 	ClosedPrepared bool   `json:"closed_prepared,omitempty"`
 	Commit         string `json:"commit,omitempty"`
 	Finished       bool   `json:"finished,omitempty"`
-	// Fetch is the command, as a code span, that brings the finished branch into Checkout, "" when it is there already, as with a git worktree. It is
-	// looked up for the run's summary alone.
-	Fetch string `json:"-"`
 	// PRPending says that `finish` took the work and no `pr` followed yet. Commit alone does not: a run made before this
 	// field kept the finished commit of an Issue it reopened.
 	PRPending    bool            `json:"pr_pending,omitempty"`

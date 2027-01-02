@@ -83,8 +83,8 @@ func TestCrunchSummaryListsHowEachIssueEnded(t *testing.T) {
 	run := model.CrunchRun{Issues: []model.CrunchIssue{
 		{UID: "1", Ref: "d#1", Title: "shipped", Stage: model.CrunchClosed},
 		{UID: "2", Ref: "d#2", Title: "unmerged", Stage: model.CrunchHanded, Finished: true, Branch: "br"},
-		{UID: "8", Ref: "d#8", Title: "closed apart", Stage: model.CrunchClosed, Commit: "c", Branch: "near", Fetch: "`git fetch`"},
-		{UID: "9", Ref: "d#9", Title: "apart", Stage: model.CrunchHanded, Finished: true, Branch: "far", Fetch: "`git -C '/r' fetch '/w' 'far:far'`"},
+		{UID: "8", Ref: "d#8", Title: "unmerged close", Stage: model.CrunchClosed, Commit: "c", Branch: "near", Worktree: "/w/near"},
+		{UID: "9", Ref: "d#9", Title: "apart", Stage: model.CrunchHanded, Finished: true, Branch: "far", Worktree: "/w/far"},
 		{UID: "3", Ref: "d#3", Title: "stuck\n- forged line", Stage: model.CrunchHanded, Reason: "needs a key"},
 		{UID: "4", Ref: "d#4", Title: "broke", Stage: model.CrunchSkipped, Reason: "tests"},
 		{UID: "5", Ref: "d#5", Title: "taken", Stage: model.CrunchPassed},
@@ -98,11 +98,11 @@ func TestCrunchSummaryListsHowEachIssueEnded(t *testing.T) {
 
 Closed:
 - d#1 shipped
-- d#8 closed apart (branch near, not in your repository yet: ` + "`git fetch`" + `)
+- d#8 unmerged close (branch near in /w/near)
 
 Handed over, finished and waiting to be merged:
 - d#2 unmerged (branch br)
-- d#9 apart (branch far, not in your repository yet: ` + "`git -C '/r' fetch '/w' 'far:far'`" + `)
+- d#9 apart (branch far in /w/far)
 
 Needs you:
 - d#3 stuck - forged line: needs a key

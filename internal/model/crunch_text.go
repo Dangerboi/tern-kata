@@ -120,12 +120,14 @@ func CrunchFlagsText(flags CrunchFlags) string {
 	return "A Crunch run over this Project.\n\n" + strings.Join(lines, "\n")
 }
 
-// crunchApart says how to get a finished branch that the person's repository does not have.
-func crunchApart(t CrunchIssue) string {
-	if t.Fetch == "" {
-		return ""
+// crunchBranch names the finished branch of t and the folder it was made in: an ovnfs checkout has a repository of its own, so the
+// branch may be in that folder alone.
+func crunchBranch(t CrunchIssue) string {
+	text := " (branch " + oneLine(t.Branch)
+	if t.Worktree != "" {
+		text += " in " + oneLine(t.Worktree)
 	}
-	return ", not in your repository yet: " + t.Fetch
+	return text + ")"
 }
 
 // CrunchSummary is what the run did, for its Issue when it ends.
@@ -142,8 +144,9 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		}
 		switch t.Stage {
 		case CrunchClosed:
-			if t.Fetch != "" {
-				line += " (branch " + oneLine(t.Branch) + crunchApart(t) + ")"
+			// A commit on a closed Issue says that it still waits for its merge.
+			if t.Commit != "" && t.Branch != "" {
+				line += crunchBranch(t)
 			}
 			closed = append(closed, line)
 		case CrunchParked:
@@ -157,7 +160,7 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		case CrunchHanded:
 			if t.Finished {
 				if t.Branch != "" {
-					line += " (branch " + oneLine(t.Branch) + crunchApart(t) + ")"
+					line += crunchBranch(t)
 				}
 				handed = append(handed, line)
 			} else {

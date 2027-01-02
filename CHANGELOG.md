@@ -12,7 +12,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Preview a run first, and choose its label, lowest priority and limits. A start that would find nothing to work on is refused with the reason, such as a label no open Issue has. You can pause, resume and stop it.
   - While a run is on or paused, a **Crunch** Page (`7`, or the Menu) lists its waiting questions, the one that holds up most first. Choose an answer, write your own, put one off or take all recommendations. A waiting question also raises an Attention request.
   - With `--full-agents`, or "Full agents" on the start card, each Issue is worked by an agent in a terminal of its own that you can open and write to. It goes on if the lead stops.
-  - Finished work stays on its branch. When the branch is only in an ovnfs checkout, the summary gives the command that brings it to your repository. Issues that depend on it wait until you merge it.
+  - Finished work stays on its branch. The summary names the branch and its folder. Issues that depend on it wait until you merge it.
   - With `--pr`, the run pushes each finished branch and opens a pull request for it, in the upstream repository when you work in a fork. Needs a GitHub remote and a logged-in `gh`.
   - With `--merge`, the run also merges those pull requests once their checks passed, one at a time, and then starts the Issues that waited for them. It needs write access. Pull requests that change CI, releases, credentials, permissions or hooks are left for you.
   - An agent that shows no progress for two checks gets one recovery attempt; then its Issue is handed to you with its branch. A long command that is still running does not count as stuck.
