@@ -686,6 +686,13 @@ func TestTheCrunchCardSuggestsTheProjectsLabels(t *testing.T) {
 	} else if labels, picked := other.CrunchLabels(); labels[picked] != "bug" {
 		t.Errorf("for Bug the pick is %s", labels[picked])
 	}
+	on := typeInto(m, model.CrunchCardLabel, "u")
+	back, _ := press(on, "backspace")
+	for _, m := range []model.Model{on, back} {
+		if labels, picked := m.CrunchLabels(); labels[picked] != "build" {
+			t.Errorf("for %q the pick is %s", m.Crunch.Values.Label, labels[picked])
+		}
+	}
 	if up, _ := press(m, "up"); up.Crunch.Suggestion != "bug" {
 		t.Errorf("up left the pick on %s", up.Crunch.Suggestion)
 	}

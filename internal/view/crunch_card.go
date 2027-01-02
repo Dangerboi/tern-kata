@@ -45,21 +45,21 @@ const crunchLabelsShown = 6
 // field has the focus. It is always drawn and always one line, so the fields below keep their place when the labels arrive.
 func crunchLabels(m model.Model) tern.Element {
 	form := m.Crunch
-	line := func(tone ui.Tone, text string) tern.Element {
-		t := toneText("completion", tone, text)
-		t.Lines = 1
-		return t
+	// A text held to one line gives up its height to a card taller than the Pane, hence the minimum.
+	line := func(tone ui.Tone, spans ...ui.Span) tern.Element {
+		return ui.Text{Common: ui.Common{Key: "completion", Tone: tone, Min: &ui.Bounds{H: ui.Lines(1)}}, Spans: spans, Lines: 1}
 	}
+	said := func(tone ui.Tone, text string) tern.Element { return line(tone, toneText("", tone, text).Spans...) }
 	labels, picked := m.CrunchLabels()
 	switch {
 	case form.LabelsErr != nil:
-		return line(ui.ToneMuted, "The Project's labels could not be read: "+model.Reason(form.LabelsErr))
+		return said(ui.ToneMuted, "The Project's labels could not be read: "+model.Reason(form.LabelsErr))
 	case form.Labels == nil:
-		return line(ui.TonePending, model.Progress("Reading", "the Project's labels"))
+		return said(ui.TonePending, model.Progress("Reading", "the Project's labels"))
 	case len(form.Labels) == 0:
-		return line(ui.ToneMuted, "This Project has no labels.")
+		return said(ui.ToneMuted, "This Project has no labels.")
 	case len(labels) == 0:
-		return line(ui.ToneWarning, "No label of this Project starts with that.")
+		return said(ui.ToneWarning, "No label of this Project starts with that.")
 	}
 	// The picked label comes second at the latest, so a line cut short by a narrow Pane mostly still shows it.
 	first := max(0, picked-1)
@@ -78,7 +78,7 @@ func crunchLabels(m model.Model) tern.Element {
 	if more := len(labels) - (last - first); more > 0 {
 		spans = append(spans, ui.Span{T: " and " + strconv.Itoa(more) + " more"})
 	}
-	return ui.Text{Common: ui.Common{Key: "completion", Tone: ui.ToneMuted}, Spans: spans, Lines: 1}
+	return line(ui.ToneMuted, spans...)
 }
 
 func crunchOverlay(m model.Model) ui.Overlay {
