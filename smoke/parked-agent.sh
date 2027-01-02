@@ -32,11 +32,28 @@ host_tern() { TERN_DAEMON_SOCKET="$host_sock" tern "$@"; }
 run_in_shell "TERN_DAEMON_SOCKET=$host_sock tern-kata"
 ctl plugins expect '"Plugin second body"'
 
-ctl key w
-ctl key g
-wait_for agent_is '.background and (.open | not)'
-# agents.json has the agent before the Pane knows of it, and a card opened in between may list none for Enter to go to.
-wait_for tree_has "Started an agent on"
+start_error="Cannot start an agent on"
+no_start_error() { ! tree_has "$start_error"; }
+# Any key takes the Pane's Notice away, so once it is gone after `w`, an error seen later is from this `g`.
+press_start() {
+  ctl key w
+  wait_for no_start_error
+  ctl key g
+}
+# The Pane asks Tern once: on a loaded machine `tern ls` can time out, and then the keys are pressed again.
+agent_started() {
+  local reason
+  # agents.json has the agent before the Pane knows of it, and a card opened in between may list none for Enter to go to.
+  agent_is '.background and (.open | not)' && tree_has "Started an agent on" && return
+  reason=$(ctl tree | jq -r --arg error "$start_error" 'first(.. | strings | select(contains($error))) // empty')
+  [[ -n $reason ]] || return 1
+  [[ $reason == *"exit status 124: tern ls: "*"timed out"* ]] || die "$reason"
+  printf 'tern ls timed out; pressing the keys again: %s\n' "$reason" >&2
+  press_start
+  return 1
+}
+press_start
+wait_for agent_started
 ctl key w
 ctl key Enter
 wait_for agent_is '.open'
