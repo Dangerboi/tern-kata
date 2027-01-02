@@ -161,6 +161,7 @@ When no worktree can be made for one Issue, the lead tries again or fails it, an
 A run that starts later holds the same Issues back: each Issue closed on a commit carries a mark with that commit (`tern-kata.crunch.finished`), and what it blocks waits until the commit is merged. That goes by the commit itself, so merge the branch as it is: after a squash or a rebase the commit never arrives and the dependents keep waiting. To free them then, remove the mark from the blocker with `kata meta unset <ref> tern-kata.crunch.finished`.
 
 To have finished work changed instead of merging it, reply on its Issue. The next run takes it up again on the same branch.
+
 A run with `--pr` also counts work as merged when its pull request is, however it was merged. A run without it asks GitHub too about an Issue that an earlier run left on a pull request, and only reads: after a squash or a rebase it closes the Issue, and what depends on it waits until you have pulled the merge. Without a `gh` that can tell, or while GitHub names no merge commit for a merged pull request, the Issue is left open, and the run says why and does not wait for it. A blocker in another Project that has a pull request also counts once that merge is in its own repository's default branch as last fetched.
 
 ## Open pull requests with `--pr`
@@ -234,7 +235,7 @@ The lead writes each agent's task, and the agent reports with a comment on its I
 - **An Issue the run lets go of while its agent still runs** says so, with the terminal, so that nothing commits there unseen: handed over, parked on its pull request, set aside, merged by someone else or passed to another session.
 - **After a provider error** a resume tells the agents to go on, also when the run was paused for another reason at the time.
 - **A provider error in any of them pauses the run**, as one in the lead does.
-- **Terminals stay open** after the work is finished. Close them yourself.
+- **The run closes no terminal.** With a kata Pane open, one you have not opened closes once its Issue is closed and its agent is idle or has exited, as for any [Background agent](agents.md#background-agents). Close the others yourself.
 
 Each full agent is a whole session of its program, so a run with them uses considerably more memory than one with subagents. omp's limit on subagents does not apply to omp ones, and there is no other cap unless `--parallel` sets one.
 
@@ -325,7 +326,7 @@ These stay after the run:
 
 - the branches and worktrees, also of closed Issues. Remove a worktree with `Shift+W` on the Issue's Agent card or `tern-kata worktree remove <ref>`. While a run holds an Issue, its worktree cannot be removed.
 - the designs, questions and answers, as comments on the Issues.
-- the lead's terminal, until you close it.
+- the lead's terminal, until you close it. One started in the background that you have not opened is closed by an open kata Pane once the lead is idle.
 
 ## Together with kata-plugin
 

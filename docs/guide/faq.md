@@ -11,7 +11,7 @@ generated: { by: omp/claude-opus-5-6, at: 2026-12-26T02:00:34Z }
 
 ### What do I need installed?
 
-kata v0.25.0 or newer and Tern 1.0.2 or newer. For the worker, also omp, and on Windows Git for Windows. See [Install](../../README.md#install).
+kata v0.25.0 or newer and Tern 1.0.2 or newer. For agents on Issues, also omp, Claude Code, pi or Codex. For the worker, also omp, and on Windows Git for Windows. See [Install](../../README.md#install).
 
 ### Which machine gets which part?
 

@@ -2,7 +2,7 @@
 type: Reference
 title: Compared with kata tui
 description: How the keys and features of tern-kata compare with kata tui.
-generated: { by: omp/claude-opus-5-6, at: 2026-12-26T02:34:34Z }
+generated: { by: omp/claude-opus-5-6, at: 2027-01-02T17:37:26Z }
 ---
 
 # Compared with `kata tui`
@@ -18,7 +18,7 @@ tern-kata takes kata tui's movement keys:
 - `Shift+I` to open the Inbox (from every Page, the Issue detail and the Menu sidebar; tern-kata opens it, where kata tui toggles it);
 - `O` in the nested Issue list to cycle siblings through kata's order (topological, temporal, priority), entered from the Pane's default temporal order: temporal is the list's order, most recently updated first; topological puts blockers first, the list's order breaking ties and cycles; priority puts P0 first and no priority last, the list's order breaking ties. It does nothing where the nested list is not shown, and answers with "Graph order is temporal.", "Graph order is topological." or "Graph order is priority.". The choice lasts for the Pane and is not saved; `O` on the Runs Page still opens the session.
 
-`?` opens the help sheet, headed "Keyboard shortcuts" with a Close button (`Esc`). It lists the global keys and the keys of the Page it is opened over, in the groups Everywhere, Issue list, Issue detail, Children, Cards, Filter and search, Menu, Board, Jobs, Workflows, Runs, Attention and More Pages. A row shows at most two keys (a run of digits reads `1-6`), with the verb first in sentence case and no card name ("Switch the layout", "Move to Project", "Search jobs", "New job"). Quitting has two rows, "Quit, asking first" and "Quit now", and the search toggle's row reads "Search by words" or "Search by meaning", whichever `Ctrl+T` would switch to. The Emacs keys are named once under Everywhere, in no row of their own: "Emacs keys also work: `Ctrl+N`, `Ctrl+P`, `Ctrl+V`, `Alt+V`, `Ctrl+Alt+<` and `Ctrl+Alt+>`." They work wherever the arrows and the page keys do. The Emacs keys and `Shift+I` are plain text in search and in Popup cards.
+`?` opens the help sheet, headed "Keyboard shortcuts" with a Close button (`Esc`). It lists the global keys and the keys of the Page it is opened over, in the groups Everywhere, Issue list, Issue detail, Children, Cards, Filter and search, Menu, Board, Jobs, Workflows, Runs, Attention, Crunch and More Pages. A row shows at most two keys (a run of digits reads `1-7`), with the verb first in sentence case and no card name ("Switch the layout", "Move to Project", "Search jobs", "New job"). Quitting has two rows, "Quit, asking first" and "Quit now", and the search toggle's row reads "Search by words" or "Search by meaning", whichever `Ctrl+T` would switch to. The Emacs keys are named once under Everywhere, in no row of their own: "Emacs keys also work: `Ctrl+N`, `Ctrl+P`, `Ctrl+V`, `Alt+V`, `Ctrl+Alt+<` and `Ctrl+Alt+>`." They work wherever the arrows and the page keys do. The Emacs keys and `Shift+I` are plain text in search and in Popup cards.
 
 ## Activity tabs
 
@@ -48,7 +48,7 @@ The Comments tab shows a discussion as a reply tree, as kata's TUI does: a reply
 
 ## Jobs, Runs and Workflows
 
-kata tui switches tabs with `1` to `4`: kata (the Issues), Jobs, Runs and Workflows. tern-kata numbers its Pages the same way for those four: `1` Issues, `2` Jobs, `3` Runs, `4` Workflows. The Board and Attention Pages come after them, as `5` and `6`.
+kata tui switches tabs with `1` to `4`: kata (the Issues), Jobs, Runs and Workflows. tern-kata numbers its Pages the same way for those four: `1` Issues, `2` Jobs, `3` Runs, `4` Workflows. The Board, Attention and [Crunch](crunch.md#the-crunch-page) Pages come after them, as `5`, `6` and `7`.
 
 kata tui's three tabs read the Project's Cron jobs, Runs and workflows, and open a record to follow its links (a run to its job and workflow, a workflow to the jobs that use it). Its writes are `N` and `E` on a job or a workflow (a workflow's JSON opens in `$EDITOR` with `Ctrl+E`; `Ctrl+O` saves). tern-kata's Pages show the same records and go further:
 

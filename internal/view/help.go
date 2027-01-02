@@ -68,10 +68,20 @@ const helpColumnCols = 64
 // emacsNote is named once on the Everywhere card: the Emacs aliases carry no key of their own in the rows.
 var emacsNote = "Emacs keys also work: " + model.Key("ctrl+n") + ", " + model.Key("ctrl+p") + ", " + model.Key("ctrl+v") + ", " + model.Key("alt+v") + ", " + model.Key("ctrl+alt+<") + " and " + model.Key("ctrl+alt+>") + "."
 
-// shownKeys is what a sheet row draws for its keys: a run of three or more consecutive digits collapses to "a-b" (1-6), and a
-// row of aliases shows its primary key and one alias. Single characters are sibling keys, not aliases (the letters of the More
-// Pages), so a row made only of them keeps every key.
+// shownKeys is what a sheet row draws for its keys: digits come first, a run of three or more consecutive ones as "a-b" (1-7), and a
+// row of aliases shows its primary key and one alias. A row made only of single characters keeps every key: they are sibling keys.
 func shownKeys(keys []string) []string {
+	keys = slices.Clone(keys)
+	slices.SortStableFunc(keys, func(a, b string) int {
+		switch {
+		case isDigit(a) == isDigit(b):
+			return 0
+		case isDigit(a):
+			return -1
+		default:
+			return 1
+		}
+	})
 	var out []string
 	for i := 0; i < len(keys); {
 		j := i

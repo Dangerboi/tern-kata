@@ -45,15 +45,17 @@ The full list is in [Keys](docs/guide/keys.md). Outside a folder with a `.kata.t
 
 - kata v0.25.0 or newer.
 - Tern 1.0.2 or newer. On an older Tern, `tern-kata` opens `kata tui` instead and says so.
-- For the worker: [omp](https://github.com/can1357/oh-my-pi) on `PATH`. On Windows also [Git for Windows](https://gitforwindows.org/), whose `sh` runs workflow command steps. The Pane itself needs no Git Bash.
+- For agents on Issues, Teams and Crunch: [omp](https://github.com/can1357/oh-my-pi), or Claude Code, pi or Codex as the `command` in [`agent.toml`](docs/guide/agents.md#agenttoml). On Windows Codex works on Issues only, not in Teams or Crunch.
+- For the worker: omp on `PATH`. On Windows also [Git for Windows](https://gitforwindows.org/), whose `sh` runs workflow command steps. The Pane itself needs no Git Bash.
 
 [Attachments](docs/guide/attachments.md) also need Docbank 0.16.0 or newer.
 
-Some features need a newer kata. On an older one the rest of tern-kata works.
+Some features need a newer kata or Tern. On an older one the rest of tern-kata works.
 
 | Feature | Needs |
 |---|---|
 | Marking a stale run unknown (`Shift+X` on the Runs Page), a run's trigger, steps and cost | kata v0.26 |
+| [Opening an agent's Issue](docs/guide/agents.md#opening-an-agents-issue-from-its-tab) from its tab's right-click menu | Tern 1.1.0 |
 
 ## Install with an agent
 
@@ -147,7 +149,7 @@ A Project's Issues nested under their parents, with priority, status, child coun
 
 ### Agents on an Issue
 
-`W` on an Issue opens the Agent card, which starts an interactive `omp` agent on that Issue in a split, a tab or the background, in the Issue's checkout or in a worktree of its own. The Agent badge on the Issue shows whether its agent is working, waiting for you, idle or exited, and `Shift+F9` jumps to the agent that is waiting. See [Agents](docs/guide/agents.md).
+`W` on an Issue opens the Agent card, which starts an interactive agent (`omp`, or Claude Code, pi or Codex) on that Issue in a split, a tab or the background, in the Issue's checkout or in a worktree of its own. The Agent badge on the Issue shows whether its agent is working, waiting for you, idle or exited, and `Shift+F9` jumps to the agent that is waiting. See [Agents](docs/guide/agents.md).
 
 To put several agents to work, start a [Team](docs/guide/agents.md#teams) on the children of one Issue, or press `Shift+Z` for [Crunch](docs/guide/crunch.md), where a lead agent works through a Project's ready Issues with a subagent and a branch for each, and with `--pr` a pull request, which `--merge` also merges.
 
@@ -185,7 +187,7 @@ The [guide index](docs/guide/README.md) lists every page:
 - [Keys](docs/guide/keys.md), [Pages and the Board](docs/guide/pages-and-board.md), [Jobs](docs/guide/jobs.md), [Runs](docs/guide/runs.md), [Workflows](docs/guide/workflows.md)
 - [The worker](docs/guide/worker.md) and its [reference](docs/guide/worker-reference.md)
 - [Attachments](docs/guide/attachments.md), [Recurring Issues](docs/guide/recur.md), [Views from a shell](docs/guide/views.md), [Dates](docs/guide/dates.md)
-- [Agents](docs/guide/agents.md), [Compared with `kata tui`](docs/guide/kata-tui.md), [Updating](docs/guide/updating.md), [FAQ](docs/guide/faq.md), [Development](docs/guide/development.md)
+- [Agents](docs/guide/agents.md), [Crunch](docs/guide/crunch.md), [Compared with `kata tui`](docs/guide/kata-tui.md), [Updating](docs/guide/updating.md), [FAQ](docs/guide/faq.md), [Development](docs/guide/development.md)
 
 ## Credits
 
