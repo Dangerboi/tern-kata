@@ -126,10 +126,14 @@ func (r *running) stop() {
 	}
 }
 
+// eventuallyLimit is how long, in real time, `eventually` and `within` wait before they fail. Only a failing test waits it out, so it
+// is far above what any wait takes: the race detector on a busy machine has needed more than 15 s.
+const eventuallyLimit = time.Minute
+
 // eventually polls cond, advancing the manual clock a little each time so debounces and waits come due.
 func (h *harness) eventually(what string, cond func() bool) {
 	h.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(eventuallyLimit)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

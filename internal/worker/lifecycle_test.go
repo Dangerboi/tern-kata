@@ -381,7 +381,7 @@ func TestAnIdleControlConnectionDoesNotDelayShutdown(t *testing.T) {
 // within polls cond in real time without moving the manual clock, for tests that must not let virtual time pass.
 func (h *harness) within(what string, cond func() bool) {
 	h.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(eventuallyLimit)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
