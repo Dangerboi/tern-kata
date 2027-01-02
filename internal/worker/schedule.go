@@ -16,7 +16,7 @@ import (
 // Scheduling (ADR-0004, ADR-0007, ADR-0011). Each Project loop keeps, for every enabled adapter `execute` job with a
 // schedulable trigger, a checkpoint (what it has decided through, and the occurrences still waiting to run) and the
 // next future occurrence. tick is the whole evaluation: plan what became due, apply the job's catchup policy, then
-// admit waiting occurrences oldest first through the one admission path (Worker.RunOccurrence).
+// admit waiting occurrences oldest first through the one admission path (Worker.runOccurrence).
 
 const (
 	// onTimeSlack is how late an occurrence may be and still count as on time: the loop wakes at the occurrence, so
@@ -139,9 +139,9 @@ type parkedIssue struct {
 	until  time.Time
 }
 
-// parked reports whether the Issue is someday or scheduled for an instant still ahead, nil when it is ready. The
+// parked reports whether the Issue is someday or scheduled for an instant still ahead at now, nil when it is ready. The
 // instant is kata's (planning dates), never parsed here; a past or absent date and any deadline_on never defer.
-func (w *Worker) parked(ctx context.Context, issue Issue) (*parkedIssue, error) {
+func (w *Worker) parked(ctx context.Context, issue Issue, now time.Time) (*parkedIssue, error) {
 	if issue.Someday() {
 		return &parkedIssue{reason: "Issue is someday"}, nil
 	}
@@ -149,7 +149,7 @@ func (w *Worker) parked(ctx context.Context, issue Issue) (*parkedIssue, error) 
 	if err != nil {
 		return nil, err
 	}
-	if d.Scheduled.After(w.clock.Now()) {
+	if d.Scheduled.After(now) {
 		return &parkedIssue{reason: "Issue is scheduled for " + d.Scheduled.Local().Format("2006-01-02 15:04"), until: d.Scheduled}, nil
 	}
 	return nil, nil
@@ -268,6 +268,9 @@ type projectSchedule struct {
 	stopped   func() bool
 	log       func(format string, args ...any)
 	jobs      map[string]*jobSchedule
+	// plannedAt is the time of the last plan. Admission looks at an Issue's date as of then too: an Issue that became ready
+	// since would start the occurrence it kept waiting, although the plan does not hold the one due at that very instant yet.
+	plannedAt time.Time
 	// paused holds the disabled jobs whose checkpoint already carries the pause mark.
 	paused map[string]bool
 	// resumeChecked holds the enabled jobs whose checkpoint markResumed already looked at, so a refusal that lasts reads
@@ -323,7 +326,8 @@ func (w *Worker) newProjectSchedule(ps *projectState) *projectSchedule {
 	return &projectSchedule{
 		store: fileCheckpoints{dir: filepath.Join(w.opt.Dirs.ProjectDir(ps.project.UID), "schedule"), log: log},
 		admit: func(ctx context.Context, jobUID string, at time.Time) (string, bool, error) {
-			return w.RunOccurrence(ctx, name, jobUID, at)
+			// The run's own look at the Issue reads the clock, which may have been set back since the plan.
+			return w.runOccurrence(ctx, name, jobUID, at, minTime(ps.sched.plannedAt, w.clock.Now()))
 		},
 		issueDate:     func(job cronjob.Job) (time.Time, bool) { return w.issueDate(ps, job) },
 		stopped:       w.halted.Load,
@@ -826,6 +830,7 @@ func (w *Worker) planAll(ps *projectState, now time.Time) bool {
 }
 
 func (s *projectSchedule) planAll(jobs []cronjob.Job, disabled map[string]bool, now time.Time) {
+	s.plannedAt = now.Round(0) // without the monotonic reading, which would hide a clock set back since
 	live := map[string]bool{}
 	for _, j := range jobs {
 		live[j.UID] = true

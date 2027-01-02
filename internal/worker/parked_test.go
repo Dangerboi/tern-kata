@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -355,6 +356,52 @@ func TestASkipJobWhoseOccurrenceFallsOnTheIssuesInstantRunsOnlyThatOccurrence(t 
 		h.quiet(job, 0)
 	}
 	h.advanceTo(instant)
+	runs := h.waitRuns(job, 1)
+	h.quiet(job, 1)
+	if want := worker.OccurrenceKey(instant); runs[0].OccurrenceKey != want {
+		t.Fatalf("the run is for %s, want the occurrence on the instant %s", runs[0].OccurrenceKey, want)
+	}
+}
+
+// The Issue's instant passes while a round that began before it looks at the Issue: that round knows nothing of the occurrence on the
+// instant, so it must not start the one that waited.
+func TestASkipJobWhoseIssueBecomesReadyInTheMiddleOfARoundRunsOnlyTheOccurrenceOnTheInstant(t *testing.T) {
+	h := newHarness(t)
+	h.capacity("5")
+	issue := h.kata.Issue(t, h.proj, "Later")
+	h.kata.SetSomeday(t, h.proj, issue.UID, true)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "on issue", Prompt: "Do it.", ExistingUID: issue.UID, Trigger: cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 * * * *", Timezone: "UTC"}, Overlap: "allow"})
+	r := h.start(worker.Hooks{})
+	h.scheduled(r, 1)
+	first := h.fire(r, time.Time{})
+	h.waitsFor(r, "Issue is someday")
+	instant := first.Add(time.Hour)
+	h.kata.SetIssueDate(t, h.proj, issue.UID, "scheduled_on", instant)
+	h.kata.SetSomeday(t, h.proj, issue.UID, false)
+	h.waitsFor(r, "Issue is scheduled for")
+	h.quiet(job, 0)
+
+	var once sync.Once
+	passed := make(chan struct{})
+	issueRead := func(req *http.Request) bool {
+		return req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/issues/")
+	}
+	remove := h.kata.Intercept(issueRead, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if !h.clock.Now().Before(instant.Add(-time.Second)) {
+			once.Do(func() {
+				h.advanceTo(instant)
+				close(passed)
+			})
+		}
+		next.ServeHTTP(w, r)
+	})
+	defer remove()
+	h.advanceTo(instant.Add(-time.Second)) // the next round begins
+	select {
+	case <-passed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no round looked at the Issue")
+	}
 	runs := h.waitRuns(job, 1)
 	h.quiet(job, 1)
 	if want := worker.OccurrenceKey(instant); runs[0].OccurrenceKey != want {

@@ -51,7 +51,7 @@ func (w *Worker) requestRun(ctx context.Context, jobUID string, enabledOnly bool
 	if enabledOnly && !job.Definition.Enabled {
 		return RunAccepted{}, errors.New("it is disabled; resume it first")
 	}
-	j, _, err := w.prepare(ctx, ps, job, w.clock.Now(), "")
+	j, _, err := w.prepare(ctx, ps, job, w.clock.Now(), "", w.clock.Now())
 	if err != nil {
 		return RunAccepted{}, err
 	}
@@ -66,8 +66,12 @@ func (w *Worker) overlapGate(projectUID, jobUID string) *sync.Mutex {
 
 // RunOccurrence prepares the run of one scheduled occurrence of a job in a served Project and starts it. The same
 // occurrence always maps to the same run uid; when that run already has a journal, it is returned and created is false.
-// The Project schedule uses this entry point.
 func (w *Worker) RunOccurrence(ctx context.Context, project, jobUID string, occurrence time.Time) (runUID string, created bool, err error) {
+	return w.runOccurrence(ctx, project, jobUID, occurrence, w.clock.Now())
+}
+
+// runOccurrence is RunOccurrence for the Project schedule, planned at asOf: the job's Issue has to be ready at that time.
+func (w *Worker) runOccurrence(ctx context.Context, project, jobUID string, occurrence, asOf time.Time) (runUID string, created bool, err error) {
 	ps := w.projectNamed(project)
 	if ps == nil {
 		return "", false, fmt.Errorf("Project %q is not served by this worker", project)
@@ -86,7 +90,7 @@ func (w *Worker) RunOccurrence(ctx context.Context, project, jobUID string, occu
 	if !ok {
 		return "", false, fmt.Errorf("job %s is not in Project %s", jobUID, project)
 	}
-	j, created, err := w.prepare(ctx, ps, job, occurrence, OccurrenceKey(occurrence))
+	j, created, err := w.prepare(ctx, ps, job, occurrence, OccurrenceKey(occurrence), asOf)
 	if err != nil {
 		return "", false, err
 	}
@@ -217,8 +221,9 @@ func newJournalID() string {
 }
 
 // prepare checks a job can run, reserves a slot, applies ADR-0002's veto and saves the run's journal. occurrenceKey is
-// empty for a manual run. It returns the existing journal, with created false, when the occurrence was prepared before.
-func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job, occurrence time.Time, occurrenceKey string) (*Journal, bool, error) {
+// empty for a manual run. An existing Issue has to be ready at asOf. It returns the existing journal, with created false, when the
+// occurrence was prepared before.
+func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job, occurrence time.Time, occurrenceKey string, asOf time.Time) (*Journal, bool, error) {
 	if why := w.admitsNothing(ps); why != "" {
 		return nil, false, &transientError{fmt.Errorf("Project %s admits nothing: %s", ps.cfg.Name, why)}
 	}
@@ -292,7 +297,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 			if !issue.Open() {
 				return nil, false, fmt.Errorf("job %q reports to Issue %s, which is closed; reopen it first", job.Name, issue.ShortID)
 			}
-			p, err := w.parked(ctx, issue)
+			p, err := w.parked(ctx, issue, asOf)
 			if err != nil {
 				return nil, false, &transientError{fmt.Errorf("job %q: its Issue's planning dates could not be read: %w", job.Name, err)}
 			}

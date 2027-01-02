@@ -43,6 +43,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The old block's copy waits up to 10 seconds for it. It takes the agent only when the agent does not start in that shell, because you had quit it there for example.
 - Stopping an agent from the Agent card when it is already gone says that nothing was stopped, instead of "Stopped".
 
+#### Jobs and worker
+
+- A scheduled job no longer runs twice when it is due at the very moment its Issue's scheduled date is reached, unless it catches up on every missed run. This could happen on a busy machine.
+
 #### Worker widget
 
 - The worker widget shows again right after a plugin reload when nothing else is in the widget bar, not only at your next click (seen with Tern 1.0.8).

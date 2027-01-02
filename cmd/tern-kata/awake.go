@@ -51,7 +51,7 @@ func unpinBlock(ctx context.Context, run func(context.Context, time.Duration, []
 }
 
 // unpinRestored is unpinBlock for a Pane quit before it was drawn. Tern restores a Pane's block with its pin, and the block may go
-// on as a shell. Only Tern's restore passes --env (reportResume); any other start has set no pin yet, and its TERN_PANE may be the
+// on as a shell. Tern's restore always passes --env (reportResume); a start without it has set no pin yet, and its TERN_PANE may be the
 // block of an agent that runs tern-kata.
 func unpinRestored(plan LaunchPlan, run func(context.Context, time.Duration, []string) ([]byte, error), block string) {
 	if len(plan.Env) > 0 {

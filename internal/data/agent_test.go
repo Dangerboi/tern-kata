@@ -1002,7 +1002,7 @@ func TestAnAgentThatCannotBeKeptAwakeStillStarts(t *testing.T) {
 	g, dirs := agentGateway(t)
 	ternScript(g, map[string]func() ([]byte, error){
 		"split":      ternOut(`{"block":31}`),
-		"keep-awake": func() ([]byte, error) { return []byte("unknown command\n"), errors.New("exit status 2") },
+		"keep-awake": func() ([]byte, error) { return []byte("unknown command\nusage: tern\n"), errors.New("exit status 2") },
 	})
 	got := as[model.AgentStarted](t, run(t, g, model.StartAgent{Placement: model.AgentSplit, IssueRef: "demo#ab12", ProjectName: "demo", Workspace: "/bound"}))
 	if got.Err != nil || got.Note != "cannot keep it awake, so Tern may put it to sleep while idle: exit status 2: unknown command" {

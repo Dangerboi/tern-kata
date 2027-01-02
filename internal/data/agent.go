@@ -821,7 +821,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	if entry.Background {
 		if err := g.nameHiddenTab(ctx, block, cmd.IssueRef); err != nil {
-			problem("cannot name its tab", err)
+			problem("cannot name its tab", errors.New(model.Reason(err)))
 		}
 	}
 	if wt != nil && wt.OvnfsName != "" {
