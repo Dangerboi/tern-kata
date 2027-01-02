@@ -28,7 +28,7 @@ Emacs keys also work: `Ctrl+N`, `Ctrl+P`, `Ctrl+V`, `Alt+V`, `Ctrl+Alt+<` and `C
 | `Ctrl+C` | Quit now |
 | `Esc` | Open the Menu, or end the search |
 | `Shift+L` | Switch the layout, on the Issues Page and the Board |
-| `1`-`6` | Switch Page: Issues, Jobs, Runs, Workflows, Board, Attention (`7` opens the [Crunch Page](crunch.md) while a run is on or paused) |
+| `1`-`7` | Switch Page: Issues, Jobs, Runs, Workflows, Board, Attention, [Crunch](crunch.md#the-crunch-page) |
 | `Shift+T` | Attention Page |
 | `Shift+P` | Menu at the list of Projects |
 | `Shift+I` | Inbox |
@@ -121,6 +121,7 @@ With no run in the Project:
 
 | Key | Does |
 |---|---|
+| `Shift+Tab` | From Label: to the Project field |
 | `Ctrl+S`/`Ctrl+T`/`Ctrl+G` | Start with the lead in a split, a tab or the background |
 | `Ctrl+R` | Preview what a run would work on |
 | `Ctrl+Space` | In Label: fill in the suggested label |
@@ -141,7 +142,7 @@ While the Project has a run:
 
 ## Crunch (`7`)
 
-The Page exists only while a Crunch run of the Project shown is on or paused.
+With no run in the Project shown, `↑`/`↓` move over the other Projects' runs and the earlier ones, and `Enter` opens the selected one.
 
 | Key | Does |
 |---|---|
@@ -151,6 +152,9 @@ The Page exists only while a Crunch run of the Project shown is on or paused.
 | `O` | Answer in your own words |
 | `P` | Put the question off |
 | `A` | Take all recommendations |
+| `N` | Start a run, in any Project that has none |
+| `S` | Show the next Project with a run |
+| `Shift+Z` | The Project's run card, or the start card without a run |
 | `Esc` | Open the Menu |
 
 ## Board (`5` or `B`)

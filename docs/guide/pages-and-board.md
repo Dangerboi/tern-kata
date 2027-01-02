@@ -63,7 +63,7 @@ The top bar holds the **Page bar**, "[1] Issues  [2] Jobs  [3] Runs  [4] Workflo
 
 The Board, Jobs, Runs and Workflows Pages act on the Pane's Project: the current Project Collection, else the workspace's Binding (from Inbox or another fixed Collection in a bound workspace it switches to the Binding's Project). With neither it says so and opens the Menu's Projects list. The Attention Page acts on no Project: it reads every Project on the daemon, and neither a Project nor a Collection change touches it.
 
-While a [Crunch run](crunch.md) of the Project shown is on or paused, the Page bar also has **[7] Crunch**, with a badge counting its waiting questions. The Page goes when the run ends.
+**[7] Crunch** shows the Project's [Crunch run](crunch.md#the-crunch-page), its earlier runs and the runs in other Projects. Its badge counts the waiting questions of the Project's run.
 
 ## Cards, menus and hovercards
 

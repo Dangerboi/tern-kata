@@ -57,7 +57,11 @@ func editingCards() []editingCard {
 			focused: func(m model.Model) model.Field { return m.DaemonForm.Field },
 			hidden:  []model.Field{model.DaemonSecret},
 			lap:     []model.Field{model.DaemonWhere, model.DaemonURL, model.DaemonAuth, model.DaemonInsecure, model.DaemonName}},
-		{name: "Crunch", card: model.CardCrunch, open: crunchCardOpen,
+		{name: "Crunch", card: model.CardCrunch, open: func(t *testing.T) driver.State {
+			s := crunchCardOpen(t)
+			s.Model.Snapshot.Catalog = append(s.Model.Snapshot.Catalog, model.CatalogProject{Project: model.Project{ID: 70, UID: "p70", Name: "another"}})
+			return s
+		},
 			focused: func(m model.Model) model.Field { return m.Crunch.Field },
 			lap:     []model.Field{model.CrunchCardPriority, model.CrunchCardAll, model.CrunchCardLimit, model.CrunchCardParallel, model.CrunchCardVerify, model.CrunchCardPR, model.CrunchCardMerge, model.CrunchCardFull, model.CrunchCardProject, model.CrunchCardLabel}},
 		{name: "Recurrence", card: model.CardRecurrence, open: popupOpener("Recurrence"),

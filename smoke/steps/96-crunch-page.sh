@@ -84,7 +84,7 @@ ctl key Escape
 expect_tree "$cp_page" "$(cp_says 'Earlier runs')"
 expect_tree "$cp_page" "$(cp_says 'nothing was worked')"
 ctl key Enter
-expect_tree "[data-id='']" "$(cp_says 'Crunch run')"
+expect_tree "[data-id='main.columns.detail.viewport.content']" "$(cp_says 'Crunch run')"
 
 quit_app
 cp_stop
