@@ -16,7 +16,7 @@ import (
 // Scheduling (ADR-0004, ADR-0007, ADR-0011). Each Project loop keeps, for every enabled adapter `execute` job with a
 // schedulable trigger, a checkpoint (what it has decided through, and the occurrences still waiting to run) and the
 // next future occurrence. tick is the whole evaluation: plan what became due, apply the job's catchup policy, then
-// admit waiting occurrences oldest first through the one admission path (Worker.RunOccurrence).
+// admit waiting occurrences oldest first through the one admission path (Worker.runOccurrence).
 
 const (
 	// onTimeSlack is how late an occurrence may be and still count as on time: the loop wakes at the occurrence, so
@@ -830,7 +830,7 @@ func (w *Worker) planAll(ps *projectState, now time.Time) bool {
 }
 
 func (s *projectSchedule) planAll(jobs []cronjob.Job, disabled map[string]bool, now time.Time) {
-	s.plannedAt = now
+	s.plannedAt = now.Round(0) // without the monotonic reading, which would hide a clock set back since
 	live := map[string]bool{}
 	for _, j := range jobs {
 		live[j.UID] = true
