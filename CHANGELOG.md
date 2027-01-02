@@ -62,7 +62,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Tern window
 
-- A click that waits for a kata Pane to start is still delivered when Tern stops the plugin for taking too long, as Tern 1.1.0 does after half a second.
+- A kata Pane that fails to start is closed with the reason also when Tern stopped the plugin for taking too long just before. It used to stay open without a word.
 
 #### Command line
 
