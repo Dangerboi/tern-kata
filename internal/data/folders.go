@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
+	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
 // FoldersFile is in the state folder and holds, by Project name, a folder on this host that is bound to the Project: kata knows a
@@ -41,19 +42,29 @@ func RememberFolder(ctx context.Context, state, workspace string) error {
 	if err != nil || project == "" {
 		return err
 	}
-	if main, err := PrimaryCheckoutRoot(ctx, workspace); err == nil && boundTo(main, project) {
-		root = main
+	if main, err := PrimaryCheckoutRoot(ctx, workspace); err == nil {
+		_, own, _ := discoverProjectRoots(workspace)
+		switch {
+		case boundTo(main, project):
+			root = main
+		case own != "" && !worktree.SamePath(main, own):
+			return nil // a linked worktree whose main checkout is not the Project's
+		}
 	}
 	if knownFolder(state, project) != "" {
 		return nil
 	}
 	path := filepath.Join(state, FoldersFile)
 	return updateJSONDoc(path, func(token guardedfile.Token) (foldersDoc, error) {
-		doc, err := jsonDoc[foldersDoc](path, token)
+		// A file that does not read is begun again: it holds hints only.
+		doc, _ := jsonDoc[foldersDoc](path, token)
 		if doc.Folders == nil {
 			doc.Folders = map[string]string{}
 		}
-		doc.Folders[project] = root
-		return doc, err
+		// Another Pane may have noted one since the look above.
+		if !boundTo(doc.Folders[project], project) {
+			doc.Folders[project] = root
+		}
+		return doc, nil
 	})
 }

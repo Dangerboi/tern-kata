@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -373,5 +374,57 @@ func TestPuttingACrunchQuestionOffIsNotAskingIt(t *testing.T) {
 	}
 	if got := ask(run, false); !slices.Contains(got, "Q1") {
 		t.Errorf("at the end: %v", got)
+	}
+}
+
+func TestTheCrunchPageOpensWithNoProjectAndListsEveryRun(t *testing.T) {
+	m := idleCrunchPage(t)
+	m, _ = press(m, "1")
+	m.Bound, m.Collection = false, model.InboxCollection()
+	m, _ = press(m, "7")
+	if runs := m.CrunchOtherRuns(); m.Page != model.PageCrunch || len(runs) != 1 || m.SelectedCrunchPlace() != "r8" {
+		t.Errorf("page %v, runs %+v, on %q", m.Page, runs, m.SelectedCrunchPlace())
+	}
+}
+
+// readAgain answers the reads the Page has out with run: the first is dropped when newer records came while it was out.
+func readAgain(m model.Model, run model.CrunchRun) model.Model {
+	for range 2 {
+		m, _ = model.Update(m, model.CrunchLoaded{Connection: m.Connection, Runs: []model.CrunchRun{run}})
+	}
+	return m
+}
+
+func TestTheNextRunOfTheProjectHasItsFirstQuestionSelected(t *testing.T) {
+	m := onCrunchPage(t, crunchAsking())
+	m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{}})
+	next := crunchAsking()
+	next.IssueUID, next.IssueRef = "r2", "work#r2"
+	m = readAgain(m, next)
+	if _, ok := m.SelectedCrunchQuestion(); !ok {
+		t.Error("no question of the new run is selected")
+	}
+}
+
+func TestAnAnswerWrittenForAnEndedRunDoesNotGoToTheNextOne(t *testing.T) {
+	m := writing(onCrunchPage(t, crunchAsking()), "my words")
+	next := crunchAsking()
+	next.IssueUID, next.IssueRef = "r2", "work#r2"
+	m = readAgain(m, next)
+	m, cmds := press(m, "enter")
+	if _, sent := agentCmd[model.AnswerCrunch](cmds); sent || !m.CrunchPage.Own.Open || m.CrunchPage.Own.Text != "my words" || m.CrunchPage.Own.Err == nil {
+		t.Errorf("sent %v, card %+v", sent, m.CrunchPage.Own)
+	}
+}
+
+func TestEarlierRunsThatCouldNotBeReadAreAskedForAgainOnceKataAnswers(t *testing.T) {
+	m := idleCrunchPage(t)
+	m.CrunchPage.Earlier, m.CrunchPage.EarlierErr = nil, errors.New("down")
+	m.Collections = []model.Collection{m.Collection}
+	m, asked := model.Update(m, model.CollectionSelected{Collection: m.Collection})
+	read, _ := agentCmd[model.ReadSnapshot](asked)
+	m, cmds := model.Update(m, model.SnapshotLoaded{Request: read.Request, Query: read.Query, Snapshot: m.Snapshot})
+	if _, again := agentCmd[model.LoadCrunch](cmds); m.Loading || !again {
+		t.Errorf("loading %v, asked again %v", m.Loading, again)
 	}
 }

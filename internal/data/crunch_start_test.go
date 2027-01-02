@@ -246,3 +246,18 @@ func TestTheEarlierRunsOfAProjectAreReadOnceItHasNoneOn(t *testing.T) {
 		t.Errorf("earlier %+v (%v), want %v", got.Earlier, got.EarlierErr, uids)
 	}
 }
+
+func TestAPreviewOfAProjectWithNoKnownFolderIsRefusedLikeItsStart(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Work", 1)
+	if err := os.Remove(filepath.Join(h.dirs.Config, AgentConfigFile)); err != nil {
+		t.Fatal(err)
+	}
+	previewed := as[model.CrunchPreviewed](t, run(t, h.gateway, model.PreviewCrunch{ProjectID: h.project.ID}))
+	cmd := h.startCmd()
+	cmd.Workspace = ""
+	started := as[model.CrunchStarted](t, run(t, h.gateway, cmd))
+	if !errors.Is(previewed.Err, model.ErrNoProjectFolder) || !errors.Is(started.Err, model.ErrNoProjectFolder) {
+		t.Errorf("preview %v, start %v", previewed.Err, started.Err)
+	}
+}

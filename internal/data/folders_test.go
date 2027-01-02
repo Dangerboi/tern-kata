@@ -40,7 +40,7 @@ func TestTheCrunchFolderOfAProjectIsFoundFromAnyFolder(t *testing.T) {
 		"a last folder that is gone":         {from: other, last: gone, refused: "no checkout is known for Project \"work\""},
 		"a last folder of another Project":   {from: other, last: moved, refused: "no checkout is known for Project \"work\""},
 		"nothing names one":                  {from: other, refused: "[projects.work] checkout to agent.toml"},
-		"agent.toml names an unbound one":    {from: other, configured: bare, last: last, refused: "is not bound to it; run `kata init --project work` there"},
+		"agent.toml names an unbound one":    {from: other, configured: bare, last: last, refused: "is not bound to it; run `kata init --project 'work'` there"},
 		"agent.toml names another Project's": {from: other, configured: moved, refused: "is not bound to it"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -62,7 +62,7 @@ func TestTheCrunchFolderOfAProjectIsFoundFromAnyFolder(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, err := g.CrunchFolder(tc.from, "work")
+			got, err := g.CrunchFolder(t.Context(), tc.from, "work")
 			if tc.refused != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.refused) {
 					t.Fatalf("folder %q, error %v, want a refusal with %q", got, err, tc.refused)
@@ -111,5 +111,48 @@ func TestALinkedWorktreeIsNotedAsItsMainCheckout(t *testing.T) {
 	}
 	if got := knownFolder(state, "work"); !worktree.SamePath(got, main) {
 		t.Errorf("the folder is %q, want the main checkout %q", got, main)
+	}
+}
+
+func TestTwoRunsOfOneNameAreNotGuessedBetween(t *testing.T) {
+	dirs := worker.Dirs{Config: t.TempDir(), State: t.TempDir()}
+	g := &Gateway{workerDirs: func() (worker.Dirs, error) { return dirs, nil }}
+	a, b := folderOf(t, "work"), folderOf(t, "work")
+	for uid, dir := range map[string]string{"A": a, "B": b} {
+		if err := AddCrunchRun(CrunchFile(dirs.State), model.CrunchRun{IssueUID: uid, ProjectID: 9, Project: "work", Checkout: dir, DaemonUID: uid}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := g.CrunchFolder(t.Context(), t.TempDir(), "work"); err == nil || !strings.Contains(err.Error(), a) || !strings.Contains(err.Error(), b) {
+		t.Errorf("folder %q, error %v, want a refusal that names both folders", got, err)
+	}
+	if got, err := g.CrunchFolder(t.Context(), b, "work"); err != nil || got != b {
+		t.Errorf("from its own folder: %q (%v)", got, err)
+	}
+}
+
+func TestABrokenFoldersFileIsBegunAgain(t *testing.T) {
+	state, dir := t.TempDir(), folderOf(t, "work")
+	if err := os.WriteFile(filepath.Join(state, FoldersFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RememberFolder(t.Context(), state, dir); err != nil || knownFolder(state, "work") != dir {
+		t.Errorf("folder %q (%v), want %q", knownFolder(state, "work"), err, dir)
+	}
+}
+
+func TestALinkedWorktreeWithoutABoundMainCheckoutIsNotNoted(t *testing.T) {
+	main, linked := folderOf(t, ""), filepath.Join(t.TempDir(), "linked")
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", "--allow-empty"}, {"worktree", "add", "-q", linked}} {
+		if out, err := exec.Command("git", append([]string{"-C", main}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(linked, ".kata.toml"), []byte("version = 1\n\n[project]\nname = \"work\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	if err := RememberFolder(t.Context(), state, linked); err != nil || knownFolder(state, "work") != "" {
+		t.Errorf("noted %q (%v)", knownFolder(state, "work"), err)
 	}
 }

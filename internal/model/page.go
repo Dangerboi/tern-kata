@@ -67,7 +67,7 @@ type pageDef struct {
 	also     []KeyLabel
 	action   Action
 	second   SecondColumn
-	// needs is the Page as the notice words it when the Pane has no Project; "" for the Issues Page, which needs none.
+	// needs is the Page as the notice words it when the Pane has no Project; "" for a Page that opens without one.
 	needs string
 	// enter is the Page's own work once switchPage has made it current (see there); nil for the Issues Page.
 	enter func(Model) (Model, []Cmd)
@@ -175,7 +175,7 @@ func init() {
 			mode: configMode, update: updateConfig, list: ListNodeConfig,
 			moves:  pageMoves{mode: ModeConfig, noun: "file", move: moveConfig, sheet: [6]sheetLine{{sheetLettered, 2, "Move the cursor"}}},
 			keymap: []keySegment{pageMoveActions, rowsOf(configRows)}},
-		{page: PageCrunch, id: "crunch", label: CrunchPageTitle, chord: "7", action: ShowCrunchPage, second: SecondInspector, needs: "Crunch Page",
+		{page: PageCrunch, id: "crunch", label: CrunchPageTitle, chord: "7", action: ShowCrunchPage, second: SecondInspector,
 			enter: enterCrunchPage, clear: clearCrunchPage, mode: crunchPageMode, update: updateCrunchPage, list: ListNodeCrunch,
 			moves:  pageMoves{mode: ModeCrunchPage, noun: "question", move: moveCrunchQuestion, sheet: [6]sheetLine{{sheetCrunch, 1, "Go to the next question"}, {sheetCrunch, 2, "Go to the previous question"}}},
 			keymap: []keySegment{pageMoveActions, rowsOf(crunchPageRows)}},

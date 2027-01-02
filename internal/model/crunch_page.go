@@ -109,7 +109,7 @@ func (e CrunchEarlier) Outcome() string {
 	for _, part := range []struct {
 		stage CrunchStage
 		words string
-	}{{CrunchClosed, "closed"}, {CrunchHanded, "handed over"}, {CrunchSkipped, "skipped"}} {
+	}{{CrunchClosed, "closed"}, {CrunchHanded, "handed over"}, {CrunchSkipped, "skipped"}, {CrunchPassed, "left to others"}} {
 		if n := e.Issues[part.stage]; n > 0 {
 			said = append(said, fmt.Sprintf("%d %s", n, part.words))
 		}
@@ -128,7 +128,9 @@ func (CrunchPlaceSelectMsg) userAction() {}
 
 // CrunchOwnAnswer is the card that takes an answer in the person's own words.
 type CrunchOwnAnswer struct {
-	Open  bool
+	Open bool
+	// Run is the run that asked the question ID.
+	Run   string
 	ID    string
 	Text  string
 	Caret Caret
@@ -534,14 +536,19 @@ func (m Model) refuseCrunchPage(verb, thing, reason string) Model {
 
 func crunchPageMode(Model) Mode { return ModeCrunchPage }
 
+// enterCrunchPage opens the Page on the Pane's Project, and without one on the runs of every Project.
 func enterCrunchPage(m Model) (Model, []Cmd) {
+	var cmds []Cmd
+	if m.Collection.IsProject() || m.Bound {
+		m, cmds, _ = enterProjectPage(m, CrunchPageTitle)
+	}
 	m.CrunchPage.Choice = 0
 	if questions := m.CrunchQuestions(); len(questions) > 0 && m.selectedCrunchIndex(questions) < 0 {
 		m = m.selectCrunchQuestion(questions[0].ID)
 	}
 	m, drive := driveCrunch(m, true)
 	m, load := loadCrunch(m)
-	return m, append(drive, load...)
+	return m, slices.Concat(cmds, drive, load)
 }
 
 func clearCrunchPage(m Model) Model {
@@ -549,13 +556,13 @@ func clearCrunchPage(m Model) Model {
 	return m
 }
 
-// settleCrunchPage keeps the Page right once its run ended or no Project is shown any more, which leaves it. An answer card closes
-// with its run, but one with a written answer stays until it is closed, so that the text can still be read.
+// settleCrunchPage closes the answer card of a run that ended, or is not the one shown any more. One with a written answer stays
+// until it is closed, so that the text can still be read.
 func (m Model) settleCrunchPage() Model {
 	if m.Page != PageCrunch {
 		return m
 	}
-	if _, on := m.CrunchPageRun(); on {
+	if run, on := m.CrunchPageRun(); on && run.IssueUID == m.CrunchPage.Own.Run || !m.CrunchPage.Own.Open {
 		return m
 	}
 	if own := m.CrunchPage.Own; own.Open && strings.TrimSpace(own.Text) != "" {
@@ -565,23 +572,26 @@ func (m Model) settleCrunchPage() Model {
 		return m
 	}
 	m.CrunchPage.Own = CrunchOwnAnswer{}
-	if _, ok := m.crunchProject(); !ok {
-		return m.leavePage()
-	}
 	return m
 }
 
 // followCrunchPage reads the open Page again when it came to be about something else: another Project, or its run started or ended.
+// Earlier runs that could not be read are asked for again once Kata answers.
 func (m Model) followCrunchPage(before Model, cmds []Cmd) (Model, []Cmd) {
 	if m.Page != PageCrunch || before.Page != PageCrunch {
 		return m, cmds
 	}
 	was, _ := before.CrunchPageRun()
 	now, _ := m.CrunchPageRun()
-	if was.IssueUID == now.IssueUID && before.Collection.ProjectUID == m.Collection.ProjectUID {
+	back := m.CrunchPage.EarlierErr != nil && (before.Stale && !m.Stale || before.Loading && !m.Loading)
+	if was.IssueUID == now.IssueUID && before.Collection.ProjectUID == m.Collection.ProjectUID && !back {
 		return m, cmds
 	}
-	m.CrunchPage.EarlierOf = 0
+	m.CrunchPage.EarlierOf, m.CrunchPage.EarlierErr = 0, nil
+	if was.IssueUID != now.IssueUID {
+		m.CrunchPage.Selected, m.CrunchPage.Choice = "", 0
+		m = m.selectFirstCrunchQuestion()
+	}
 	m, load := loadCrunch(m)
 	return m, append(cmds, load...)
 }
@@ -610,6 +620,9 @@ func crunchLoaded(m Model, msg CrunchLoaded) (Model, []Cmd) {
 	m.CrunchPage.loading, m.CrunchPage.overtaken = false, false
 	if msg.Err != nil {
 		m = m.fail(Cannot("read", "the Crunch runs", msg.Err))
+		if project, ok := m.crunchProject(); ok {
+			m.CrunchPage.EarlierOf, m.CrunchPage.EarlierErr = project.ID, msg.Err
+		}
 	} else {
 		if !overtaken {
 			// A run can end or pause before the drive's answer, which then finds nothing changed: it is said here.
@@ -727,7 +740,7 @@ func ownCrunch(m Model) (Model, []Cmd) {
 		return m.refuseCrunchPage("answer", "the question", reason), nil
 	}
 	q, _ := m.SelectedCrunchQuestion()
-	m.CrunchPage.Own = CrunchOwnAnswer{Open: true, ID: q.ID}
+	m.CrunchPage.Own = CrunchOwnAnswer{Open: true, Run: m.CrunchPage.Run, ID: q.ID}
 	return m, nil
 }
 
@@ -765,6 +778,9 @@ func crunchOwnKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		// The run or the question may be gone, or settled or replaced, while the answer was typed: the card stays, with what was
 		// written.
 		reason := m.crunchRunRefusal()
+		if run, _ := m.CrunchPageRun(); reason == "" && run.IssueUID != own.Run {
+			reason = CrunchRunEndedReason
+		}
 		if reason == "" && !slices.ContainsFunc(m.CrunchQuestions(), func(q CrunchPageQuestion) bool { return q.ID == own.ID }) {
 			reason = CrunchQuestionGoneReason
 		}

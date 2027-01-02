@@ -48,8 +48,8 @@ _tern_kata() {
 		crunch)
 			if [[ $cur == -* ]]; then
 				case ${COMP_WORDS[2]} in
-				status) words="--json" ;;
-				pause | stop) ;;
+				status) words="--project --json" ;;
+				pause | stop) words="--project" ;;
 				*) words="%[13]s" ;;
 				esac
 			elif [[ $COMP_CWORD -eq 2 ]]; then

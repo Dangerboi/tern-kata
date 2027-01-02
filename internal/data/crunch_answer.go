@@ -260,9 +260,9 @@ const earlierCrunchShown = 10
 // earlierCrunchRuns reads the last ended runs of the Project, the last one first. One without the run's own progress on it, such as
 // a start that was undone, is left out.
 func (c *Client) earlierCrunchRuns(ctx context.Context, projectID int64) ([]model.CrunchEarlier, error) {
-	closed, limit := gen.ListIssuesQueryStatusClosed, int64(50)
+	closed, newest, limit := gen.ListIssuesQueryStatusClosed, gen.ListIssuesQuerySortCreated, int64(50)
 	page, err := c.ListIssuesWithResponse(ctx, &gen.ListIssuesRequestOptions{PathParams: &gen.ListIssuesPath{ProjectID: projectID},
-		Query: &gen.ListIssuesQuery{Status: &closed, Limit: &limit, Label: []string{crunchRunLabel}}})
+		Query: &gen.ListIssuesQuery{Status: &closed, Sort: &newest, Limit: &limit, Label: []string{crunchRunLabel}}})
 	if err != nil {
 		return nil, daemonError(err)
 	}

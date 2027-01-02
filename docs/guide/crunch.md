@@ -40,7 +40,7 @@ The programs run with your own settings. tern-kata adds no permission or sandbox
 
 ## Start a run
 
-**In the Pane:** press `Shift+Z` on the Issues Page or the [Crunch Page](#the-crunch-page), or click **Crunch** above the list (hidden in a narrow Pane), or choose **Crunch** in the Menu. The card holds the options. **Project** is the one shown, and you can choose another that has no run. Under **Label** it names the Project's labels that start with what you typed: `↓`/`↑` pick one (with a preview shown they scroll that), and `Ctrl+Space` fills it in. **Preview** (`Ctrl+R`) shows what a run would work on, and **Split** (`Ctrl+S`), **Tab** (`Ctrl+T`) or **Background** (`Ctrl+G`) starts it with the lead in that place. A start that would find nothing to work on makes no run: the card opens again and says why, such as a label no open Issue has.
+**In the Pane:** press `Shift+Z` on the Issues Page or the [Crunch Page](#the-crunch-page), or click **Crunch** above the list (hidden in a narrow Pane), or choose **Crunch** in the Menu. The card holds the options. **Project** is the one shown, or the one of your folder when the list shows no single Project. You can choose any other that has no run. Under **Label** it names the Project's labels that start with what you typed: `↓`/`↑` pick one (with a preview shown they scroll that), and `Ctrl+Space` fills it in. **Preview** (`Ctrl+R`) shows what a run would work on, and **Split** (`Ctrl+S`), **Tab** (`Ctrl+T`) or **Background** (`Ctrl+G`) starts it with the lead in that place. A start that would find nothing to work on makes no run: the card opens again and says why, such as a label no open Issue has.
 
 ![The Crunch card for acme-shop: the Project field, "p" typed into Label with the labels payments (picked) and performance under it, then Lowest priority on P3, Every priority, Limit, Parallel and Verify, and the buttons Split, Tab, Background, Preview and Cancel](../images/crunch-card.png)
 
@@ -59,9 +59,9 @@ Without `--project` the command works on the Project of the folder you are in. `
 
 1. The folder its run already works in.
 2. Its `checkout` in `agent.toml`, or else the first checkout `worker.toml` lists for it ([Agents](agents.md)).
-3. The folder tern-kata was opened in for that Project before, or ran `tern-kata crunch` in. It remembers the first one and keeps it while it is there, in `folders.json` in its state folder.
+3. A folder of that Project that you opened tern-kata in before, or ran `tern-kata crunch` in. It remembers the first one and keeps it while it is there, in `folders.json` in its state folder.
 
-With none of them the start is refused and says what to add.
+With none of them the preview and the start are refused and say what to add.
 
 A start that would find nothing to work on fails with the reason, and `--dry-run` gives the same one.
 
@@ -118,7 +118,7 @@ Your answers are saved as comments on the Issues too.
 
 ## The Crunch page
 
-The Crunch Page (`7`) shows the run of the Project shown. **New run…** (`N`) opens the start card, also while a run is on: you then choose another Project.
+The Crunch Page (`7`) shows the run of the Project shown, and with no Project the runs of all. **New run…** (`N`) opens the start card, also while a run is on: you then choose another Project.
 
 **Without a run** the Page lists the Project's last ten runs with what became of their Issues. `Enter` or a click opens a run's own ticket, with its summary.
 

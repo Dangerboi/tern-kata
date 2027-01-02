@@ -828,3 +828,11 @@ func TestTheArrowsScrollTheCrunchPreviewWhileItIsShown(t *testing.T) {
 		t.Errorf("cursor %d, picked %d", m.Crunch.Cursor, picked)
 	}
 }
+
+func TestTheProjectFieldNamesTheHeldProjectAlsoWhenItLeftTheCatalog(t *testing.T) {
+	m, _ := press(threeProjects(t, model.ProjectCollection("pwork", "work")), "shift+z")
+	m.Snapshot.Catalog[0].Project.Archived = true
+	if set, _ := m.CardChoices(model.CardCrunch, model.CrunchCardProject); set.Labels[set.Chosen] != "work" {
+		t.Errorf("the field shows %q while the card holds work: %q", set.Labels[set.Chosen], set.Labels)
+	}
+}

@@ -848,9 +848,9 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
          [--parallel <n>] [--verify] [--full-agents] [--split|--tab|--background] [--dry-run]
                                 work through the ready Issues of the folder's Project, or of
                                 the one --project names from any folder (also for pause, stop
-                                and status): it works in the folder that Project's run is in,
-                                its checkout in agent.toml or worker.toml, or where its last
-                                run on this host worked. A lead
+                                and status). That Project's folder is this one when it is the
+                                Project's, else the one its run works in, its checkout in
+                                agent.toml or worker.toml, or one tern-kata was opened in. A lead
                                 agent on the run's own Issue prepares each one, asks you what it
                                 cannot settle, and has a subagent work it in a worktree of its
                                 own. It takes P3 and more urgent; --priority moves that floor

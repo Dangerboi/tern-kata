@@ -102,12 +102,22 @@ func crunchPageHead(m model.Model, count string) tern.Element {
 // crunchIdlePage is the Page of a Project with no run: the runs of other Projects and the Project's earlier ones.
 func crunchIdlePage(m model.Model) tern.Element {
 	project := model.PlainText(m.CrunchPageProject())
-	children := ui.Nodes(crunchPageHead(m, ""), toneText("state", ui.ToneMuted, "No Crunch run is on in "+project+"."))
+	state := "No Crunch run is on in " + project + "."
+	if project == "" {
+		state = "No Project is shown."
+		if len(m.CrunchOtherRuns()) == 0 {
+			state += " No Crunch run is on in any."
+		}
+	}
+	children := ui.Nodes(crunchPageHead(m, ""), toneText("state", ui.ToneMuted, state))
 	selected := m.SelectedCrunchPlace()
 	items := crunchOtherRuns(m)
 	earlier, read, err := m.CrunchEarlierRuns()
-	items = append(items, ui.Text{Common: ui.Common{Key: "earlier"}, Spans: []ui.Span{{T: "Earlier runs", S: "strong"}}})
+	if project != "" {
+		items = append(items, ui.Text{Common: ui.Common{Key: "earlier"}, Spans: []ui.Span{{T: "Earlier runs", S: "strong"}}})
+	}
 	switch {
+	case project == "":
 	case err != nil:
 		items = append(items, toneText("earlier-state", ui.ToneMuted, "They could not be read: "+model.Reason(err)))
 	case !read:

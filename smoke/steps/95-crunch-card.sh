@@ -1,4 +1,4 @@
-# Shift+Z opens the Crunch card over the Project shown. With no run it holds the options, at their defaults, and a preview of what
+# Shift+Z opens the Crunch card on the Project shown. With no run it holds the options, at their defaults, and a preview of what
 # a run would work; Background starts a run, and the card then shows its state and pauses, continues and stops it.
 # A stand-in script named omp (a Crunch lead must be omp) only waits, and the Pane's blocks live on a session daemon of the
 # step's own, as in the Background agent step (77) (its header says why). The run itself is driven in smoke/crunch-run.sh.

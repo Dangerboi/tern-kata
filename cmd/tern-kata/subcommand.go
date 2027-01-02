@@ -40,10 +40,9 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		return runTeamDrive(plan, workspace, send, out)
 	}
 	if plan.Subcommand == "crunch" {
-		if plan.Crunch.Project == "" {
-			rememberFolder(ctx, workspace)
-		} else {
-			if workspace, err = gateway.CrunchFolder(workspace, plan.Crunch.Project); err != nil {
+		rememberFolder(ctx, workspace)
+		if plan.Crunch.Project != "" {
+			if workspace, err = gateway.CrunchFolder(ctx, workspace, plan.Crunch.Project); err != nil {
 				return subcommandError{err}
 			}
 		}

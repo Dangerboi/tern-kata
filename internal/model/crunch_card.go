@@ -10,7 +10,7 @@ import (
 	"unicode"
 )
 
-// The Crunch card is the Pane's way into a Crunch run over the Project shown. With no run it holds the run's options, where the
+// The Crunch card is the Pane's way into a Crunch run over a Project, the one shown unless another is chosen. With no run it holds the run's options, where the
 // lead goes and a preview of what would be worked; with one it shows how far the run is and offers to pause, continue or stop it
 // and to go to its lead. The record it shows is the one the Pane last read with DriveCrunch or got back from a start or a change.
 
@@ -242,6 +242,10 @@ func (m Model) crunchProjects() []Project {
 	if m.Bound {
 		add(m.Project)
 	}
+	// The one the card holds stays a choice when it left the catalog, or the field would name another.
+	if held := m.Crunch.ProjectID; held != 0 && !slices.ContainsFunc(projects, func(p Project) bool { return p.ID == held }) {
+		projects = append(projects, Project{ID: held, Name: m.Crunch.Project})
+	}
 	slices.SortFunc(projects, func(a, b Project) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return projects
 }
@@ -293,10 +297,14 @@ func (m Model) followCrunchProject(before Model, cmds []Cmd) []Cmd {
 	return cmds
 }
 
-// CrunchOffered says the key and the button of the card are on offer: Issues are listed, or the Crunch Page is open, and some
-// Project is known. A Pane on one Issue starts no run.
+// CrunchOffered says a run can be started: some Project is known. A Pane on one Issue starts none.
 func (m Model) CrunchOffered() bool {
-	return !m.IssueScoped && (m.Page == PageIssues || m.Page == PageCrunch) && (m.Bound || len(m.Snapshot.Catalog) > 0)
+	return !m.IssueScoped && (m.Bound || len(m.Snapshot.Catalog) > 0)
+}
+
+// crunchOnPage says the card's key is on offer: Issues are listed, or the Crunch Page is open.
+func crunchOnPage(m Model) bool {
+	return m.CrunchOffered() && (m.Page == PageIssues || m.Page == PageCrunch)
 }
 
 // openCrunchCard opens the card on the Project shown: its run's card when it has one, else the options.
@@ -310,6 +318,9 @@ func openCrunchCard(m Model) (Model, []Cmd) {
 
 // newCrunchCard opens the options, also while the Project shown has a run: another one is then to be chosen.
 func newCrunchCard(m Model) (Model, []Cmd) {
+	if !m.CrunchOffered() {
+		return m.fail(Refused("start", "a Crunch run", "no Project can be chosen here")), nil
+	}
 	project, _ := m.crunchProject()
 	if m.crunchRuns(project.ID) {
 		project = Project{}
@@ -669,12 +680,13 @@ func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 	case msg.Err != nil:
 		text := Cannot(sent.verb, sent.thing, msg.Err)
 		var cmds []Cmd
-		if none, ok := errors.AsType[*CrunchNoWorkError](msg.Err); ok {
-			// Only over the Issues Page as it was: the person may have gone on to something else.
+		none, noWork := errors.AsType[*CrunchNoWorkError](msg.Err)
+		if noWork || errors.Is(msg.Err, ErrNoProjectFolder) {
+			// Only over the Page and Collection it was sent from: the person may have gone on to something else.
 			if m.Collection == sent.collection && m.Page == sent.page && slices.Contains([]Mode{ModeList, ModeDetail, ModeCollections, sent.under}, m.CurrentMode()) {
 				m.Crunch = sent.card
 				m.Crunch.BadField, m.Crunch.Err = "", errors.New(text)
-				if none.Unlabelled {
+				if noWork && none.Unlabelled {
 					m.Crunch.BadField, m.Crunch.Field, m.Crunch.Caret = CrunchCardLabel, CrunchCardLabel, Caret{}
 				}
 				// An answer that came while the card was closed was dropped, and the labels may have changed.

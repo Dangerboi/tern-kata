@@ -234,7 +234,7 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 // CrunchFolder is the folder a Crunch command for the Project named project works from, whatever folder it was run in: that folder,
 // when it is the Project's, else the one a run of the Project works in, else the checkout agent.toml or worker.toml names, else the
 // one tern-kata knows from its use (folders.json). It is always bound to the Project, so the daemon found from it is the Project's too.
-func (g *Gateway) CrunchFolder(workspace, project string) (string, error) {
+func (g *Gateway) CrunchFolder(ctx context.Context, workspace, project string) (string, error) {
 	if bound, _, err := ResolveBinding(workspace); err == nil && bound == project {
 		return workspace, nil
 	}
@@ -246,25 +246,35 @@ func (g *Gateway) CrunchFolder(workspace, project string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var working []string
 	for _, run := range runs {
 		if run.Project == project && boundTo(run.Checkout, project) {
-			return run.Checkout, nil
+			working = append(working, run.Checkout)
 		}
 	}
-	site, err := g.crunchCheckout("", project)
+	switch len(working) {
+	case 0:
+	case 1:
+		return working[0], nil
+	default:
+		// One per daemon: nothing but the folder tells them apart.
+		return "", fmt.Errorf("Crunch works in %d Projects named %q; run this in the folder of the one you mean: %s", len(working), project, strings.Join(working, " or "))
+	}
+	site, err := g.crunchCheckout(ctx, "", project, "")
 	if err != nil {
 		return "", err
 	}
 	if !boundTo(site.dir, project) {
-		return "", fmt.Errorf("the folder known for Project %q, %s, is not bound to it; run `kata init --project %s` there, or correct its checkout in %s", project, site.dir, project, AgentConfigFile)
+		return "", fmt.Errorf("the folder known for Project %q, %s, is not bound to it; run `kata init --project %s` there, or correct its checkout in %s", project, site.dir, QuoteArg(project), AgentConfigFile)
 	}
 	return site.dir, nil
 }
 
-// crunchCheckout is issueCheckout, with the folder tern-kata knows from its use when nothing else names one.
-func (g *Gateway) crunchCheckout(workspace, project string) (issueSite, error) {
+// crunchCheckout is issueCheckout, with the folder tern-kata knows from its use when nothing else names one. daemonUID, when known, is
+// the daemon the Project is on: a folder that reaches another one belongs to that daemon's Project of the same name.
+func (g *Gateway) crunchCheckout(ctx context.Context, workspace, project, daemonUID string) (issueSite, error) {
 	site, err := g.issueCheckout(workspace, project)
-	if !errors.Is(err, ErrNoAgentDir) {
+	if !errors.Is(err, model.ErrNoProjectFolder) {
 		return site, err
 	}
 	state, stateErr := g.stateDir()
@@ -272,15 +282,17 @@ func (g *Gateway) crunchCheckout(workspace, project string) (issueSite, error) {
 		return site, err
 	}
 	if dir := knownFolder(state, project); dir != "" {
-		site.dir = dir
-		return site, nil
+		if of, _ := g.CurrentDaemon(ctx, dir); daemonUID == "" || !model.OtherDaemon(of, daemonUID) {
+			site.dir = dir
+			return site, nil
+		}
 	}
 	return site, fmt.Errorf("%w, or open tern-kata once in its folder", err)
 }
 
 func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, daemonUID, daemonName, leadActor string) model.CrunchStarted {
 	failed := func(err error) model.CrunchStarted { return model.CrunchStarted{Err: err} }
-	site, err := g.crunchCheckout(cmd.Workspace, cmd.ProjectName)
+	site, err := g.crunchCheckout(ctx, cmd.Workspace, cmd.ProjectName, daemonUID)
 	if err != nil {
 		return failed(err)
 	}
@@ -640,9 +652,13 @@ func (g *Gateway) previewCrunch(ctx context.Context, cmd model.PreviewCrunch) mo
 		out.Err = err
 		return out
 	}
-	if site, err := g.crunchCheckout(cmd.Workspace, run.Project); err == nil {
-		run.Checkout = site.dir
+	daemonUID, _ := g.CurrentDaemon(ctx, cmd.Workspace)
+	site, err := g.crunchCheckout(ctx, cmd.Workspace, run.Project, daemonUID)
+	if err != nil {
+		out.Err = err
+		return out
 	}
+	run.Checkout = site.dir
 	// A start with --pr is refused without GitHub, so its preview is too.
 	if cmd.Flags.PR {
 		pulls, err := g.readCrunchPulls(ctx, run.Checkout, cmd.Flags.Merge)

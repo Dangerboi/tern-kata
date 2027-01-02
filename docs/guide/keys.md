@@ -57,7 +57,7 @@ The four Lettered Pages (`Shift+C`, `Shift+D`, `Shift+K`, `Shift+F`) are describ
 | `R` | Reopen the Issue |
 | `O` | Switch the graph order |
 | `W` | Start or go to an agent |
-| `Shift+Z` | Start or watch a [Crunch run](crunch.md), while the list shows a Project (also in the Issue detail) |
+| `Shift+Z` | Start or watch a [Crunch run](crunch.md) (also in the Issue detail and on the Crunch Page) |
 
 ## Search and filters
 
