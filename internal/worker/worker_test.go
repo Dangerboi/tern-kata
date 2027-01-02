@@ -122,7 +122,7 @@ func (r *running) stop() {
 	select {
 	case <-r.ended:
 	case <-time.After(eventuallyLimit):
-		r.t.Error("the worker did not stop within 10s")
+		r.t.Error("the worker did not stop in time")
 	}
 }
 

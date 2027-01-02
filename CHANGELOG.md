@@ -23,7 +23,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Tern window
 
-- Right-click a Tern tab whose focused pane is an agent of this machine and choose **Open `project#id`** to open its Issue in the kata Pane. Needs Tern 1.1.0.
+- Right-click a Tern tab whose focused pane is an agent tern-kata started on this machine and choose **Open `project#id`** to open its Issue in the kata Pane. Needs Tern 1.1.0.
 
 ### Changed
 
@@ -62,7 +62,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Tern window
 
-- A click sent to a kata Pane that is still starting is no longer lost when Tern stops the plugin for taking too long, as Tern 1.1.0 does after half a second. The hourly update check goes on after such a stop too.
+- A click sent to a kata Pane that is open but still starting is no longer lost when Tern stops the plugin for taking too long, as Tern 1.1.0 does after half a second. The hourly update check goes on after such a stop too.
 
 #### Command line
 
