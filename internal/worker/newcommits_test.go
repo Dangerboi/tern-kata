@@ -354,7 +354,7 @@ func TestAHungCheckoutIsNotStatedAgainWhileTheFirstStatIsStuck(t *testing.T) {
 		t.Fatalf("%d stats started, want 1", n)
 	}
 	close(release)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(EventuallyLimit)
 	for {
 		statsMu.Lock()
 		n := len(statsInFlight)
@@ -424,7 +424,7 @@ func TestAGateCancelledByShutdownLeavesTheJobUnblockedAndLogsNothing(t *testing.
 // waitForStats returns once no stat goroutine is running, so a test may swap statDir without racing a stat an earlier
 // test left behind (headCommit returns on a cancelled context without waiting for it).
 func waitForStats() {
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(EventuallyLimit); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		statsMu.Lock()
 		n := len(statsInFlight)
 		statsMu.Unlock()

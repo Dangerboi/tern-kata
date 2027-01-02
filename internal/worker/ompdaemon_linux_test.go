@@ -59,7 +59,7 @@ func TestAFifoInPlaceOfADaemonsLockDoesNotBlockRetention(t *testing.T) {
 	}()
 	select {
 	case <-asked:
-	case <-time.After(5 * time.Second):
+	case <-time.After(EventuallyLimit):
 		t.Fatal("the look at the lock waits for a writer")
 	}
 }

@@ -438,10 +438,13 @@ func (d *Daemon) findJob(t *testing.T, p worker.Project, name string) cronjob.Jo
 func (d *Daemon) PauseProject(t *testing.T, p worker.Project, reason string) {
 	t.Helper()
 	actor := "tester"
-	if _, err := d.Client.PauseCronProjectWithResponse(context.Background(), &g.PauseCronProjectRequestOptions{
-		PathParams: &g.PauseCronProjectPath{ProjectID: p.ID},
-		Body:       &g.PauseCronProjectBody{Actor: &actor, Reason: &reason},
-		Header:     &g.PauseCronProjectHeaders{IfMatch: d.projectETag(t, p)},
+	if err := d.onRevision(t, p, func(etag *string) error {
+		_, err := d.Client.PauseCronProjectWithResponse(context.Background(), &g.PauseCronProjectRequestOptions{
+			PathParams: &g.PauseCronProjectPath{ProjectID: p.ID},
+			Body:       &g.PauseCronProjectBody{Actor: &actor, Reason: &reason},
+			Header:     &g.PauseCronProjectHeaders{IfMatch: etag},
+		})
+		return err
 	}); err != nil {
 		t.Fatalf("pausing Project %s: %v", p.Name, err)
 	}
@@ -451,24 +454,34 @@ func (d *Daemon) PauseProject(t *testing.T, p worker.Project, reason string) {
 func (d *Daemon) ResumeProject(t *testing.T, p worker.Project, discardMissed bool) {
 	t.Helper()
 	actor := "tester"
-	if _, err := d.Client.ResumeCronProjectWithResponse(context.Background(), &g.ResumeCronProjectRequestOptions{
-		PathParams: &g.ResumeCronProjectPath{ProjectID: p.ID},
-		Query:      &g.ResumeCronProjectQuery{DiscardMissed: &discardMissed},
-		Body:       &g.ResumeCronProjectBody{Actor: &actor},
-		Header:     &g.ResumeCronProjectHeaders{IfMatch: d.projectETag(t, p)},
+	if err := d.onRevision(t, p, func(etag *string) error {
+		_, err := d.Client.ResumeCronProjectWithResponse(context.Background(), &g.ResumeCronProjectRequestOptions{
+			PathParams: &g.ResumeCronProjectPath{ProjectID: p.ID},
+			Query:      &g.ResumeCronProjectQuery{DiscardMissed: &discardMissed},
+			Body:       &g.ResumeCronProjectBody{Actor: &actor},
+			Header:     &g.ResumeCronProjectHeaders{IfMatch: etag},
+		})
+		return err
 	}); err != nil {
 		t.Fatalf("resuming Project %s: %v", p.Name, err)
 	}
 }
 
-func (d *Daemon) projectETag(t *testing.T, p worker.Project) *string {
+// onRevision runs write with the Project's current revision as its If-Match. A running worker writes the Project too
+// (its lease), so a write that lost that race reads the revision again.
+func (d *Daemon) onRevision(t *testing.T, p worker.Project, write func(etag *string) error) error {
 	t.Helper()
-	fresh, err := d.Kata.Project(context.Background(), p.ID)
-	if err != nil {
-		t.Fatal(err)
+	for attempt := 1; ; attempt++ {
+		fresh, err := d.Kata.Project(context.Background(), p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		etag := `"rev-` + strconv.FormatInt(fresh.Revision, 10) + `"`
+		err = write(&etag)
+		if envelope, ok := errors.AsType[g.ErrorEnvelope](err); !ok || envelope.ErrorData.Code != "revision_conflict" || attempt == 10 {
+			return err
+		}
 	}
-	etag := `"rev-` + strconv.FormatInt(fresh.Revision, 10) + `"`
-	return &etag
 }
 
 // PauseJob turns a job off in kata, as `kata cron job pause` does.

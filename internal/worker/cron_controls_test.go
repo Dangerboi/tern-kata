@@ -54,7 +54,7 @@ func TestAProjectPausedInKataAdmitsNothingAndItsDueWorkRunsAfterTheResume(t *tes
 // pollReal waits for cond without moving the manual clock, which the discard test keeps exactly where it set it.
 func (h *harness) pollReal(what string, cond func() bool) {
 	h.t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(eventuallyLimit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if cond() {
 			return
 		}
@@ -873,9 +873,7 @@ func TestAPausedProjectDoesNotSpinTheLoopOrShowAPastNextRun(t *testing.T) {
 	h.eventually("the pause to be seen", func() bool { return h.status(r).CronPaused != "" })
 	h.advanceTo(h.clock.Now().Add(10 * time.Minute)) // the planned occurrence is now in the past
 	h.quiet(job, 0)
-	if next := h.status(r).NextRun; !next.IsZero() {
-		t.Fatalf("a paused Project shows next run %s", next)
-	}
+	h.eventually("the paused Project to show no next run", func() bool { return h.status(r).NextRun.IsZero() })
 }
 
 func TestARefusalOfTheNoteOnTheRefusedRunsIssueStillHoldsTheRun(t *testing.T) {

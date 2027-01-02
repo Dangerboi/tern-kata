@@ -74,7 +74,7 @@ func TestFollowEventsDoesNotCountAnEarlyHintsAnswerAsAnAcceptedStream(t *testing
 	case <-opened:
 	case err := <-ended:
 		t.Fatalf("the stream ended before its first event opened it: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(EventuallyLimit):
 		t.Fatal("opened never fired on the first event")
 	}
 	cancel()
@@ -83,7 +83,7 @@ func TestFollowEventsDoesNotCountAnEarlyHintsAnswerAsAnAcceptedStream(t *testing
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("the stream ended with %v, want the cancellation", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(EventuallyLimit):
 		t.Fatal("the stream did not end after the cancellation")
 	}
 }

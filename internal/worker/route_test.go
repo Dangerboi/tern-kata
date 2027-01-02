@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -58,11 +59,14 @@ func TestAFinishedRunIsNotReportedWhileTheRouteIsUnconfirmedAndIsOnceItIs(t *tes
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
 	var restore func()
 	var once sync.Once
+	var probed atomic.Int64 // the route checks made when the run finished
+	probed.Store(math.MaxInt64)
 	r := h.start(worker.Hooks{AfterSave: func(point string, _ *worker.Journal) error {
 		if point == "finished" {
 			once.Do(func() {
 				restore = h.withoutCron()
 				h.clock.Advance(10 * time.Second) // a passing check is reused for five seconds
+				probed.Store(int64(h.kata.Requests("cron/capabilities")))
 			})
 		}
 		return nil
@@ -72,8 +76,7 @@ func TestAFinishedRunIsNotReportedWhileTheRouteIsUnconfirmedAndIsOnceItIs(t *tes
 	if !resp.OK {
 		t.Fatal(resp.Error)
 	}
-	probed := h.kata.Requests("cron/capabilities")
-	h.eventually("the report to ask whether the route holds", func() bool { return h.kata.Requests("cron/capabilities") > probed })
+	h.eventually("the report to ask whether the route holds", func() bool { return int64(h.kata.Requests("cron/capabilities")) > probed.Load() })
 	if run, err := h.kata.Kata.ShowRun(context.Background(), h.proj.ID, resp.Run.RunUID); err != nil || run.Status != "running" {
 		t.Fatalf("kata holds the run as %q (%v) while the route is unconfirmed; the final observation must wait", run.Status, err)
 	}
@@ -243,7 +246,7 @@ func TestOnlyTwoProjectsStartAtATime(t *testing.T) {
 		}
 	})
 	r := h.start(worker.Hooks{})
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(eventuallyLimit)
 	for waiting.Load() < 2 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

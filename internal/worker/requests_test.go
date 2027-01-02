@@ -403,7 +403,7 @@ func TestARunRequestWaitingOnAnUnreadWorkflowIsNotRelistedBeforeTheNormalInterva
 // too small to carry a 5 second retry across a window it should not be in.
 func waitNudging(t *testing.T, h *harness, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(eventuallyLimit); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if cond() {
 			return
 		}
@@ -549,7 +549,7 @@ func advanceSteps(h *harness, step time.Duration, n int) {
 // waitReal polls cond in real time, without moving the manual clock.
 func waitReal(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(eventuallyLimit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if cond() {
 			return
 		}

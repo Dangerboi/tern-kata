@@ -110,7 +110,7 @@ func (h *harness) start(hooks worker.Hooks, mutate ...func(*worker.Options)) *ru
 	case err := <-r.done:
 		cancel()
 		h.t.Fatalf("worker ended at start: %v", err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(eventuallyLimit):
 		h.t.Fatal("worker never became ready")
 	}
 	h.t.Cleanup(r.stop)
@@ -121,14 +121,13 @@ func (r *running) stop() {
 	r.cancel()
 	select {
 	case <-r.ended:
-	case <-time.After(10 * time.Second):
+	case <-time.After(eventuallyLimit):
 		r.t.Error("the worker did not stop within 10s")
 	}
 }
 
-// eventuallyLimit is how long, in real time, `eventually` and `within` wait before they fail. Only a failing test waits it out, so it
-// is far above what any wait takes: the race detector on a busy machine has needed more than 15 s.
-const eventuallyLimit = time.Minute
+// eventuallyLimit is how long, in real time, a test waits for something to happen before it fails.
+const eventuallyLimit = worker.EventuallyLimit
 
 // eventually polls cond, advancing the manual clock a little each time so debounces and waits come due.
 func (h *harness) eventually(what string, cond func() bool) {

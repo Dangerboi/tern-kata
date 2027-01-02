@@ -208,7 +208,7 @@ func TestAnIdleStopDoesNotWaitForARunInAProjectKataCannotResolve(t *testing.T) {
 	}
 	select {
 	case <-r.ended:
-	case <-time.After(5 * time.Second):
+	case <-time.After(eventuallyLimit):
 		t.Fatal("the idle stop waits for a run whose Project kata cannot resolve")
 	}
 	heal()
