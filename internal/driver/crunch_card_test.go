@@ -143,6 +143,12 @@ func TestAPreviewIsBroughtIntoView(t *testing.T) {
 				t.Errorf("%s: %v names a node that is not drawn", name, op)
 			}
 		}
+		// A run that started meanwhile is what the card shows now.
+		running := out.State
+		running.Model.CrunchRuns = []model.CrunchRun{{IssueUID: "r", IssueRef: "work#r", ProjectID: ask.ProjectID, State: model.CrunchRunning}}
+		if ops := step(t, running, tc.answer).Ops; slices.ContainsFunc(ops, func(op tern.Op) bool { return op[0] == "reveal" }) {
+			t.Errorf("%s: a run's card was scrolled: %v", name, ops)
+		}
 		// The card may be closed before Tern gets to the reveal.
 		if gone := step(t, got.State, &tern.ErrorEvent{Msg: "unknown id layer.crunch.list"}); gone.Err != nil {
 			t.Errorf("%s: %v", name, gone.Err)

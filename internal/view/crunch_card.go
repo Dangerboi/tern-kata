@@ -163,9 +163,10 @@ func crunchPreview(m model.Model) []tern.Element {
 	return lines
 }
 
-// CrunchPreviewID is the first line of the preview the Crunch card shows, "" for none.
+// CrunchPreviewID is the first line of the preview the Crunch card shows, "" for none: a run that started meanwhile has taken the
+// options' place, and the preview's with them.
 func CrunchPreviewID(m model.Model) string {
-	if m.TopCard() != model.CardCrunch || m.Crunch.Preview == nil {
+	if !m.Crunch.Open || m.CrunchCardMode() != model.ModeCrunch || m.Crunch.Preview == nil {
 		return ""
 	}
 	lines := crunchPreview(m)
