@@ -285,7 +285,7 @@ func TestCrunchFinishHandsOverWorkTheRunMayNotClose(t *testing.T) {
 	uid, ref, entry := f.started("One", model.CrunchRunCloses)
 	sha := f.work(entry, "one.txt")
 	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
-	if got := f.entry(uid); got.Stage != model.CrunchHanded || !got.Finished || got.Commit != sha {
+	if got := f.entry(uid); got.Stage != model.CrunchHanded || !got.Finished || got.Commit != sha || !strings.Contains(got.Reason, entry.Worktree) {
 		t.Fatalf("entry %+v", got)
 	}
 	state := f.state(uid)

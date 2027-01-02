@@ -2,6 +2,7 @@ package model
 
 import (
 	"cmp"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -51,6 +52,49 @@ func PlanCrunch(run CrunchRun, issues []CrunchCandidate) CrunchPlan {
 func (p CrunchPlan) NoWork() bool {
 	return len(p.Working) == 0 && len(p.Merging) == 0 && len(p.Prepare) == 0 && len(p.Check) == 0 && len(p.Start) == 0 && len(p.Ask) == 0 && len(p.Close) == 0
 }
+
+// Refused says that a start with this plan is refused: it would find no work, or only what an earlier run left to close while the
+// label it asks for is on no Issue.
+func (p CrunchPlan) Refused() bool { return p.Unlabelled || p.NoWork() }
+
+// Nothing says why a run with flags finds nothing to work on, as a clause; it is for a plan that is Refused.
+func (p CrunchPlan) Nothing(flags CrunchFlags) string {
+	if p.Unlabelled {
+		return fmt.Sprintf("no open Issue has the label %q", oneLine(flags.Label))
+	}
+	why := "no Issue"
+	if flags.Label != "" {
+		why += fmt.Sprintf(" with the label %q", oneLine(flags.Label))
+	}
+	if !flags.All {
+		floor := CrunchDefaultFloor
+		if flags.Priority != nil {
+			floor = *flags.Priority
+		}
+		why += fmt.Sprintf(" at P%d or above", floor)
+	}
+	why += " is ready"
+	// What waits names its own reason; what is left out may be a blocker that was not asked for.
+	if held := slices.Concat(p.Waiting, p.LeftOut); len(held) > 0 {
+		why += " (" + oneLine(held[0].Ref+": "+held[0].Why)
+		if more := len(held) - 1; more > 0 {
+			why += fmt.Sprintf(", and %d more", more)
+		}
+		why += ")"
+	}
+	if p.BelowFloor > 0 {
+		why += fmt.Sprintf("; left out for a lower priority or none: %d", p.BelowFloor)
+	}
+	return why
+}
+
+// CrunchNoWorkError refuses a start that would end at once. Unlabelled says that the label is why.
+type CrunchNoWorkError struct {
+	Why        string
+	Unlabelled bool
+}
+
+func (e *CrunchNoWorkError) Error() string { return e.Why }
 
 // Key changes only when what the lead can do changes, so that it is nudged once per change.
 func (p CrunchPlan) Key() string {
@@ -477,7 +521,11 @@ func (p *crunchPlanner) holdQuestions() {
 
 // listLeft fills what the run leaves out for good and what it only has to close.
 func (p *crunchPlanner) listLeft(plan *CrunchPlan) {
+	plan.Unlabelled = p.run.Flags.Label != ""
 	for i, c := range p.issues {
+		if p.labelled(i) {
+			plan.Unlabelled = false
+		}
 		switch {
 		case p.standing[i] == crunchMerged:
 			plan.Close = append(plan.Close, c)

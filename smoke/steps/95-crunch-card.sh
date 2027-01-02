@@ -55,6 +55,16 @@ for cr_field in label limit parallel; do
   expect_tree "$(cr_at "$cr_field").empty" '.ok and .count == 1'
 done
 
+# A label no Issue has starts nothing: the card opens again and says why.
+ctl type '"crunch-trail"'
+ctl click "$(cr_button Background)"
+expect_tree "[data-id\$='.notice']" "$(cr_says 'no open Issue has the label')"
+expect_tree "$cr_card" '.ok and .count > 0'
+[[ ! -e $cr_record ]] || die "a start with nothing to work on left a run record: $(<"$cr_record")"
+ctl key Escape
+expect_tree "$cr_card" '.ok and .count == 0'
+ctl key Z
+
 # P2 leaves the P3 Issue below the floor, which the preview says; it starts nothing.
 ctl click "[data-id='layer.crunch.priority.control'] > :nth-child(3)"
 expect_tree "$cr_chosen" "$(cr_says P2)"

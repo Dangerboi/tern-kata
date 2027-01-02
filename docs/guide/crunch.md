@@ -40,7 +40,7 @@ The programs run with your own settings. tern-kata adds no permission or sandbox
 
 ## Start a run
 
-**In the Pane:** press `Shift+Z` on the Issues Page while it shows a Project, or click **Crunch** above the list (hidden in a narrow Pane), or choose **Crunch** in the Menu. The card holds the options. **Preview** (`Ctrl+R`) shows what a run would work on, and **Split** (`Ctrl+S`), **Tab** (`Ctrl+T`) or **Background** (`Ctrl+G`) starts it with the lead in that place.
+**In the Pane:** press `Shift+Z` on the Issues Page while it shows a Project, or click **Crunch** above the list (hidden in a narrow Pane), or choose **Crunch** in the Menu. The card holds the options. **Preview** (`Ctrl+R`) shows what a run would work on, and **Split** (`Ctrl+S`), **Tab** (`Ctrl+T`) or **Background** (`Ctrl+G`) starts it with the lead in that place. A start that would find nothing to work on makes no run: the card opens again and says why, such as a label no open Issue has.
 
 **From a shell**, in a folder bound to the Project:
 
@@ -49,6 +49,8 @@ tern-kata crunch --dry-run                      # what a run would do; starts no
 tern-kata crunch                                # start, with the lead in a new tab
 tern-kata crunch --label bug --priority P2 --limit 5 --parallel 2
 ```
+
+A start that would find nothing to work on fails with the reason, and `--dry-run` gives the same one.
 
 | Option | On the card | Does |
 |---|---|---|
@@ -297,6 +299,8 @@ The run checks every Issue it holds or has prepared that is closed as done. A cl
 A closed Issue waits for the lead to accept it: the lead reads the report and runs `finish`, or reopens the Issue and starts it again. An Issue you closed, or one the lead closed while preparing it, needs no accepting, and neither does one closed because its pull request is merged: the lead ran `finish` before it opened it. A running run ends when the lead runs `next` with everything done and accepted; the run sends it a message when that is so. A run whose lead does not answer is [paused](#when-a-run-pauses-by-itself), never ended. A stopped run ends once nothing is being worked and every close is accepted, or when its lead is gone, or does not answer while nothing is being worked; the summary then lists the closes nobody accepted. A stopped run also waits until the lead has been told to stop the subagent of an Issue that was closed or taken over under it. While closes wait to be accepted, the card, `crunch status` and the run's Issue name them.
 
 The run writes a summary as a comment on its own Issue, titled "Crunch run", and closes that Issue. The summary lists what was closed, handed over, needs you, is blocked and by what, was skipped and was left out, and the questions that got no answer. After a stop it also lists what was not started. Every Issue the run took is linked to it as related.
+
+For an Issue handed to you as finished, the summary and the message on the Issue name the branch and the folder it was made in. The branch of a git worktree is in your repository already. An ovnfs checkout has a repository of its own: `git fetch <folder> <branch>:<branch>`, run in your repository, brings the branch over. Take another name after the colon when you have that branch already.
 
 These stay after the run:
 

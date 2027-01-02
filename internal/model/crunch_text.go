@@ -120,6 +120,16 @@ func CrunchFlagsText(flags CrunchFlags) string {
 	return "A Crunch run over this Project.\n\n" + strings.Join(lines, "\n")
 }
 
+// crunchBranch names the finished branch of t and the folder it was made in: an ovnfs checkout has a repository of its own, so the
+// branch may be in that folder alone.
+func crunchBranch(t CrunchIssue) string {
+	text := " (branch " + oneLine(t.Branch)
+	if t.Worktree != "" {
+		text += " in " + oneLine(t.Worktree)
+	}
+	return text + ")"
+}
+
 // CrunchSummary is what the run did, for its Issue when it ends.
 func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 	var closed, parked, handed, needs, skipped, blocked, left, unaccepted []string
@@ -146,7 +156,7 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		case CrunchHanded:
 			if t.Finished {
 				if t.Branch != "" {
-					line += " (branch " + oneLine(t.Branch) + ")"
+					line += crunchBranch(t)
 				}
 				handed = append(handed, line)
 			} else {

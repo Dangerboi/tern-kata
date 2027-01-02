@@ -576,6 +576,8 @@ type CrunchPlan struct {
 	LeftOut []CrunchLeft      `json:"left_out,omitempty"`
 	// BelowFloor counts the Issues only the priority floor leaves out.
 	BelowFloor int `json:"below_floor,omitempty"`
+	// Unlabelled says that the run asks for a label no open Issue has.
+	Unlabelled bool `json:"-"`
 	// Mend are Issues whose pull request is behind its base or has a failing check, Stuck those whose agent shows no progress.
 	Mend  []CrunchLeft `json:"mend,omitempty"`
 	Stuck []CrunchLeft `json:"stuck,omitempty"`
