@@ -1567,7 +1567,7 @@ func (c *crunchCall) pass(r *model.CrunchRun, uid string) error {
 }
 
 func crunchOwnedByUs(ref, actor string) error {
-	return fmt.Errorf("%s is owned by %s already, which is the run's own actor. If your todo list claimed it, drop that claim with `kata unassign %s --expect-owner %s` and start again", ref, actor, ref, quoteArg(actor))
+	return fmt.Errorf("%s is owned by %s already, which is the run's own actor. If your todo list claimed it, drop that claim with `kata unassign %s --expect-owner %s` and start again", ref, actor, ref, QuoteArg(actor))
 }
 
 func crunchPassedText(ref, owner string) string {

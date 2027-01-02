@@ -256,6 +256,9 @@ func (c AgentConfig) For(project string) AgentSettings {
 	return s
 }
 
+// ErrNoAgentDir says that nothing names a folder for the Project.
+var ErrNoAgentDir = errors.New("no checkout is known")
+
 // AgentDir is the directory an agent starts in, first match winning: the Binding's workspace (binding, non-empty only when the
 // Issue's Project is the Binding), agent.toml's checkout for the Project (settings), the first checkout worker.toml lists for
 // the Project at workerConfigPath. None is ErrNoAgentDir. A worker.toml that is missing or does not load has no checkouts.
@@ -273,5 +276,5 @@ func AgentDir(binding, project string, settings AgentSettings, workerConfigPath 
 			}
 		}
 	}
-	return "", fmt.Errorf("no checkout is known for Project %q; add [projects.%s] checkout to %s", project, project, AgentConfigFile)
+	return "", fmt.Errorf("%w for Project %q; add [projects.%s] checkout to %s", ErrNoAgentDir, project, project, AgentConfigFile)
 }

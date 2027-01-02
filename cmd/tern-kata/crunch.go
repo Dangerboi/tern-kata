@@ -9,17 +9,20 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
+	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-const crunchUsage = "usage: tern-kata crunch [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify] [--pr] [--merge] [--full-agents] [--split|--tab|--background] [--dry-run] | tern-kata crunch pause|stop | tern-kata crunch status [--json]"
+const crunchUsage = "usage: tern-kata crunch [--project <name>] [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify] [--pr] [--merge] [--full-agents] [--split|--tab|--background] [--dry-run] | tern-kata crunch pause|stop [--project <name>] | tern-kata crunch status [--project <name>] [--json]"
 
 var crunchWords = []string{"pause", "stop", "status"}
 
 // crunchFlags is the flag table of a `crunch` that starts a run: its parser and both completions read it. A tab is the default
 // place, unlike `start`, since the lead is someone to talk to.
 var crunchFlags = []tableFlag{
+	{"project", true, "the Project to work through, from any folder (default: this folder's)", func(p *LaunchPlan, v string) { p.Crunch.Project = v }},
 	{"label", true, "only Issues with this label, and what blocks them", func(p *LaunchPlan, v string) { p.Crunch.Label = v }},
 	{"priority", true, "the lowest priority to take, P0 to P4", func(p *LaunchPlan, v string) { p.Crunch.Priority = v }},
 	{"all", false, "take every ready Issue, whatever its priority", func(p *LaunchPlan, _ string) { p.Crunch.All = true }},
@@ -38,10 +41,25 @@ var crunchFlags = []tableFlag{
 // crunchArgs is a `crunch` command line: the word ("" starts or resumes a run), the flags as given and, once planned, as read.
 type crunchArgs struct {
 	Word                             string
+	Project                          string
 	Label, Priority, Limit, Parallel string
 	All, Verify, DryRun              bool
 	PR, Merge, FullAgents            bool
 	Flags                            model.CrunchFlags
+}
+
+// again is the command line that does word ("" starts or resumes) to the same Project from the same folder, as the texts name it.
+func (c crunchArgs) again(word string) string {
+	line := strings.TrimSpace("tern-kata crunch " + word)
+	if name := c.Project; name != "" {
+		if strings.ContainsFunc(name, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_./", r)
+		}) {
+			name = data.QuoteArg(name)
+		}
+		line += " --project " + name
+	}
+	return "`" + line + "`"
 }
 
 // planCrunch parses `tern-kata crunch`, its words and flags in any order. Every refusal shows the usage.
@@ -77,10 +95,12 @@ func planCrunch(args []string, lookup func(string) (string, bool)) (LaunchPlan, 
 		c.Word = operands[0]
 	}
 	switch {
-	case c.Word == "status" && slices.ContainsFunc(given, func(f string) bool { return f != "--json" }):
-		return refuse("status takes --json only")
-	case (c.Word == "pause" || c.Word == "stop") && len(given) > 0:
-		return refuse("%s takes no flags", c.Word)
+	case c.Word == "status" && slices.ContainsFunc(given, func(f string) bool { return f != "--json" && f != "--project" }):
+		return refuse("status takes --project and --json only")
+	case (c.Word == "pause" || c.Word == "stop") && slices.ContainsFunc(given, func(f string) bool { return f != "--project" }):
+		return refuse("%s takes --project only", c.Word)
+	case slices.Contains(given, "--project") && strings.TrimSpace(c.Project) == "":
+		return refuse("--project takes a Project's name")
 	case c.Word != "status" && plan.JSON:
 		return refuse("--json applies to `tern-kata crunch status` only")
 	case c.All && c.Priority != "":
@@ -138,7 +158,7 @@ func crunchProject(workspace string, send func(model.Cmd) model.Msg) (model.Proj
 		return model.Project{}, err
 	}
 	if bound == "" {
-		return model.Project{}, errors.New("tern-kata crunch works in a folder bound to a kata Project (a .kata.toml here or above); this one is not")
+		return model.Project{}, errors.New("tern-kata crunch works in a folder bound to a kata Project (a .kata.toml here or above); this one is not. Name one with --project <name>")
 	}
 	switch msg := send(model.LoadProject{Workspace: workspace}).(type) {
 	case model.ProjectLoaded:
@@ -166,17 +186,17 @@ func runCrunch(plan LaunchPlan, workspace string, status crunchStatusRead, send 
 	}
 	switch c.Word {
 	case "status":
-		return printCrunchStatus(plan.JSON, project.Name, run, found, now, err, out)
+		return printCrunchStatus(c, plan.JSON, project.Name, run, found, now, err, out)
 	case "pause", "stop":
 		if !found {
 			return subcommandError{fmt.Errorf("there is no Crunch run in %s", project.Name)}
 		}
-		return setCrunchState(c.Word == "stop", run, workspace, send, out)
+		return setCrunchState(c, run, workspace, send, out)
 	}
 	if found {
 		// A run keeps the flags it was started with, so only a placement may stand beside resuming it.
 		flagged := c.Label != "" || c.Priority != "" || c.All || c.Limit != "" || c.Parallel != "" || c.Verify || c.PR || c.Merge || c.FullAgents
-		const restart = "; `tern-kata crunch stop` ends it, then start again with the flags you want"
+		restart := "; " + c.again("stop") + " ends it, then start again with the flags you want"
 		switch {
 		case run.State == model.CrunchStopping:
 			return subcommandError{fmt.Errorf("Crunch in %s is stopping, on %s: it ends once the Issues being worked are finished", project.Name, run.IssueRef)}
@@ -190,7 +210,7 @@ func runCrunch(plan LaunchPlan, workspace string, status crunchStatusRead, send 
 			if flagged {
 				return subcommandError{errors.New(running + restart)}
 			}
-			_, err := fmt.Fprintf(out, "%s.\nFollow it with `tern-kata crunch status`; stop it with `tern-kata crunch stop`.\n", running)
+			_, err := fmt.Fprintf(out, "%s.\nFollow it with %s; stop it with %s.\n", running, c.again("status"), c.again("stop"))
 			return err
 		}
 	}
@@ -244,7 +264,7 @@ func startCrunch(plan LaunchPlan, project model.Project, resume bool, workspace 
 	}
 	b.WriteString(".\n")
 	b.WriteString(crunchFinishedWork(started.Run))
-	b.WriteString("Follow it with `tern-kata crunch status`; `tern-kata crunch pause` or `tern-kata crunch stop` holds or ends it.\n")
+	fmt.Fprintf(&b, "Follow it with %s; %s or %s holds or ends it.\n", plan.Crunch.again("status"), plan.Crunch.again("pause"), plan.Crunch.again("stop"))
 	if started.Note != "" {
 		fmt.Fprintf(&b, "Note: %s\n", model.NoteSentence(started.Note))
 	}
@@ -252,8 +272,8 @@ func startCrunch(plan LaunchPlan, project model.Project, resume bool, workspace 
 	return err
 }
 
-func setCrunchState(stop bool, run model.CrunchRun, workspace string, send func(model.Cmd) model.Msg, out io.Writer) error {
-	verb := "pause"
+func setCrunchState(c crunchArgs, run model.CrunchRun, workspace string, send func(model.Cmd) model.Msg, out io.Writer) error {
+	verb, stop := "pause", c.Word == "stop"
 	if stop {
 		verb = "stop"
 	}
@@ -267,7 +287,7 @@ func setCrunchState(stop bool, run model.CrunchRun, workspace string, send func(
 	var line string
 	switch {
 	case !stop:
-		line = fmt.Sprintf("Paused Crunch on %s: it starts nothing more, and agents at work finish. `tern-kata crunch` resumes it.", run.IssueRef)
+		line = fmt.Sprintf("Paused Crunch on %s: it starts nothing more, and agents at work finish. %s resumes it.", run.IssueRef, c.again(""))
 	case set.Ended:
 		line = fmt.Sprintf("Stopped Crunch on %s; it has ended.", run.IssueRef)
 		if set.Summary != "" {
@@ -336,7 +356,7 @@ var crunchPauseWords = map[model.CrunchPause]string{
 // crunchLine is text from an Issue or an agent on one line, so it cannot pass for a line of the command's own.
 func crunchLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
-func printCrunchStatus(asJSON bool, project string, run model.CrunchRun, found bool, plan model.CrunchPlan, planErr error, out io.Writer) error {
+func printCrunchStatus(c crunchArgs, asJSON bool, project string, run model.CrunchRun, found bool, plan model.CrunchPlan, planErr error, out io.Writer) error {
 	var failed error
 	if planErr != nil {
 		failed = subcommandError{errors.New(model.Cannot("read", "the Issues of "+project, planErr))}
@@ -352,7 +372,7 @@ func printCrunchStatus(asJSON bool, project string, run model.CrunchRun, found b
 		return writeCrunchJSON(out, shown, plan)
 	}
 	if !found {
-		_, err := fmt.Fprintf(out, "No Crunch run in %s. `tern-kata crunch --dry-run` shows what one would do.\n", project)
+		_, err := fmt.Fprintf(out, "No Crunch run in %s. %s shows what one would do.\n", project, c.again("--dry-run"))
 		return err
 	}
 	var b strings.Builder
@@ -362,7 +382,7 @@ func printCrunchStatus(asJSON bool, project string, run model.CrunchRun, found b
 		if note := strings.TrimSuffix(crunchLine(run.PauseNote), "."); note != "" {
 			fmt.Fprintf(&b, " (%s)", note)
 		}
-		b.WriteString(". `tern-kata crunch` resumes it")
+		b.WriteString(". " + c.again("") + " resumes it")
 		if run.Pause == model.CrunchPauseLeadSilent {
 			b.WriteString(", and so does the lead's next command")
 		}

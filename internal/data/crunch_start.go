@@ -231,9 +231,56 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 	return out
 }
 
+// CrunchFolder is the folder a Crunch command for the Project named project works from, whatever folder it was run in: that folder,
+// when it is the Project's, else the one a run of the Project works in, else the checkout agent.toml or worker.toml names, else the
+// one tern-kata knows from its use (folders.json). It is always bound to the Project, so the daemon found from it is the Project's too.
+func (g *Gateway) CrunchFolder(workspace, project string) (string, error) {
+	if bound, _, err := ResolveBinding(workspace); err == nil && bound == project {
+		return workspace, nil
+	}
+	path, err := g.crunchRunsPath()
+	if err != nil {
+		return "", err
+	}
+	runs, err := ReadCrunchRuns(path)
+	if err != nil {
+		return "", err
+	}
+	for _, run := range runs {
+		if run.Project == project && boundTo(run.Checkout, project) {
+			return run.Checkout, nil
+		}
+	}
+	site, err := g.crunchCheckout("", project)
+	if err != nil {
+		return "", err
+	}
+	if !boundTo(site.dir, project) {
+		return "", fmt.Errorf("the folder known for Project %q, %s, is not bound to it; run `kata init --project %s` there, or correct its checkout in %s", project, site.dir, project, AgentConfigFile)
+	}
+	return site.dir, nil
+}
+
+// crunchCheckout is issueCheckout, with the folder tern-kata knows from its use when nothing else names one.
+func (g *Gateway) crunchCheckout(workspace, project string) (issueSite, error) {
+	site, err := g.issueCheckout(workspace, project)
+	if !errors.Is(err, ErrNoAgentDir) {
+		return site, err
+	}
+	state, stateErr := g.stateDir()
+	if stateErr != nil {
+		return site, err
+	}
+	if dir := knownFolder(state, project); dir != "" {
+		site.dir = dir
+		return site, nil
+	}
+	return site, fmt.Errorf("%w, or open tern-kata once in its folder", err)
+}
+
 func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, daemonUID, daemonName, leadActor string) model.CrunchStarted {
 	failed := func(err error) model.CrunchStarted { return model.CrunchStarted{Err: err} }
-	site, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
+	site, err := g.crunchCheckout(cmd.Workspace, cmd.ProjectName)
 	if err != nil {
 		return failed(err)
 	}
@@ -290,6 +337,8 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 		}
 		return begun(errors.Join(err, g.closeUnusedCrunchIssue(ctx, run)))
 	}
+	// Only a hint for later commands: a run does not fail over it.
+	_ = RememberFolder(ctx, filepath.Dir(path), site.dir)
 	saved, entry, note, err := g.startCrunchLead(ctx, cmd, path, run)
 	if err != nil {
 		closeErr := g.closeUnusedCrunchIssue(ctx, run)
@@ -591,7 +640,7 @@ func (g *Gateway) previewCrunch(ctx context.Context, cmd model.PreviewCrunch) mo
 		out.Err = err
 		return out
 	}
-	if site, err := g.issueCheckout(cmd.Workspace, run.Project); err == nil {
+	if site, err := g.crunchCheckout(cmd.Workspace, run.Project); err == nil {
 		run.Checkout = site.dir
 	}
 	// A start with --pr is refused without GitHub, so its preview is too.

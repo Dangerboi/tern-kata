@@ -421,8 +421,8 @@ func TestEveryPathAndBranchThePromptPutsInACommandIsQuotedForBash(t *testing.T) 
 		"$HOME and `x`": "'$HOME and `x`'",
 		`\\srv\share`:   `'\\srv\share'`,
 	} {
-		if got := quoteArg(arg); got != want {
-			t.Errorf("quoteArg(%q) = %s, want %s", arg, got, want)
+		if got := QuoteArg(arg); got != want {
+			t.Errorf("QuoteArg(%q) = %s, want %s", arg, got, want)
 		}
 	}
 }

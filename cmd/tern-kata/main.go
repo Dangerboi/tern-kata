@@ -24,6 +24,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/resume"
+	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/stencil-hq/tern/sdk/go/tern"
 	"go.kenn.io/kit/consolewindow"
 	xterm "golang.org/x/term"
@@ -302,6 +303,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
 	// else on its default Page, and the daemon route as --env options, since Tern runs it without the user's shell.
 	reportResume(reporter, resumeProgram(), os.Args[1:], workspace, os.LookupEnv, filepath.Abs, data.KataHome)
+	go rememberFolder(ctx, workspace)
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}
@@ -309,6 +311,13 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		userQuit = true
 		reporter.Clear()
 	})
+}
+
+// rememberFolder notes the folder's Project for a command that names it from elsewhere. It is a hint, so a failure is not worth a word.
+func rememberFolder(ctx context.Context, workspace string) {
+	if dirs, err := worker.DefaultDirs(); err == nil && dirs.State != "" {
+		_ = data.RememberFolder(ctx, dirs.State, workspace)
+	}
 }
 
 // fallBack hands the Pane to `kata tui`: in a Tern pane (TERM_PROGRAM=tern, which Tern sets for every pane's program) it titles the
