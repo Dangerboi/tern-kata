@@ -796,11 +796,11 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 so a Pane shows the result before it closes.
                                 Exit 0 when the binary is at the latest version, else 1
   agents [--issue <ref>]        list the agents that have not exited: Issue, agent name, host
-                                (- for this machine), daemon (- when not known), state (from
-                                the Pane's latest relay, and from Tern for a pi, Claude Code
-                                or Codex agent; - for an agent on another host), Agent address
-                                (- when no message reaches it) and branch (- in the shared
-                                checkout). Agents other machines' Panes started are
+                                (- for this machine), daemon, state (from the Pane's latest
+                                relay, and from Tern for a pi, Claude Code or Codex agent),
+                                Agent address (- when no message reaches it) and branch (- in
+                                the shared checkout). Daemon and state are - for an agent on
+                                another host, and when not known. Agents other machines' Panes started are
                                 listed from their Agent records: on --issue's Issue, else on
                                 the open Issues of KATA_REF's Project or the workspace's bound
                                 Project; --issue cuts the list to one Issue
