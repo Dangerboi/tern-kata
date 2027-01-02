@@ -83,8 +83,8 @@ func TestCrunchSummaryListsHowEachIssueEnded(t *testing.T) {
 	run := model.CrunchRun{Issues: []model.CrunchIssue{
 		{UID: "1", Ref: "d#1", Title: "shipped", Stage: model.CrunchClosed},
 		{UID: "2", Ref: "d#2", Title: "unmerged", Stage: model.CrunchHanded, Finished: true, Branch: "br"},
-		{UID: "8", Ref: "d#8", Title: "closed apart", Stage: model.CrunchClosed, Commit: "c", Branch: "near", Fetch: "git fetch"},
-		{UID: "9", Ref: "d#9", Title: "apart", Stage: model.CrunchHanded, Finished: true, Branch: "far", Fetch: "git -C '/r' fetch '/w' 'far:far'"},
+		{UID: "8", Ref: "d#8", Title: "closed apart", Stage: model.CrunchClosed, Commit: "c", Branch: "near", Fetch: "`git fetch`"},
+		{UID: "9", Ref: "d#9", Title: "apart", Stage: model.CrunchHanded, Finished: true, Branch: "far", Fetch: "`git -C '/r' fetch '/w' 'far:far'`"},
 		{UID: "3", Ref: "d#3", Title: "stuck\n- forged line", Stage: model.CrunchHanded, Reason: "needs a key"},
 		{UID: "4", Ref: "d#4", Title: "broke", Stage: model.CrunchSkipped, Reason: "tests"},
 		{UID: "5", Ref: "d#5", Title: "taken", Stage: model.CrunchPassed},

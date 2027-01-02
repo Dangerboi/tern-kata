@@ -311,7 +311,7 @@ func previewCrunch(flags model.CrunchFlags, project model.Project, workspace str
 		// The reason counts these.
 		plan.BelowFloor = 0
 	}
-	if !plan.Refused() || len(plan.Waiting)+len(plan.LeftOut)+len(plan.Close) > 0 {
+	if !plan.Refused() || !plan.Unlabelled && len(plan.Waiting)+len(plan.LeftOut) > 0 {
 		writeCrunchPlan(&b, plan, nil)
 	}
 	_, err := io.WriteString(out, b.String())

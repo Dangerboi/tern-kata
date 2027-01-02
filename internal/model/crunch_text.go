@@ -125,7 +125,7 @@ func crunchApart(t CrunchIssue) string {
 	if t.Fetch == "" {
 		return ""
 	}
-	return ", not in your repository yet: `" + t.Fetch + "`"
+	return ", not in your repository yet: " + t.Fetch
 }
 
 // CrunchSummary is what the run did, for its Issue when it ends.

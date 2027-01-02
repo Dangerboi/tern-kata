@@ -226,6 +226,8 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 	default:
 		out = g.newCrunch(ctx, cmd, path, daemonUID, daemonName, g.crunchLeadActor(ctx, cmd, cfg.For(cmd.ProjectName)))
 	}
+	// A Pane that changed its daemon since tells this answer from the one it waits for now.
+	out.Run.DaemonUID = cmp.Or(out.Run.DaemonUID, daemonUID)
 	runs, err = ReadCrunchRuns(path)
 	out.Runs, out.Err = runs, cmp.Or(out.Err, err)
 	return out
@@ -257,9 +259,7 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 				return model.CrunchStarted{Existing: &other}
 			}
 		}
-		// The daemon tells this answer from that of a start on another one.
-		return model.CrunchStarted{Run: model.CrunchRun{DaemonUID: daemonUID},
-			Err: &model.CrunchNoWorkError{Why: plan.Nothing(cmd.Flags), Unlabelled: plan.Unlabelled}}
+		return failed(&model.CrunchNoWorkError{Why: plan.Nothing(cmd.Flags), Unlabelled: plan.Unlabelled})
 	}
 	// Read before the lead starts, so that nothing it does counts as having been there.
 	before, changesErr := crunchChanges(ctx, site.dir)

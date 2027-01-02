@@ -906,9 +906,12 @@ func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.Cru
 	plan := model.PlanCrunch(run, issues)
 	run.Issues = append(run.Issues, closedUnstarted...)
 	// Looked up now: the person may have fetched a branch since it was finished.
+	// Git that hangs must not hold the end for long; a branch it did not answer for goes without its command.
+	look, cancel := context.WithTimeout(ctx, crunchGitTimeout)
+	defer cancel()
 	for i, t := range run.Issues {
 		if t.Commit != "" && (t.Stage == model.CrunchClosed || t.Stage == model.CrunchHanded && t.Finished) {
-			run.Issues[i].Fetch = crunchFetch(ctx, t, t.Commit)
+			run.Issues[i].Fetch = crunchFetch(look, t, t.Commit)
 		}
 	}
 	summary := model.CrunchSummary(run, plan)
@@ -976,7 +979,7 @@ func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun, age
 		state.claimMarks(shown.Issue.Metadata)
 		reason := "It was reopened after the run closed it."
 		if t.Branch != "" {
-			reason = fmt.Sprintf("It was reopened after the run closed it; its work is on the branch %s.", t.Branch)
+			reason = fmt.Sprintf("It was reopened after the run closed it; its work is on the branch %s.", t.Branch) + crunchOnlyIn(ctx, *t, t.Commit)
 		}
 		reason += agentLeft(*t)
 		// The run let its claim go with the close, so one under no name is the person's.

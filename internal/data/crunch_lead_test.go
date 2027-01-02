@@ -317,13 +317,13 @@ func TestCrunchSaysHowToGetABranchTheCheckoutDoesNotHave(t *testing.T) {
 	if got := f.entry(uid); command == "" || got.Stage != model.CrunchHanded || !strings.Contains(got.Reason, command) || !strings.Contains(got.Reason, apart) {
 		t.Fatalf("command %q, entry %+v", command, got)
 	}
-	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "not in your repository yet: `"+command+"`") {
+	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "not in your repository yet: "+command) {
 		t.Errorf("the summary does not give the command:\n%s", text)
 	}
 
 	fetched := func(command, sha, branch string) {
 		t.Helper()
-		if out, err := exec.Command(bash, "-c", command).CombinedOutput(); err != nil {
+		if out, err := exec.Command(bash, "-c", strings.Trim(command, "`")).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", command, err, out)
 		}
 		if head := gitOutput(t, f.repo, "rev-parse", "refs/heads/"+branch); head != sha {
@@ -338,9 +338,21 @@ func TestCrunchSaysHowToGetABranchTheCheckoutDoesNotHave(t *testing.T) {
 	git(t, f.repo, "checkout", "-q", entry.Branch)
 	git(t, apart, "commit", "-q", "--amend", "-m", "anew")
 	anew := gitOutput(t, apart, "rev-parse", "HEAD")
+	// Written anew once more after it was finished: the command still brings the finished commit.
+	git(t, apart, "commit", "-q", "--amend", "-m", "once more")
 	fetched(crunchFetch(f.ctx, entry, anew), anew, entry.Branch+"-"+anew[:7])
 	if head := gitOutput(t, f.repo, "rev-parse", entry.Branch); head != sha {
 		t.Errorf("the person's branch moved to %s", head)
+	}
+
+	// Merged, with its own branch deleted, it is there all the same.
+	git(t, f.repo, "checkout", "-q", "-b", "trunk")
+	git(t, f.repo, "merge", "-q", "-s", "ours", "-m", "merge", entry.Branch+"-"+anew[:7])
+	git(t, f.repo, "branch", "-D", entry.Branch, entry.Branch+"-"+anew[:7])
+	for _, merged := range []string{sha, anew} {
+		if again := crunchFetch(f.ctx, entry, merged); again != "" {
+			t.Errorf("merged, still %q", again)
+		}
 	}
 
 	if err := os.RemoveAll(apart); err != nil {

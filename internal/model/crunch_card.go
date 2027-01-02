@@ -515,8 +515,8 @@ func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 	case msg.Err != nil:
 		text := Cannot(sent.verb, sent.thing, msg.Err)
 		if none, ok := errors.AsType[*CrunchNoWorkError](msg.Err); ok {
-			// Only where it was sent from: the person may have gone on to something else.
-			if project, on := m.crunchProject(); on && project.ID == sent.card.ProjectID && m.Page == PageIssues && m.CurrentMode() == sent.under {
+			// Only over the Issues Page as it was: the person may have gone on to something else.
+			if project, on := m.crunchProject(); on && project.ID == sent.card.ProjectID && m.Page == PageIssues && slices.Contains([]Mode{ModeList, ModeDetail, sent.under}, m.CurrentMode()) {
 				m.Crunch = sent.card
 				m.Crunch.BadField, m.Crunch.Err = "", errors.New(text)
 				if none.Unlabelled {

@@ -445,6 +445,8 @@ func startsWithNothing(t *testing.T, focus model.Column) {
 	m, _ = press(m, "ctrl+r")
 	m, _ = press(m, "ctrl+t")
 	none := model.CrunchStarted{Err: &model.CrunchNoWorkError{Why: `no open Issue has the label "crunch-trail"`, Unlabelled: true}}
+	// Looking at the other column meanwhile is not going on to something else.
+	m.Focus = model.ColumnList + model.ColumnDetail - focus
 	again, _ := model.Update(m, none)
 	form := again.Crunch
 	if again.CurrentMode() != model.ModeCrunch || form.Values.Label != "crunch-trail" || !form.Values.Verify || form.Field != model.CrunchCardLabel || form.BadField != model.CrunchCardLabel {
