@@ -512,10 +512,11 @@ func TestAReplacedServeWithAClosedStdoutRemovesItsEndpoint(t *testing.T) {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
+		// Exits here, as the test's own result line would go to the closed stdout.
 		if err := runServe(ctx, []string{"--endpoint-file", file}, os.Stdout); err != nil {
-			t.Error(err)
+			os.Exit(3)
 		}
-		return
+		os.Exit(0)
 	}
 	file := filepath.Join(t.TempDir(), "serve.json")
 	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
@@ -541,7 +542,25 @@ func TestAReplacedServeWithAClosedStdoutRemovesItsEndpoint(t *testing.T) {
 	stdout.Close()
 	stdin.Close()
 	ended := cmd.Wait()
+	if _, err := os.Stat(file); ended != nil || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("serve ended with %v; endpoint file: %v\n%s", ended, err, stderr.String())
+	}
+
+	// A reader gone before the first line: serve cannot say where its endpoint is, and leaves none.
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.Close()
+	cmd = exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "TERN_KATA_SERVE_ENDPOINT="+file)
+	cmd.Stdout = writer
+	ended = cmd.Run()
+	writer.Close()
+	if exit, ok := errors.AsType[*exec.ExitError](ended); !ok || !exit.Exited() {
+		t.Errorf("serve ended with %v, want an exit of its own", ended)
+	}
 	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("endpoint file left behind (%v); serve ended with %v\n%s", err, ended, stderr.String())
+		t.Errorf("endpoint file left behind: %v", err)
 	}
 }

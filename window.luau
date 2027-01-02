@@ -256,10 +256,12 @@ local function sendOwed(cx: WindowCx, pane: number)
     local st = paneStates[pane]
     if not st or #st.owed == 0 or not live(cx, cx.session:pane(pane)) then return end
     while #st.owed > 0 do
-        local item = table.remove(st.owed, 1) :: OwedAction
+        local item = st.owed[1]
         local ok, err = pcall(function()
             cx.session:event(pane, {ev = "action", id = "main.columns.list.issues", act = item.act, value = item.value})
         end)
+        -- After the send: one Tern stopped in it is sent again rather than lost.
+        table.remove(st.owed, 1)
         if not ok then cx:toast("error", "Cannot send the action to tern-kata", tostring(err)) end
     end
 end
@@ -313,7 +315,8 @@ local function exitedRightAway(cx: WindowCx, pane: number, status: number)
     end
 end
 
--- A launched kata Pane is watched until it closes, every 100 ms for the first 2 s and then once a second. Tern closes the
+-- A launched kata Pane is watched until it closes, every 100 ms for the first 2 s and then once a second (a watch Tern stopped three
+-- looks in a row of ends, until the Pane's next title or a click sent to it). Tern closes the
 -- Pane on a clean exit (a quick quit is fine) but keeps it, marked exited, on a failing one, so it is closed here: a failing exit
 -- before the Pane drew its screen (no look saw its surface) and before it titled itself "kata tui" (tern-kata handing over to the
 -- fallback, heard by the title event) means the binary is missing or failed at startup, and says so; one after either closes
@@ -369,7 +372,9 @@ local function pump(pane: number)
             end
         end
     end, function(cx: WindowCx?)
-        if cx and paneStates[pane] == st then dropOwed(cx, st) end
+        if not cx or paneStates[pane] ~= st or #st.owed == 0 then return end
+        st.owed = {}
+        cx:toast("error", "Cannot send the click", "Tern stopped the plugin for taking too long. Try again.")
     end)
 end
 
@@ -396,8 +401,8 @@ local function openKata(cx: WindowCx, act: string?, value: string, inTab: boolea
         if existing then
             -- Owed and watched before the calls Tern may stop. The watch drops what an unmarked Pane is owed, so mark it.
             owe(existing.pane, act, value)
-            pump(existing.pane)
             markIf(cx, existing.pane)
+            pump(existing.pane)
             cx.layout:focus(existing.pane)
             sendOwed(cx, existing.pane)
             return
@@ -1016,10 +1021,10 @@ local function followTitle(cx: WindowCx, ev: any)
 end
 
 tern.on("title", function(ev, cx)
-    if ev.title == "tern-kata" or marked[ev.pane] then followTitle(cx, ev) end
-    -- After the marking, which may start a new watch (pump): the hand-over to the fallback belongs to the watch now running.
+    -- Before the calls Tern may stop. A Pane with no state yet has no watch the hand-over to the fallback could belong to.
     local watched = paneStates[ev.pane]
     if watched then panewatch.sawTitle(watched.watch, ev.title) end
+    if ev.title == "tern-kata" or marked[ev.pane] then followTitle(cx, ev) end
 end)
 
 local function agentChanged(cx: WindowCx, pane: number, new: string?)
@@ -1093,16 +1098,23 @@ end)
 local function watchStates()
     if statesEnded or stateWatcher ~= nil or tern.process == nil then return end
     table.clear(programWatch.states)
-    local heard = false
+    local heard, retrying = false, false
     local function ended()
         stateWatcher = nil
         stateFailures = if heard then 0 else stateFailures + 1
         tern.timer(programstates.retryDelay(stateFailures), watchStates)
+        retrying = true
     end
     local child: Child? = nil
-    -- Armed before the spawn, which may take long enough for Tern to stop this call once the child is kept.
+    -- Armed before the spawn, in which Tern may stop this call: a silent child is ended, and with none and no retry out the
+    -- watch starts again.
     tern.timer(programstates.SILENT_MS, function()
-        if not heard and child ~= nil and stateWatcher == child then child:kill("kill") end
+        if heard then return end
+        if child ~= nil then
+            if stateWatcher == child then child:kill("kill") end
+        elseif not retrying then
+            watchStates()
+        end
     end)
     local ok, spawned = pcall(tern.process.spawn, programstates.ARGV, {
         stdout = function(line: string, cx: WindowCx?)
@@ -1474,6 +1486,8 @@ local function watchUpdate(pane: number, version: string, remote: boolean)
             end
             updatePlugin(cx, version)
         end)
+    end, function(cx: WindowCx?)
+        if cx then cx:toast("error", "Cannot finish the update", "Tern stopped the plugin for taking too long. Run Update tern-kata again.") end
     end)
 end
 

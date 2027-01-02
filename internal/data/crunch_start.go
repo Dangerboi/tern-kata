@@ -268,6 +268,13 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 	}); err != nil {
 		return failed(err)
 	}
+	// A failure from here on left an Issue behind, so a connection that changed meanwhile must not read as "not sent".
+	begun := func(err error) model.CrunchStarted {
+		if errors.Is(err, errStaleConnection) {
+			err = fmt.Errorf("The Issue %s was made, but no run started on it: %v", ref, err)
+		}
+		return failed(err)
+	}
 	now := g.now().UTC().Truncate(time.Second)
 	run.IssueUID, run.IssueRef, run.StartedAt, run.LeadSeen, run.LeadStarting = uid, ref, now, &now, &now
 	run.CheckoutBefore, run.CheckoutUnread = before, changesErr != nil
@@ -281,13 +288,13 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 			}
 			return model.CrunchStarted{Existing: &exists.Run}
 		}
-		return failed(errors.Join(err, g.closeUnusedCrunchIssue(ctx, run)))
+		return begun(errors.Join(err, g.closeUnusedCrunchIssue(ctx, run)))
 	}
 	saved, entry, note, err := g.startCrunchLead(ctx, cmd, path, run)
 	if err != nil {
 		closeErr := g.closeUnusedCrunchIssue(ctx, run)
 		_, _, removeErr := RemoveCrunchRun(path, uid)
-		return failed(errors.Join(err, closeErr, removeErr))
+		return begun(errors.Join(err, closeErr, removeErr))
 	}
 	if changesErr != nil {
 		note = joinNotes(note, "The checkout's changed files could not be read, so the run cannot tell which change later: "+model.Reason(changesErr)+".")

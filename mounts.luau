@@ -90,7 +90,6 @@ export type Controller = {
     own: (self: Controller) -> snapshot.Snapshot,
     start: (self: Controller) -> (),
     receive: (self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?, host: string?, machine: number?) -> (),
-    unread: (self: Controller, host: string?, pane: number) -> (),
     repeated: (self: Controller, host: string?, raw: string, pane: number, own: boolean?, machine: number?) -> boolean,
     enabled: (self: Controller, id: string) -> boolean,
     wanted: (self: Controller, id: string) -> boolean,
@@ -143,9 +142,7 @@ function M.new(api: Api): Controller
         _loaded = false, _mounted = {}, _timers = {}, _failed = {}, _toggled = {}, _unread = false, _retry_at = 0, _instance = {}, _pushes = nil :: any,
     }, Controller) :: any
     -- The state pushes the link route receives wait here for a timer to read them; forget drops a closed pane's.
-    self._pushes = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean, again: boolean): string
-        -- A stopped read may have noted the text as received without drawing it.
-        if again then self:unread(snapshot.hostOf(url), pane) end
+    self._pushes = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean): string
         return api.read_push(self, pane, url, cx, may_decode)
     end, api.later, api.log)
     return self
@@ -495,14 +492,11 @@ function Controller.receive(self: Controller, snap: snapshot.Snapshot, raw: stri
     local before = shownHost(self)
     place(self, key, pane, own, machine)
     if raw ~= nil and raw == self._raws[key] and before == shownHost(self) and not redrawDue(self) then return end
-    if raw ~= nil then self._raws[key] = raw end
+    -- Noted as read once it is drawn: Tern may stop the call in between, and the same text must then be drawn when it comes again.
+    if raw ~= nil then self._raws[key] = nil end
     self._states[key] = snap
     self:refresh()
-end
-
--- Forgets the text last received for the key of a push, so its next read decodes and draws it.
-function Controller.unread(self: Controller, host: string?, pane: number)
-    self._raws[keyOf(host, pane)] = nil
+    if raw ~= nil then self._raws[key] = raw end
 end
 
 -- Whether a push is a repeat of the last one of its key, so it needs no decoding: only its pane's host can have changed, and the mounts

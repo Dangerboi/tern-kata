@@ -120,21 +120,22 @@ end)
 test("a push stopped in its redraw is read again, so the mounts are drawn and it is received", function()
     local shown: { [string]: any } = {}
     local timers: { (cx: any) -> () } = {}
-    local received, over, dead = 0, false, false
+    local received, over, dead = 0, 0, false
     local function call()
         if dead then error("tern: timer exceeded 500 ms of wall time") end
     end
+    local function draw(id: string, model: any)
+        call()
+        if over > 0 then
+            over, dead = over - 1, true
+            call()
+        end
+        shown[id] = model
+    end
     local env: pushread.Env
     local controller = mounts.new({
-        mount = function(id: string, spec: any) call(); shown[id] = spec.model end,
-        update = function(id: string, model: any)
-            call()
-            if over then
-                over, dead = false, true
-                call()
-            end
-            shown[id] = model
-        end,
+        mount = function(id: string, spec: any) draw(id, spec.model) end,
+        update = draw,
         unmount = function(): boolean call(); return true end,
         kv = { get = function(key: string): any call(); return if key == "mounts.worker" then true else nil end, set = call },
         now = function(): number call(); return 0 end,
@@ -166,11 +167,19 @@ test("a push stopped in its redraw is read again, so the mounts are drawn and it
     controller:push(1, url("A", "alpha"))
     fireAll()
     eq(received, 1)
-    over = true
+    over = 1
     controller:push(1, url("A", "beta"))
     fireAll()
     eq(shown.worker.name, "beta")
-    eq(received, 2)
+    eq(received, 3) -- told once per read
+    -- Stopped at both reads it is given up, and drawn when the host sends the same text again.
+    over = 2
+    controller:push(1, url("A", "gamma"))
+    fireAll()
+    eq(shown.worker.name, "beta")
+    controller:push(1, url("A", "gamma"))
+    fireAll()
+    eq(shown.worker.name, "gamma")
 end)
 
 harness.finish()

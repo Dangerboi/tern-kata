@@ -66,7 +66,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Command line
 
-- `tern-kata serve` stops when its program is replaced even if nothing reads its output.
+- `tern-kata serve` stops when its program is replaced even if nothing reads its output, and leaves no endpoint file behind when the reader of its output has gone.
 - A stop signal that comes just before `kata tui` opens in place of tern-kata ends the start instead of being ignored.
 
 ## [0.28.1] - 2026-12-28

@@ -33,9 +33,10 @@ function M.read(controller: mounts.Controller, env: Env, pane: number, url: stri
     local snap = snapshot.decode(url, env.json)
     if snap == nil then return "decoded" end
     local host = snapshot.hostOf(url)
+    -- Before the controller notes the text as read: a push Tern stopped here is told again at its next read.
+    env.received(cx, snap, host or ("?" .. pane))
     controller:receive(snap, raw, pane, own, host, machine)
     env.migrate(cx)
-    env.received(cx, snap, host or ("?" .. pane))
     return "decoded"
 end
 

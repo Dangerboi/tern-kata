@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -111,6 +112,31 @@ func TestResumingCrunchKeepsALivingLeadAndTellsIt(t *testing.T) {
 	}
 	if message := h.message(h.record()); !strings.Contains(message, "running again") {
 		t.Fatalf("the lead was told %q", message)
+	}
+}
+
+// The person switches daemons once the run's Issue is made: the start has written something, so it must not read as not sent.
+func TestACrunchStartOvertakenByASwitchAfterItsIssueWasMadeFailed(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Work", 1)
+	h.gateway.mu.Lock()
+	asked := h.gateway.connection
+	h.gateway.mu.Unlock()
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues") {
+			h.gateway.mu.Lock()
+			h.gateway.connection = asked + 1
+			h.gateway.mu.Unlock()
+		}
+		return false
+	}
+	h.kata.intercept.Store(&hook)
+	cmd := h.startCmd()
+	cmd.Connection = asked
+	got := as[model.CrunchStarted](t, run(t, h.gateway, cmd))
+	h.kata.intercept.Store(nil)
+	if got.Err == nil || got.NotSent || !strings.Contains(got.Err.Error(), "was made, but no run started on it") {
+		t.Fatalf("start %+v", got)
 	}
 }
 

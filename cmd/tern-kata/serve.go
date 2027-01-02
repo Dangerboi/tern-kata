@@ -19,11 +19,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
@@ -140,8 +142,14 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	if err := os.MkdirAll(filepath.Dir(endpointFile), 0o700); err != nil {
 		return err
 	}
-	output := &serveOutput{out: out}
-	// Runs after the deferred calls below: the lock is free by then.
+	// A reader that has gone makes a write to stdout or stderr fail instead of ending the process (SIGPIPE) with the endpoint file and
+	// the Panes left as they are. Caught rather than ignored, as programs serve starts would inherit that.
+	broken := make(chan os.Signal, 1)
+	signal.Notify(broken, syscall.SIGPIPE)
+	defer signal.Stop(broken)
+	output, problems := &serveOutput{out: out}, &serveOutput{out: os.Stderr}
+	// These run after the deferred calls below: the lock is free by then.
+	defer problems.wait(serveOutputWait)
 	defer output.wait(serveOutputWait)
 	// One serve per endpoint file: a second start finds the lock held and leaves the running one its endpoint.
 	lock, err := os.OpenFile(endpointFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
@@ -223,7 +231,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 			}
 			defer panes.done()
 			if err := servePane(ctx, plan, ws, ws.Request().URL.Query()); err != nil {
-				fmt.Fprintln(os.Stderr, "tern-kata serve:", err)
+				problems.print(ctx, "tern-kata serve: %v\n", err) //nolint:errcheck // there is no other place to say it
 			}
 		},
 	}}
@@ -238,8 +246,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	// server.Close leaves hijacked websockets to their handlers: wait for each Pane to close its gateway (a Docbank switch's
 	// restore, the agents' Attention clears).
 	panes.wait()
-	// Said last: a stdout whose reader is gone ends the process at this write (SIGPIPE), with nothing left to close or remove.
-	// ctx has ended by now, so print only starts the write and output.wait bounds it.
+	// Said last, with nothing left to close or remove. ctx has ended by now, so print only starts the write and output.wait bounds it.
 	if binary := replaced.Load(); binary != nil {
 		output.print(ctx, "tern-kata serve: %s was replaced; stopping so clients start the new one\n", *binary) //nolint:errcheck // nothing is left to stop
 	}
