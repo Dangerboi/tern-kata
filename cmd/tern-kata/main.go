@@ -204,7 +204,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		return stoppedBy(received(), err)
 	}
 	// A terminate or a hangup ends the Pane cleanly: the loop returns, so the surface and the gateway close.
-	ctx, _, stop := withGatedSignals(context.Background(), paneGate, paneStopSignals...)
+	ctx, received, stop := withGatedSignals(context.Background(), paneGate, paneStopSignals...)
 	defer stop()
 	// Before the terminal is raw, as while tmux is asked, Ctrl+C is SIGINT, which unheard would end the process. From here every
 	// way out keeps it caught to the exit, so that a repeated or held Ctrl+C cannot kill tern-kata halfway, or hands it over
@@ -230,8 +230,10 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		if handOver() {
 			return quitStart()
 		}
-		if ctx.Err() != nil { // a stop signal since the wait for Tern
-			return nil //nolint:nilerr // a stop signal ends the start cleanly
+		// The stop signals are given back too: kata tui takes the process, and a signal caught now would be lost with it.
+		stop()
+		if received() != nil { // a stop signal since the wait for Tern
+			return nil
 		}
 		return fallBack(kata, plan)
 	}

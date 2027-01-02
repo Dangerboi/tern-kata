@@ -394,7 +394,7 @@ func TestAnswersAfterADaemonSwitchChangeNothing(t *testing.T) {
 	m, _ = model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other", Daemon: model.Daemon{Name: "other", UID: "uidB"}})
 	notice, runs := m.Notice, len(m.CrunchRuns)
 	for _, answer := range []model.Msg{
-		model.CrunchStateSet{IssueRef: "work#r", Err: errors.New("late")},
+		model.CrunchStateSet{IssueRef: "work#r", Runs: []model.CrunchRun{crunchRun(model.CrunchPaused)}},
 		model.CrunchDriven{Lines: []string{"late"}},
 		model.CrunchPreviewed{ProjectID: 7},
 	} {
@@ -543,6 +543,16 @@ func startsWithNothing(t *testing.T, focus model.Column) {
 		t.Error("the card cannot preview again")
 	}
 
+	// Nor does it open over another Project opened from Collections meanwhile.
+	elsewhere := m
+	elsewhere.Focus = model.ColumnCollections
+	elsewhere.Project = model.Project{ID: 8, UID: "q", Name: "other"}
+	elsewhere.Collection = model.Collection{View: "project", ProjectUID: "q", Title: "other"}
+	moved, _ := model.Update(elsewhere, none)
+	if moved.Crunch.Open || !strings.Contains(moved.Notice, "crunch-trail") {
+		t.Errorf("over another Project: form %+v, notice %q", moved.Crunch, moved.Notice)
+	}
+
 	// A person who went on to something else keeps it.
 	busy, _ := press(m, "n")
 	if busy.CurrentMode() == m.CurrentMode() {
@@ -566,5 +576,76 @@ func TestAPreviewWithNothingToWorkOnSaysWhy(t *testing.T) {
 	}
 	if got := m.CrunchNothing(); got != `Nothing to work on: no open Issue has the label "crunch-trail".` {
 		t.Errorf("preview says %q", got)
+	}
+}
+
+// A pause or stop asked of the daemon left must not answer the one that is out on the new daemon.
+func TestALateStateAnswerOfTheDaemonLeftIsNotTakenForTheNewOnes(t *testing.T) {
+	a := crunchRun(model.CrunchRunning)
+	a.IssueRef = "work#a"
+	m, cmds := press(openRun(t, a), "p")
+	first, ok := agentCmd[model.SetCrunchState](cmds)
+	if !ok {
+		t.Fatalf("cmds %#v", cmds)
+	}
+	m, _ = press(m, "escape")
+	m = onDaemonB(t, m)
+	b := crunchRun(model.CrunchRunning)
+	b.IssueRef = "work#b"
+	m, _ = model.Update(m, model.AgentsPruned{Agents: []model.AgentEntry{entry("r", "30", 0)}})
+	m.CrunchRuns = []model.CrunchRun{b}
+	m, _ = press(m, "shift+z")
+	m, cmds = press(m, "p")
+	second, ok := agentCmd[model.SetCrunchState](cmds)
+	if !ok {
+		t.Fatalf("no pause on the new daemon: %#v, notice %q", cmds, m.Notice)
+	}
+
+	m, _ = model.Update(m, model.CrunchStateSet{Connection: first.Connection, IssueRef: a.IssueRef, Runs: []model.CrunchRun{a}})
+	if len(m.CrunchRuns) != 1 || m.CrunchRuns[0].IssueRef != "work#b" || !m.Crunch.Saving {
+		t.Errorf("after A's answer: saving %v, runs %v", m.Crunch.Saving, m.CrunchRuns)
+	}
+	m, _ = model.Update(m, model.CrunchStateSet{Connection: second.Connection, IssueRef: b.IssueRef, Runs: []model.CrunchRun{b}})
+	if !strings.Contains(m.Notice, "Paused the Crunch run") || m.Crunch.Saving {
+		t.Errorf("B's answer: notice %q, saving %v", m.Notice, m.Crunch.Saving)
+	}
+}
+
+// A Crunch command the Gateway did not send is not a failure, and the switch that follows says it was not sent.
+func TestANotSentCrunchCommandIsSaidNotSentAtTheSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		name, phrase string
+		ask          func(*testing.T) (model.Model, model.Msg)
+	}{
+		{"start", "starting a Crunch run on work", func(t *testing.T) (model.Model, model.Msg) {
+			m, _ := press(crunchPane(t), "shift+z")
+			m, _ = press(m, "ctrl+t")
+			return m, model.CrunchStarted{NotSent: true, Err: errors.New("the connection changed")}
+		}},
+		{"pause", "pausing the Crunch run", func(t *testing.T) (model.Model, model.Msg) {
+			m, _ := press(openRun(t, crunchRun(model.CrunchRunning)), "p")
+			return m, model.CrunchStateSet{NotSent: true, Err: errors.New("the connection changed")}
+		}},
+		{"answer", "the answer to question Q2", func(t *testing.T) (model.Model, model.Msg) {
+			m, _ := press(onCrunchPage(t, crunchAsking()), "enter")
+			return m, model.CrunchSettled{NotSent: true, QuestionID: "Q2", Err: errors.New("the connection changed")}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, answer := tc.ask(t)
+			before := m.Notice
+			m, cmds := model.Update(m, answer)
+			if m.Notice != before || len(cmds) != 0 || m.CrunchPage.Sending || m.Crunch.Saving {
+				t.Errorf("notice %q, cmds %#v, sending %v, saving %v", m.Notice, cmds, m.CrunchPage.Sending, m.Crunch.Saving)
+			}
+			if m.Crunch.Open {
+				m, _ = press(m, "escape")
+			}
+			m, ask := switchDaemon(t, m)
+			m, _ = model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other", Daemon: model.Daemon{Name: "other"}})
+			if !strings.Contains(m.Notice, tc.phrase) || !strings.Contains(m.Notice, "not sent") {
+				t.Errorf("switch notice %q", m.Notice)
+			}
+		})
 	}
 }

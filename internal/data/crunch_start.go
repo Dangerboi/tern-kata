@@ -527,6 +527,9 @@ func (g *Gateway) wakeCrunchAgents(ctx context.Context, workspace string, run mo
 // setCrunchState pauses or stops a run. A stop that finds no Issue being worked ends it at once.
 func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) model.CrunchStateSet {
 	out := model.CrunchStateSet{IssueRef: cmd.IssueRef, Stop: cmd.Stop}
+	if out.Err = g.checkConnection(ctx); out.Err != nil {
+		return out
+	}
 	path, err := g.crunchRunsPath()
 	if err != nil {
 		out.Err = err
@@ -557,7 +560,8 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 		g.publishCrunchState(ctx, run)
 		if cmd.Stop && !crunchBusy(run) {
 			if out.Summary, out.Ended, err = g.endCrunch(ctx, run.IssueUID, crunchEnd{holdUntold: true}); err != nil {
-				err = fmt.Errorf("The run is stopping, but could not be ended now: %w", err)
+				// Not %w: the run is recorded as stopping, so a connection changed meanwhile must not read as "not sent".
+				err = fmt.Errorf("The run is stopping, but could not be ended now: %v", err)
 			}
 		}
 	}
@@ -571,7 +575,6 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 func (g *Gateway) previewCrunch(ctx context.Context, cmd model.PreviewCrunch) model.CrunchPreviewed {
 	run := model.CrunchRun{ProjectID: cmd.ProjectID, Flags: cmd.Flags, State: model.CrunchRunning, Checkout: cmd.Workspace}
 	out := model.CrunchPreviewed{ProjectID: cmd.ProjectID, Flags: cmd.Flags}
-	ctx = withConnection(ctx, cmd.Connection)
 	// A run works in the Project's own checkout, which is not the Pane's folder for another Project: merges are looked up there.
 	if err := g.onCrunchDaemon(ctx, cmd.Workspace, func(ctx context.Context, c *Client) error {
 		names, err := c.projectNames(ctx)

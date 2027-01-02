@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
@@ -140,7 +141,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	output := &serveOutput{out: out}
-	// Runs after the deferred calls below: the lock is free and the watch's goroutine has been told to stop.
+	// Runs after the deferred calls below: the lock is free by then.
 	defer output.wait(serveOutputWait)
 	// One serve per endpoint file: a second start finds the lock held and leaves the running one its endpoint.
 	lock, err := os.OpenFile(endpointFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
@@ -158,6 +159,8 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	// Each Pane ends with ctx, which ends below too when Serve fails on its own, so the wait cannot outlast the listener.
 	ctx, stopPanes := context.WithCancel(ctx)
 	defer stopPanes()
+	// replaced is the watched binary once it was replaced.
+	var replaced atomic.Pointer[string]
 	// The watch starts before serve listens, and takes the file at the path then as the one serve runs. On Linux an unlinked
 	// running image also counts, so a replacement between exec and this point is seen; elsewhere it is not.
 	if binary, err := serveBinary(); err != nil {
@@ -165,15 +168,15 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	} else if start, err := os.Stat(binary); err != nil {
 		output.print(ctx, "tern-kata serve: not watching %s for a replacement: %v\n", binary, err)
 	} else {
-		replaced := watchBinary(ctx, binary, start, serveImageGone, serveWatchEvery, serveProbe)
-		output.writing.Go(func() {
+		fired := watchBinary(ctx, binary, start, serveImageGone, serveWatchEvery, serveProbe)
+		go func() {
 			select {
 			case <-ctx.Done():
-			case <-replaced:
+			case <-fired:
+				replaced.Store(&binary)
 				stopPanes()
-				output.printf("tern-kata serve: %s was replaced; stopping so clients start the new one\n", binary)
 			}
-		})
+		}()
 	}
 	var listen net.ListenConfig
 	listener, err := listen.Listen(ctx, "tcp", "127.0.0.1:0")
@@ -235,6 +238,11 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	// server.Close leaves hijacked websockets to their handlers: wait for each Pane to close its gateway (a Docbank switch's
 	// restore, the agents' Attention clears).
 	panes.wait()
+	// Said last: a stdout whose reader is gone ends the process at this write (SIGPIPE), with nothing left to close or remove.
+	// ctx has ended by now, so print only starts the write and output.wait bounds it.
+	if binary := replaced.Load(); binary != nil {
+		output.print(ctx, "tern-kata serve: %s was replaced; stopping so clients start the new one\n", *binary) //nolint:errcheck // nothing is left to stop
+	}
 	if !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -248,7 +256,7 @@ const serveOutputWait = 2 * time.Second
 type serveOutput struct {
 	out     io.Writer
 	mu      sync.Mutex
-	writing sync.WaitGroup // every goroutine that may still write
+	writing sync.WaitGroup // the writes under way
 }
 
 func (o *serveOutput) printf(format string, args ...any) error {

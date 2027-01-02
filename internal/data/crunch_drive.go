@@ -41,6 +41,9 @@ func (g *Gateway) driveCrunch(ctx context.Context, cmd model.DriveCrunch) model.
 		out.Err = err
 		return out
 	}
+	if out.Err = g.checkConnection(ctx); out.Err != nil {
+		return out
+	}
 	exited := cmd.Exited
 	if cmd.Headless {
 		agentsFile := filepath.Join(filepath.Dir(path), AgentsFile)

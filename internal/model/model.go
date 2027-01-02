@@ -350,6 +350,16 @@ func staleConnection(m Model, msg Msg) bool {
 		return msg.Connection != m.Connection
 	case CrunchStarted:
 		return msg.Connection != m.Connection
+	case CrunchStateSet:
+		return msg.Connection != m.Connection
+	case CrunchSettled:
+		return msg.Connection != m.Connection
+	case CrunchDriven:
+		return msg.Connection != m.Connection
+	case CrunchLoaded:
+		return msg.Connection != m.Connection
+	case CrunchPreviewed:
+		return msg.Connection != m.Connection
 	case AttentionCleared:
 		return msg.Connection != m.Connection
 	case AgentAttentionWritten:

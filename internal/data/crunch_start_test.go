@@ -3,14 +3,15 @@ package data
 import (
 	"context"
 	"errors"
-	"github.com/Dangerboi/tern-kata/internal/program"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // openRunIssues counts the open run Issues of the Project.
@@ -159,5 +160,34 @@ func TestStartingCrunchWithAnotherProgramRecordsItAndSaysWhatIsMissing(t *testin
 	got := h.begin()
 	if record := h.record(); record.Program() != program.Claude || !strings.Contains(got.Note, program.Claude.Missing(program.TimesQuestions)) {
 		t.Errorf("program %q, note %q", record.Program(), got.Note)
+	}
+}
+
+// Every Crunch command asked on a daemon connection the Pane has left writes nothing, and its answer says so to the model.
+func TestCrunchCommandsOfAConnectionLeftBehindAreNotSent(t *testing.T) {
+	h := newDriveHost(t)
+	run1 := h.begin().Run
+	before, ran := h.record(), h.runCount()
+	start := h.startCmd()
+	start.Connection = 3
+	for _, cmd := range []model.Cmd{
+		start,
+		model.SetCrunchState{Connection: 3, Workspace: h.workspace, IssueUID: run1.IssueUID, IssueRef: run1.IssueRef},
+		model.AnswerCrunch{Connection: 3, Workspace: h.workspace, RunUID: run1.IssueUID, Actor: run1.Actor, Kind: model.CrunchAnswerPutOff, QuestionID: "Q1"},
+		model.DriveCrunch{Connection: 3, Workspace: h.workspace, Actor: run1.Actor},
+	} {
+		answer := reflect.ValueOf(run(t, h.gateway, cmd))
+		failure, _ := answer.FieldByName("Err").Interface().(error)
+		if answer.FieldByName("Connection").Int() != 3 || !answer.FieldByName("NotSent").Bool() || !errors.Is(failure, errStaleConnection) {
+			t.Errorf("%T: %+v", cmd, answer.Interface())
+		}
+	}
+	for _, cmd := range []model.Cmd{model.LoadCrunch{Connection: 3, Workspace: h.workspace}, model.PreviewCrunch{Connection: 3, Workspace: h.workspace, ProjectID: h.project.ID}} {
+		if answer := reflect.ValueOf(run(t, h.gateway, cmd)); answer.FieldByName("Connection").Int() != 3 {
+			t.Errorf("%T: %+v", cmd, answer.Interface())
+		}
+	}
+	if after := h.record(); !reflect.DeepEqual(after, before) || h.runCount() != ran {
+		t.Errorf("record %+v, was %+v", after, before)
 	}
 }

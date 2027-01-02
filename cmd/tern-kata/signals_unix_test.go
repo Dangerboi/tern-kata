@@ -44,3 +44,16 @@ func TestACommandACleanStopEndedStillExitsWithTheSignal(t *testing.T) {
 		t.Fatalf("message %q, want %q", err.Error(), "terminated")
 	}
 }
+
+// A stop signal that was caught but not yet read when the notification was given back still counts.
+func TestACaughtSignalCountsWhenTheContextHasEnded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	arrived := make(chan os.Signal, 1)
+	for i := range 100 {
+		arrived <- syscall.SIGTERM
+		if got := firstStop(ctx, arrived, nil); got != syscall.SIGTERM {
+			t.Fatalf("round %d: %v", i, got)
+		}
+	}
+}

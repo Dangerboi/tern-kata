@@ -451,7 +451,7 @@ func changeCrunch(m Model, action Action) (Model, []Cmd) {
 	}
 	m.crunchOut = &crunchSent{verb: verb, thing: "the Crunch run " + m.RefOf(run.IssueRef)}
 	m.Crunch.Saving = true
-	return m.say(Progress(progress, "the Crunch run")), []Cmd{SetCrunchState{Workspace: m.crunchWorkspace(run.ProjectID), IssueUID: run.IssueUID, IssueRef: run.IssueRef, Stop: stop}}
+	return m.say(Progress(progress, "the Crunch run")), []Cmd{SetCrunchState{Connection: m.Connection, Workspace: m.crunchWorkspace(run.ProjectID), IssueUID: run.IssueUID, IssueRef: run.IssueRef, Stop: stop}}
 }
 
 func previewCrunch(m Model) (Model, []Cmd) {

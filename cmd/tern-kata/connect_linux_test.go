@@ -277,3 +277,28 @@ func TestAnInterruptAsKataTUIOpensIsNotSwallowed(t *testing.T) {
 	readUntil(t, master, "\x07")
 	t.Fatalf("still running: %v", <-done)
 }
+
+func TestAStopSignalAsKataTUIOpensIsNotSwallowed(t *testing.T) {
+	if os.Getenv("TERN_KATA_TEST_CHILD") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "TERN_KATA_TEST_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
+			t.Fatalf("ended with %v, want SIGTERM\n%s", err, out)
+		}
+		return
+	}
+	master, slave := panePty(t)
+	standInKata(t)
+	standInTmux(t, "exit 1")
+	t.Setenv("TERM_PROGRAM", "tern")
+	// Holds the fallback at the title it writes before kata tui.
+	flow(t, slave, unix.TCOOFF)
+	done := startRunPlan(resume.New(io.Discard))
+	waitForCall(t, "tern-kata.fallBack(")
+	raiseSignal(t, unix.SIGTERM)
+	flow(t, slave, unix.TCOON)
+	readUntil(t, master, "\x07")
+	t.Fatalf("still running: %v", <-done)
+}

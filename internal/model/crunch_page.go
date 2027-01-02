@@ -134,6 +134,7 @@ func (AnswerCrunch) cmd() {}
 // CrunchSettled answers AnswerCrunch. IDs are the questions it settled, Runs the records as they stand afterwards, so that a
 // refused action redraws what is true. Note is worded for a Notice: something that went wrong after and stopped nothing.
 type CrunchSettled struct {
+	NotSent    bool
 	Connection int
 	Kind       CrunchAnswerKind
 	// QuestionID is the one question that was to be settled, "" for all recommendations.
@@ -453,7 +454,7 @@ func loadCrunch(m Model) (Model, []Cmd) {
 }
 
 func crunchLoaded(m Model, msg CrunchLoaded) (Model, []Cmd) {
-	if msg.Connection != m.Connection || !m.CrunchPage.loading {
+	if !m.CrunchPage.loading {
 		return m, nil
 	}
 	overtaken := m.CrunchPage.overtaken
@@ -620,8 +621,7 @@ func crunchOwnKey(m Model, msg KeyMsg) (Model, []Cmd) {
 }
 
 func crunchSettled(m Model, msg CrunchSettled) (Model, []Cmd) {
-	// A daemon switch forgets what was out, so an answer of the daemon left behind finds nothing.
-	if msg.Connection != m.Connection || !m.CrunchPage.Sending {
+	if !m.CrunchPage.Sending {
 		return m, nil
 	}
 	m.CrunchPage.Sending = false
