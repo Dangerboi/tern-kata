@@ -195,4 +195,49 @@ test("a push whose read is stopped twice is given up, and the others are read", 
     eq(table.concat(handled, " "), "2:b")
 end)
 
+-- `stops` reads of a url are stopped, whichever pane they are for; `handled` is "pane:url" of each read that ended.
+local function stoppedUrl(stops: { [string]: number }): (pushqueue.Queue, { string }, () -> (), () -> number, () -> ())
+    local handled: { string } = {}
+    local timers: { (cx: any) -> () } = {}
+    local stopped = 0
+    local queue = pushqueue.new(function(pane: number, url: string): string
+        if (stops[url] or 0) > 0 then
+            stops[url] -= 1
+            stopped += 1
+            error("tern: timer exceeded 500 ms of wall time")
+        end
+        table.insert(handled, pane .. ":" .. url)
+        return "placed"
+    end, function(run: (cx: any) -> ()) table.insert(timers, run) end, function() error("tern: timer exceeded 500 ms of wall time") end)
+    local function fire() pcall(table.remove(timers, 1) :: any, "cx") end
+    local function fireAll()
+        while #timers > 0 do fire() end
+    end
+    return queue, handled, fireAll, function() return stopped end, fire
+end
+
+test("a url given up is given up for every pane that waits on it", function()
+    local url = "s?h=A&d=0"
+    local queue, handled, fireAll, stopped = stoppedUrl({ [url] = math.huge })
+    for pane = 1, 4 do queue:add(pane, url) end
+    queue:add(9, "b")
+    fireAll()
+    eq(stopped(), 2)
+    eq(table.concat(handled, " "), "9:b")
+end)
+
+test("a url replaced after a stopped read gets its two reads when it comes again", function()
+    local old, new = "s?h=A&d=0", "s?h=A&d=1"
+    local stops = { [old] = 1 }
+    local queue, handled, fireAll, _, fire = stoppedUrl(stops)
+    queue:add(1, old)
+    fire()
+    queue:add(1, new)
+    fireAll()
+    queue:add(1, old)
+    stops[old] = 1
+    fireAll()
+    eq(table.concat(handled, " "), "1:" .. new .. " 1:" .. old)
+end)
+
 harness.finish()

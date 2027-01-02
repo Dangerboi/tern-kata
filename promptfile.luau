@@ -54,6 +54,15 @@ function M.issueRef(pane: number, agents: { [string]: string }?): string?
     return if key ~= nil and agents ~= nil then agents[key] else nil
 end
 
+-- The Project and short id of `ref` (see issueRef), nil when tern-kata could not open it: `select-issue`
+-- takes `<project>/<short_id>` and refuses these characters in either part (internal/model ParseIssueRef).
+function M.openable(ref: string?): (string?, string?)
+    if ref == nil then return nil, nil end
+    local project, shortID = ref:match("^([^#]+)#([^#]+)$")
+    if project == nil or shortID == nil or (project .. shortID):find("[/?%%\\%z\r\n]") then return nil, nil end
+    return project, shortID
+end
+
 -- The block of the kata Pane that started the agent, which the file's name carries; nil for a split agent's name.
 function M.starter(text: string?): number?
     local s, e = M.span(text)

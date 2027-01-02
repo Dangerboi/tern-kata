@@ -103,4 +103,14 @@ test("the Issue of a pane is that of the agent in its block, and no other pane h
     assert(promptfile.issueRef(900, nil) == nil)
 end)
 
+test("an agent's Issue is opened by its Project and short id, when tern-kata can open that Project", function()
+    local project, shortID = promptfile.openable("My Project#ab12")
+    assert(project == "My Project" and shortID == "ab12")
+    assert(promptfile.openable("a#b#ab12") == nil)
+    for _, ref in { "a/b#ab12", "100%#ab12", "why?#ab12", "a\\b#ab12", "demo", "#ab12" } do
+        assert(promptfile.openable(ref) == nil, ref)
+    end
+    assert(promptfile.openable(nil) == nil)
+end)
+
 harness.finish()

@@ -19,7 +19,7 @@ local M = {}
 export type Queue = {
     add: (self: Queue, pane: number, url: string) -> (),
     drop: (self: Queue, pane: number) -> (),
-    _handle: (pane: number, url: string, cx: any, may_decode: boolean) -> string,
+    _handle: (pane: number, url: string, cx: any, may_decode: boolean, again: boolean) -> string,
     _later: (run: (cx: any) -> ()) -> (),
     _pending: { [number]: string },
     _order: { number },
@@ -32,11 +32,12 @@ export type Queue = {
 local Queue = {}
 Queue.__index = Queue
 
--- `handle` reads one push, with the context the timer gave, and says what it cost (see above); `later` runs a function once soon,
+-- `handle` reads one push, with the context the timer gave, and says what it cost (see above); `again`: a read of this url was
+-- stopped midway, so what it left behind must not count as read. `later` runs a function once soon,
 -- outside the caller's budget; `log` hears an error `handle` raises, which never stops the pushes after it (and counts as a decode).
 -- A pane that closes is dropped through the mount controller (`Controller.forget`, which owns the queue), so one call
 -- ends a pane's state and its queued push together.
-function M.new(handle: (pane: number, url: string, cx: any, may_decode: boolean) -> string, later: (run: (cx: any) -> ()) -> (), log: (text: string) -> ()): Queue
+function M.new(handle: (pane: number, url: string, cx: any, may_decode: boolean, again: boolean) -> string, later: (run: (cx: any) -> ()) -> (), log: (text: string) -> ()): Queue
     local self: Queue = setmetatable({ _handle = handle, _later = later, _pending = {}, _order = {}, _reads = {}, _armed = false, _log = log }, Queue) :: any
     return self
 end
@@ -49,10 +50,22 @@ local function arm(self: Queue)
     self._armed = true
 end
 
+local function waits(self: Queue, url: string): boolean
+    for _, waiting in self._pending do
+        if waiting == url then return true end
+    end
+    return false
+end
+
 -- Tern may stop the call midway (500 ms of wall time in 1.1.0), so the next drain is armed first and a push stays in the queue
--- until its read has ended. One whose read was stopped twice is given up, as it would pause every timer each time.
+-- until its read has ended. A url whose read was stopped twice is given up for every pane it waits for, as each further read
+-- would pause every timer again.
 function drain(self: Queue, cx: any)
     self._armed = false
+    -- A url that a newer push or a closed pane took out of the queue starts from nothing should it come again.
+    for url in self._reads do
+        if not waits(self, url) then self._reads[url] = nil end
+    end
     if #self._order == 0 then return end
     arm(self)
     local decoded = false
@@ -61,12 +74,14 @@ function drain(self: Queue, cx: any)
         if url == nil then continue end
         local reads = self._reads[url] or 0
         if reads == 2 then
-            Queue.drop(self, pane)
+            for other, waiting in self._pending do
+                if waiting == url then Queue.drop(self, other) end
+            end
             self._reads[url] = nil
             continue
         end
         self._reads[url] = reads + 1
-        local ok, cost = (pcall :: any)(self._handle, pane, url, cx, not decoded)
+        local ok, cost = (pcall :: any)(self._handle, pane, url, cx, not decoded, reads > 0)
         if not ok then
             self._log("tern-kata: could not read a state push (" .. tostring(cost) .. ")")
             decoded = true

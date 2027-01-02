@@ -175,7 +175,95 @@ test("a startup failure is toasted once, though the look that said it was stoppe
     local watch = panewatch.start(0)
     eq(panewatch.exitVerdict(watch), "wait")
     eq(panewatch.exitVerdict(watch), "toast")
+    -- stopped at the toast call: the next look says it
+    eq(panewatch.exitVerdict(watch), "toast")
+    panewatch.saidFailure(watch)
     eq(panewatch.exitVerdict(watch), "silent")
+end)
+
+local STOPPED = "tern: timer exceeded 500 ms of wall time"
+
+test("an arming stopped after its timer was made leaves one chain", function()
+    local queued, arm, fire = timers()
+    local looks = panewatch.looks()
+    local stopped, taken = true, 0
+    local function armAndStop(run: (any) -> ())
+        arm(run)
+        if stopped then error(STOPPED) end
+    end
+    local function look() taken += 1 end
+    eq((pcall(panewatch.keepLooking, looks, armAndStop, look)), false)
+    stopped = false
+    panewatch.keepLooking(looks, armAndStop, look)
+    fire()
+    fire()
+    eq(taken, 1)
+    eq(#queued, 1)
+end)
+
+test("a chain whose arming was stopped after its timer was made still looks, though nothing asks again", function()
+    local queued, arm, fire = timers()
+    local looks = panewatch.looks()
+    local taken, stopped = 0, true
+    eq((pcall(panewatch.keepLooking, looks, function(run: (any) -> ())
+        arm(run)
+        if stopped then error(STOPPED) end
+    end, function() taken += 1; looks.on = false end)), false)
+    stopped = false
+    eq(#queued, 1)
+    fire()
+    eq(taken, 1)
+end)
+
+test("a look stopped three times in a row ends the chain, which gives up in a call of its own, and a later one starts anew", function()
+    local queued, arm, fire = timers()
+    local looks = panewatch.looks()
+    local taken, gaveUp, stopping = 0, 0, true
+    local function look()
+        taken += 1
+        if stopping then error(STOPPED) end
+    end
+    local function giveUp() gaveUp += 1 end
+    panewatch.keepLooking(looks, arm, look, giveUp)
+    for _ = 1, 10 do
+        if #queued > 0 then fire() end
+    end
+    eq(taken, 3)
+    eq(gaveUp, 1)
+    eq(#queued, 0)
+    eq(looks.on, false)
+    stopping = false
+    panewatch.keepLooking(looks, arm, look, giveUp)
+    fire()
+    eq(taken, 4)
+    eq(gaveUp, 1)
+end)
+
+test("stopped looks with a whole one between them do not end the chain", function()
+    local queued, arm, fire = timers()
+    local looks = panewatch.looks()
+    local taken = 0
+    panewatch.keepLooking(looks, arm, function()
+        taken += 1
+        if taken % 3 ~= 0 then error(STOPPED) end
+    end)
+    for _ = 1, 9 do fire() end
+    eq(taken, 9)
+    eq(#queued, 1)
+end)
+
+test("a chain started again after a stopped arming waits from then, and one still out keeps its time", function()
+    local _, arm = timers()
+    local looks = panewatch.looks()
+    local watch = panewatch.start(0)
+    panewatch.sawSurface(watch)
+    eq((pcall(panewatch.keepLooking, looks, function() error(STOPPED) end, function() end)), false)
+    panewatch.waitFrom(looks, watch, 20000)
+    eq(panewatch.waitedLongEnough(watch, 20001), false)
+    eq(watch.drew, true)
+    panewatch.keepLooking(looks, arm, function() end)
+    panewatch.waitFrom(looks, watch, 90000)
+    eq(watch.since, 20000)
 end)
 
 harness.finish()

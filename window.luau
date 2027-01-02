@@ -331,7 +331,7 @@ end
 
 local function pump(pane: number)
     local st = paneState(pane)
-    if not st.looks.on then st.watch = panewatch.start(tern.now()) end
+    panewatch.waitFrom(st.looks, st.watch, tern.now())
     panewatch.keepLooking(st.looks, function(run)
         tern.timer(panewatch.delay(st.launched, st.watch, tern.now()), run)
     end, function(cx: WindowCx?)
@@ -352,7 +352,10 @@ local function pump(pane: number)
             if act == "toast" or act == "close" then
                 -- The Pane goes with what is owed to it: should the close be stopped, the next look says nothing of either.
                 st.owed = {}
-                if act == "toast" and info.exited ~= nil then exitedRightAway(cx, pane, info.exited) end
+                if act == "toast" and info.exited ~= nil then
+                    exitedRightAway(cx, pane, info.exited)
+                    panewatch.saidFailure(st.watch)
+                end
                 cx.layout:close(pane)
                 return
             end
@@ -365,6 +368,8 @@ local function pump(pane: number)
                 st.looks.on = false
             end
         end
+    end, function(cx: WindowCx?)
+        if cx and paneStates[pane] == st then dropOwed(cx, st) end
     end)
 end
 
@@ -389,10 +394,12 @@ local function openKata(cx: WindowCx, act: string?, value: string, inTab: boolea
     if act ~= nil then
         local existing = existingPane(cx)
         if existing then
-            cx.layout:focus(existing.pane)
+            -- Owed and watched before the calls Tern may stop. The watch drops what an unmarked Pane is owed, so mark it.
             owe(existing.pane, act, value)
+            pump(existing.pane)
+            markIf(cx, existing.pane)
+            cx.layout:focus(existing.pane)
             sendOwed(cx, existing.pane)
-            if waiting(existing.pane) then pump(existing.pane) end
             return
         end
     end
@@ -872,10 +879,10 @@ if tern.chrome.tab_item ~= nil then
         id = "open-agent-issue",
         title = function(info) return "Open " .. (agentIssue(info) or "") end,
         icon = "list",
-        available = function(info) return agentIssue(info) ~= nil end,
+        available = function(info) return promptfile.openable(agentIssue(info)) ~= nil end,
         -- In a call of its own: the closing menu gives the focus back to the pane that had it, which would take it from the kata Pane.
         run = function(info)
-            local project, shortID = issueref.typed(agentIssue(info) or "")
+            local project, shortID = promptfile.openable(agentIssue(info))
             if project == nil or shortID == nil then return end
             tern.timer(1, function(cx: WindowCx?)
                 if cx then openKata(cx, "select-issue", project .. "/" .. shortID) end
@@ -1003,8 +1010,9 @@ local function followTitle(cx: WindowCx, ev: any)
     local st = paneState(ev.pane)
     if ev.title == "tern-kata" then st.relayed = false end
     if st.relayed then return end
+    -- Watched first: delivering reads transcripts, and Tern may stop the call there. The look ends once it is delivered.
+    pump(ev.pane)
     deliver(cx, ev.pane)
-    if not st.relayed then pump(ev.pane) end
 end
 
 tern.on("title", function(ev, cx)
@@ -1193,10 +1201,11 @@ local function currentCheck(): releases.Check
 end
 
 local function releaseCheck()
+    -- While the window stays open the check comes round again; it fetches only when an hour has passed since the last one.
+    -- Armed first, so a check Tern stops midway does not end the round; a few seconds over the hour, as the clock read below
+    -- can be a second past this one.
+    local again = tern.timer((releases.CHECK_EVERY + 5) * 1000, releaseCheck)
     withPluginDir(function()
-        -- While the window stays open the check comes round again; it fetches only when an hour has passed since the last one.
-        -- Armed before the check, so a check Tern stops midway does not end the round.
-        local again = tern.timer(releases.CHECK_EVERY * 1000, releaseCheck)
         local check = currentCheck()
         -- The variable and a linked plugin hold for the whole load; only the toggle can change meanwhile.
         local off = releases.offBecause(check)

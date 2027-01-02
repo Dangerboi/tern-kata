@@ -116,4 +116,61 @@ test("a url with no payload or a version the reader does not know is read as dec
     eq(r.shown.worker, nil)
 end)
 
+-- Tern stops a timer call over its time: the call that ran over raises, and so does every later call of that tick.
+test("a push stopped in its redraw is read again, so the mounts are drawn and it is received", function()
+    local shown: { [string]: any } = {}
+    local timers: { (cx: any) -> () } = {}
+    local received, over, dead = 0, false, false
+    local function call()
+        if dead then error("tern: timer exceeded 500 ms of wall time") end
+    end
+    local env: pushread.Env
+    local controller = mounts.new({
+        mount = function(id: string, spec: any) call(); shown[id] = spec.model end,
+        update = function(id: string, model: any)
+            call()
+            if over then
+                over, dead = false, true
+                call()
+            end
+            shown[id] = model
+        end,
+        unmount = function(): boolean call(); return true end,
+        kv = { get = function(key: string): any call(); return if key == "mounts.worker" then true else nil end, set = call },
+        now = function(): number call(); return 0 end,
+        timer = function(): { cancel: (any) -> () } call(); return { cancel = function() end } end,
+        log = call,
+        later = function(run: (cx: any) -> ()) call(); table.insert(timers, run) end,
+        redraw = call,
+        read_push = function(c: mounts.Controller, pane: number, u: string, cx: any, mayDecode: boolean): string
+            return pushread.read(c, env, pane, u, cx, mayDecode)
+        end,
+    })
+    controller:define({
+        id = "worker", title = "the worker widget", ui = "worker", slot = "statusbar.widget", toggle = "mounts.worker", follows_focus = true,
+        model = function(state: snapshot.Snapshot): any? return if state.worker ~= nil then { name = state.worker.executor } else nil end,
+    })
+    env = {
+        json = json,
+        own = function() call(); return true end,
+        migrate = call,
+        received = function() call(); received += 1 end,
+    }
+    local function fireAll()
+        while #timers > 0 do
+            dead = false
+            pcall(table.remove(timers, 1) :: any, "cx")
+        end
+    end
+    controller:focus("/a", 1, true)
+    controller:push(1, url("A", "alpha"))
+    fireAll()
+    eq(received, 1)
+    over = true
+    controller:push(1, url("A", "beta"))
+    fireAll()
+    eq(shown.worker.name, "beta")
+    eq(received, 2)
+end)
+
 harness.finish()

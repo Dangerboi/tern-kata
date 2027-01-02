@@ -65,15 +65,19 @@ end
 
 -- What a look that finds a launched Pane exited failing does: "silent" (close it) once it drew or handed over; else "wait" the first
 -- time, one more look, since Tern delivers the title event on its own path and a `kata tui` that fails at once may exit before it
--- arrives; then "toast" (a startup failure, close it), once.
+-- arrives; then "toast" (a startup failure, close it), until `M.saidFailure`.
 function M.exitVerdict(watch: Watch): "silent" | "wait" | "toast"
     if watch.toasted or not M.failedAtStartup(watch) then return "silent" end
     if not watch.exitSeen then
         watch.exitSeen = true
         return "wait"
     end
-    watch.toasted = true
     return "toast"
+end
+
+-- The startup failure was said. Told after the toast call, so a look stopped at the toast is followed by one that says it.
+function M.saidFailure(watch: Watch)
+    watch.toasted = true
 end
 
 -- One look at a launched Pane, given the Pane's info (`exited` is set once it exited) and `surfaceUp`, which asks whether its own
@@ -98,30 +102,51 @@ function M.waitedLongEnough(watch: Watch, now: number): boolean
 end
 
 -- A chain of looks made of one-shot timers. `on`: something is still waited for, which the look ends by setting it false; `armed`:
--- a timer for the next look is out. Tern stops a plugin call after 500 ms of wall time (1.1.0), a blocked native call included,
--- and nothing after that point runs.
-export type Looks = { on: boolean, armed: boolean }
+-- a timer for the next look is out; `turn` counts the armings, and only the newest one's timer runs; `stops` counts the looks in a
+-- row that did not run to their end. Tern stops a plugin call after 500 ms of wall time (1.1.0), a blocked native call included:
+-- every call after that raises, and nothing after it runs.
+export type Looks = { on: boolean, armed: boolean, turn: number, stops: number }
+
+-- How many looks in a row may be stopped before the chain ends: each stop pauses every timer of the plugin.
+local MAX_STOPS = 3
 
 function M.looks(): Looks
-    return { on = false, armed = false }
+    return { on = false, armed = false, turn = 0, stops = 0 }
+end
+
+-- A chain about to be started, or one whose arming was stopped, waits from `now`; what its looks saw of the Pane stays.
+function M.waitFrom(looks: Looks, watch: Watch, now: number)
+    if not (looks.on and looks.armed) then watch.since = now end
 end
 
 -- Starts the chain of `looks`, or leaves the one already out to carry on. `arm` runs a function once, later. Each look arms the
 -- next one before it does anything else, so a look that is stopped midway is followed by another. Should the arming itself be
--- stopped, the next call here starts the chain again.
-function M.keepLooking(looks: Looks, arm: (run: (cx: any) -> ()) -> (), look: (cx: any) -> ())
-    local function step(cx: any)
-        looks.armed = false
-        if not looks.on then return end
-        arm(step)
+-- stopped, the next call here starts the chain again. After `MAX_STOPS` stopped looks in a row the chain ends, and `giveUp`
+-- runs in a call of its own; the next call here starts a new chain.
+function M.keepLooking(looks: Looks, arm: (run: (cx: any) -> ()) -> (), look: (cx: any) -> (), giveUp: ((cx: any) -> ())?)
+    local function armNext()
+        looks.turn += 1
+        local turn = looks.turn
+        arm(function(cx: any)
+            -- A stopped arming may have left its timer out, and a later one replaced it.
+            if turn ~= looks.turn then return end
+            looks.armed = false
+            if not looks.on then return end
+            if looks.stops >= MAX_STOPS then
+                looks.on = false
+                if giveUp ~= nil then giveUp(cx) end
+                return
+            end
+            armNext()
+            looks.stops += 1
+            look(cx)
+            looks.stops = 0
+        end)
         looks.armed = true
-        look(cx)
     end
-    if not looks.armed then
-        arm(step)
-        looks.armed = true
-    end
+    if not looks.on then looks.stops = 0 end
     looks.on = true
+    if not looks.armed then armNext() end
 end
 
 return M
