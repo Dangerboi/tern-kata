@@ -85,8 +85,8 @@ func (g *handoffGate) drops(s os.Signal) bool {
 }
 
 // withSignals is parent ended by the first of signals as well; received is that signal, nil until one came, and stop
-// gives the signals back to their default handling, after which received also names one caught before. Only the first is caught: a second one ends the process at once, so a
-// command that does not wind down can still be killed with another ctrl+c.
+// gives the signals back to their default handling, after which received also names one caught before. Only the first is
+// caught: a second one ends the process at once, so a command that does not wind down can still be killed with another ctrl+c.
 func withSignals(parent context.Context, signals ...os.Signal) (ctx context.Context, received func() os.Signal, stop func()) {
 	return withGatedSignals(parent, nil, signals...)
 }

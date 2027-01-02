@@ -230,7 +230,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 			}
 			defer panes.done()
 			if err := servePane(ctx, plan, ws, ws.Request().URL.Query()); err != nil {
-				problems.print(ctx, "tern-kata serve: %v\n", err) //nolint:errcheck // there is no other place to say it
+				problems.print(ctx, "tern-kata serve: %v\n", err)
 			}
 		},
 	}}
@@ -247,7 +247,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	panes.wait()
 	// Said last, with nothing left to close or remove. ctx has ended by now, so print only starts the write and waitWritten bounds it.
 	if binary := replaced.Load(); binary != nil {
-		output.print(ctx, "tern-kata serve: %s was replaced; stopping so clients start the new one\n", *binary) //nolint:errcheck // nothing is left to stop
+		output.print(ctx, "tern-kata serve: %s was replaced; stopping so clients start the new one\n", *binary)
 	}
 	if !errors.Is(err, http.ErrServerClosed) {
 		return err

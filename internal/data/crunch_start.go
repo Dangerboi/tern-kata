@@ -271,7 +271,7 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 	// A failure from here on left an Issue behind, so a connection that changed meanwhile must not read as "not sent".
 	begun := func(err error) model.CrunchStarted {
 		if errors.Is(err, errStaleConnection) {
-			err = fmt.Errorf("The Issue %s was made, but no run started on it: %v", ref, err)
+			err = errors.New("The Issue " + ref + " was made, but no run started on it: " + err.Error())
 		}
 		return failed(err)
 	}
@@ -567,8 +567,8 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 		g.publishCrunchState(ctx, run)
 		if cmd.Stop && !crunchBusy(run) {
 			if out.Summary, out.Ended, err = g.endCrunch(ctx, run.IssueUID, crunchEnd{holdUntold: true}); err != nil {
-				// Not %w: the run is recorded as stopping, so a connection changed meanwhile must not read as "not sent".
-				err = fmt.Errorf("The run is stopping, but could not be ended now: %v", err)
+				// Not wrapped: the run is recorded as stopping, so a connection changed meanwhile must not read as "not sent".
+				err = errors.New("The run is stopping, but could not be ended now: " + err.Error())
 			}
 		}
 	}

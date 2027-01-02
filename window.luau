@@ -374,7 +374,9 @@ local function pump(pane: number)
     end, function(cx: WindowCx?)
         if not cx or paneStates[pane] ~= st then return end
         local clicked = false
-        for _, item in st.owed do clicked = clicked or item.act ~= "agent-states" end
+        for _, item in st.owed do
+            if item.act == "agent-states" then st.relayed = false else clicked = true end
+        end
         st.owed = {}
         if not clicked then return end
         cx:toast("error", "Cannot send the click", "Tern stopped the plugin for taking too long. Try again.")
@@ -402,7 +404,7 @@ local function openKata(cx: WindowCx, act: string?, value: string, inTab: boolea
     if act ~= nil then
         local existing = existingPane(cx)
         if existing then
-            -- Owed and watched before the calls Tern may stop. The watch drops what an unmarked Pane is owed, so mark it.
+            -- Owed and watched before the focus and the send, which Tern may stop. The watch drops what an unmarked Pane is owed, so mark it.
             owe(existing.pane, act, value)
             marked[existing.pane] = true
             pump(existing.pane)

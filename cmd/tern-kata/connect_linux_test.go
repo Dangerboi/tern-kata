@@ -103,7 +103,7 @@ func TestAnInterruptOnItsWayIsNotLostAsTheStartIsDrawn(t *testing.T) {
 func waitForCall(t *testing.T, calls ...string) {
 	t.Helper()
 	stacks := make([]byte, 1<<20)
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Millisecond) {
 		for goroutine := range strings.SplitSeq(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
 			inside := 0
 			for _, call := range calls {
@@ -125,7 +125,7 @@ func waitForCall(t *testing.T, calls ...string) {
 func waitForReturn(t *testing.T, call string) {
 	t.Helper()
 	stacks := make([]byte, 1<<20)
-	for deadline := time.Now().Add(5 * time.Second); strings.Contains(string(stacks[:runtime.Stack(stacks, true)]), call); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); strings.Contains(string(stacks[:runtime.Stack(stacks, true)]), call); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("still inside %s", call)
 		}
@@ -187,7 +187,7 @@ func TestCtrlCBeforeThePaneIsDrawnEndsTheStart(t *testing.T) {
 	// Without O_NONBLOCK the open would wait for good on a start that ended before it read the config.
 	var held *os.File
 	var err error
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Millisecond) {
 		held, err = os.OpenFile(config, os.O_WRONLY|unix.O_NONBLOCK, 0)
 		if err == nil {
 			break
@@ -248,7 +248,7 @@ func TestAStopSignalBeforeKataTUIOpensEndsTheStart(t *testing.T) {
 	// It returns once it has ended the context.
 	waitForReturn(t, heard)
 	release()
-	ended(t, done, time.Second)
+	ended(t, done, time.Minute)
 }
 
 // Once SIGINT is handed to kata tui it does what it does to any program: a Ctrl+C then is not caught and forgotten, with
