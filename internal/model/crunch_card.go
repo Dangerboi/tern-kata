@@ -526,21 +526,21 @@ func (m Model) settleCrunchPreview() Model {
 	return m
 }
 
-func crunchPreviewed(m Model, msg CrunchPreviewed) Model {
+func crunchPreviewed(m Model, msg CrunchPreviewed) (Model, []Cmd) {
 	card := m.Crunch
 	if !card.Open || !card.Previewing || card.ProjectID != msg.ProjectID {
-		return m
+		return m, nil
 	}
 	if asked, _, _ := card.PreviewOf.flags(); !reflect.DeepEqual(asked, msg.Flags) {
-		return m
+		return m, nil
 	}
 	m.Crunch.Previewing = false
 	if msg.Err != nil {
 		m.Crunch.BadField, m.Crunch.Err = "", cardFailure("preview", "the Crunch run", msg.Err)
-		return m
+		return m, nil
 	}
 	m.Crunch.Preview, m.Crunch.PreviewMerging = &msg.Plan, msg.Merging
-	return m
+	return m, []Cmd{RevealCrunchPreview{}}
 }
 
 func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {

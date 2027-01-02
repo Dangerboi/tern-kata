@@ -82,6 +82,22 @@ ctl click "$(cr_button Preview)"
 expect_tree "$(cr_at list)" "$(cr_says 'Would be worked (1)')"
 expect_tree "$(cr_at list)" "$(cr_says "$cr_short")"
 expect_tree "$(cr_at below)" "$(cr_says '1 Issue below P2 left out.')"
+# The card scrolls to the preview, which the options would otherwise keep below the visible part.
+cr_preview_shown() { # between the card's head and its buttons, from the list to the line below it
+  local card list list_h below below_h foot
+  card=$(rect "$cr_card") && list=$(rect "$(cr_at list)") && below=$(rect "$(cr_at below)") && foot=$(rect "$(cr_button Preview)") || return 1
+  cr_seen="card $card, list $list, below $below, buttons $foot"
+  read -r _ card _ <<<"$card"
+  read -r _ list _ list_h <<<"$list"
+  read -r _ below _ below_h <<<"$below"
+  read -r _ foot _ <<<"$foot"
+  ((list > card && list_h > 0 && list + list_h <= below && below + below_h <= foot))
+}
+for _ in {1..40}; do
+  cr_preview_shown && break
+  sleep 0.1
+done
+cr_preview_shown || die "the preview is not in the visible part of the card: ${cr_seen:-not drawn}"
 [[ ! -e $cr_record ]] || die "the preview wrote a run record: $(<"$cr_record")"
 
 # Starting closes the card; Shift+Z then shows the run.

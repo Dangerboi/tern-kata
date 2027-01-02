@@ -709,7 +709,7 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case CrunchDriven:
 		return crunchDriven(m, msg)
 	case CrunchPreviewed:
-		return crunchPreviewed(m, msg), nil
+		return crunchPreviewed(m, msg)
 	case TeamPausedSet:
 		return teamPausedSet(m, msg)
 	case AgentClosed:

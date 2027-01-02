@@ -1,7 +1,9 @@
 package driver_test
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/view"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 func crunchCardOpen(t *testing.T) driver.State {
@@ -117,4 +120,38 @@ func TestARunsCardNamesWhatItsLeadWorksWithout(t *testing.T) {
 	s.Model.CrunchRuns = []model.CrunchRun{{IssueUID: "r", IssueRef: "work#r", ProjectID: 7, Project: "work", State: model.CrunchRunning, LeadProgram: program.Pi}}
 	s = step(t, s, key("shift+z")).State
 	wantText(t, "a pi run", wireTextOf(t, s), "pi has no subagents")
+}
+
+func TestAPreviewIsBroughtIntoView(t *testing.T) {
+	work := model.CrunchPlan{Prepare: []model.CrunchCandidate{{UID: "a", Ref: "work#a", Title: "Fix it"}}}
+	for name, tc := range map[string]struct {
+		answer model.CrunchPreviewed
+		want   []tern.Op
+	}{
+		"work":    {model.CrunchPreviewed{Plan: work}, []tern.Op{tern.OpReveal("layer.crunch.list", "start")}},
+		"merging": {model.CrunchPreviewed{Plan: work, Merging: "It merges into main."}, []tern.Op{tern.OpReveal("layer.crunch.merging", "start")}},
+		"nothing": {model.CrunchPreviewed{}, []tern.Op{tern.OpReveal("layer.crunch.nothing", "start")}},
+		"failed":  {model.CrunchPreviewed{Err: errors.New("no daemon")}, nil},
+	} {
+		out := step(t, crunchCardOpen(t), key("ctrl+r"))
+		ask := out.Cmds[0].(model.PreviewCrunch)
+		tc.answer.ProjectID, tc.answer.Flags = ask.ProjectID, ask.Flags
+		got := step(t, out.State, tc.answer)
+		wantOps(t, got, tc.want...)
+		for _, op := range got.Ops {
+			if !slices.ContainsFunc(wireNodes(t, *got.View), func(n tern.WireNode) bool { return n.ID == op[1] }) {
+				t.Errorf("%s: %v names a node that is not drawn", name, op)
+			}
+		}
+		// A run that started meanwhile is what the card shows now.
+		running := out.State
+		running.Model.CrunchRuns = []model.CrunchRun{{IssueUID: "r", IssueRef: "work#r", ProjectID: ask.ProjectID, State: model.CrunchRunning}}
+		if ops := step(t, running, tc.answer).Ops; slices.ContainsFunc(ops, func(op tern.Op) bool { return op[0] == "reveal" }) {
+			t.Errorf("%s: a run's card was scrolled: %v", name, ops)
+		}
+		// The card may be closed before Tern gets to the reveal.
+		if gone := step(t, got.State, &tern.ErrorEvent{Msg: "unknown id layer.crunch.list"}); gone.Err != nil {
+			t.Errorf("%s: %v", name, gone.Err)
+		}
+	}
 }

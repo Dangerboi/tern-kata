@@ -2,6 +2,7 @@ package view
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -134,6 +135,11 @@ func ExpectedUnknownID(id string) bool {
 		return true
 	}
 	if IsIssueID(id) || IsBoardCardID(id) {
+		return true
+	}
+	// Changing a field or closing the card takes its preview away.
+	switch line, _ := strings.CutPrefix(id, LayerID(model.CardCrunch)+"."); line {
+	case "merging", "nothing", "list", "below":
 		return true
 	}
 	// The tab names go when the detail turns to loading another Issue before Tern runs the tab switch's reveal.

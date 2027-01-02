@@ -22,6 +22,10 @@ type Scroll struct {
 // tab a jump or a back lands on. The Pane driver sends it only while the Issue detail's tabs are drawn.
 type RevealActivityTab struct{}
 
+// RevealCrunchPreview asks for the preview that just came to be brought into view: it is drawn below the options, outside a
+// card they fill.
+type RevealCrunchPreview struct{}
+
 // UICmd marks a Cmd the Pane driver carries out on Tern or the terminal itself: it never reaches the gateway and never clears
 // the Undo history.
 type UICmd interface {
@@ -29,12 +33,14 @@ type UICmd interface {
 	uiOnly()
 }
 
-func (Scroll) cmd()               {}
-func (Scroll) uiOnly()            {}
-func (RevealActivityTab) cmd()    {}
-func (RevealActivityTab) uiOnly() {}
-func (OpenDraftEditor) uiOnly()   {}
-func (CloseSelectMenu) uiOnly()   {}
+func (Scroll) cmd()                 {}
+func (Scroll) uiOnly()              {}
+func (RevealActivityTab) cmd()      {}
+func (RevealActivityTab) uiOnly()   {}
+func (RevealCrunchPreview) cmd()    {}
+func (RevealCrunchPreview) uiOnly() {}
+func (OpenDraftEditor) uiOnly()     {}
+func (CloseSelectMenu) uiOnly()     {}
 
 func (m Model) DetailDrawn() bool {
 	if m.OnJobs() {
