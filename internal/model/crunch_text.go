@@ -144,10 +144,6 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 		}
 		switch t.Stage {
 		case CrunchClosed:
-			// A commit on a closed Issue says that it still waits for its merge.
-			if t.Commit != "" && t.Branch != "" {
-				line += crunchBranch(t)
-			}
 			closed = append(closed, line)
 		case CrunchParked:
 			if t.PR != nil {

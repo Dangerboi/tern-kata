@@ -300,7 +300,7 @@ A closed Issue waits for the lead to accept it: the lead reads the report and ru
 
 The run writes a summary as a comment on its own Issue, titled "Crunch run", and closes that Issue. The summary lists what was closed, handed over, needs you, is blocked and by what, was skipped and was left out, and the questions that got no answer. After a stop it also lists what was not started. Every Issue the run took is linked to it as related.
 
-The summary names each finished branch and the folder it was made in, as does the message on an Issue handed to you as finished. The branch of a git worktree is in your repository already. An ovnfs checkout has a repository of its own: `git fetch <folder> <branch>:<branch>`, run in your repository, brings the branch over.
+For an Issue handed to you as finished, the summary and the message on the Issue name the branch and the folder it was made in. The branch of a git worktree is in your repository already. An ovnfs checkout has a repository of its own: `git fetch <folder> <branch>:<branch>`, run in your repository, brings the branch over. Take another name after the colon when you have that branch already.
 
 These stay after the run:
 
