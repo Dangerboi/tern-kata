@@ -21,7 +21,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Claude Code agents can be messaged and interrupted, continue their session after a restart, and can coordinate or join a Team. The Agent card shows the question or permission they wait on and a usage limit or login error.
 - The Agent badge and card show whether a Claude Code, pi or Codex agent is working, waiting for you, idle or exited. A waiting one raises an Attention request, as an omp agent does. An agent reads state unknown until its program has reported once, and can read unknown on another host or under Windows `cmd.exe`.
 
-#### Window plugin
+#### Tern window
 
 - Right-click a Tern tab whose focused pane is an agent of this machine and choose **Open `project#id`** to open its Issue in the kata Pane. Needs Tern 1.1.0.
 
@@ -31,7 +31,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Where messages, interrupt or a team are off for a Claude Code, pi or Codex agent, the reason now names the program.
 
-#### Window plugin
+#### Tern window
 
 - The kata Pane is no longer listed among Tern's agents (Tern 1.0.8 or later). It counts as a terminal now, so Tern's broadcast input can include it.
 
@@ -60,7 +60,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - The worker widget shows again right after a plugin reload when nothing else is in the widget bar, not only at your next click (seen with Tern 1.0.8).
 - The worker widget comes back by itself when Tern cannot read the plugin's stored state at first.
 
-#### Window plugin
+#### Tern window
 
 - A click sent to a kata Pane that is still starting is no longer lost when Tern stops the plugin for taking too long, as Tern 1.1.0 does after half a second. The hourly update check goes on after such a stop too.
 
