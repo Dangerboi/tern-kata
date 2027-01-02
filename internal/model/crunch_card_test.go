@@ -49,14 +49,77 @@ func TestShiftZOpensTheCrunchCardForTheProjectShownAtItsDefaults(t *testing.T) {
 	if m.TopCard() != model.CardCrunch || m.CurrentMode() != model.ModeCrunch || m.Crunch.ProjectID != 7 || m.Crunch.Values != want {
 		t.Fatalf("card %v, mode %s, state %+v", m.TopCard(), m.CurrentMode(), m.Crunch)
 	}
-	other := crunchPane(t)
-	other.Collection = model.InboxCollection()
-	if after, _ := press(other, "shift+z"); after.TopCard() == model.CardCrunch {
-		t.Error("the card opened with no Project shown")
+}
+
+// threeProjects is a Pane with no folder's Project, on collection, with a run in play.
+func threeProjects(t *testing.T, collection model.Collection) model.Model {
+	t.Helper()
+	m := crunchPane(t)
+	m.Bound = false
+	for i, name := range []string{"work", "play", "Art"} {
+		m.Snapshot.Catalog = append(m.Snapshot.Catalog, model.CatalogProject{Project: model.Project{ID: int64(7 + i), UID: "p" + name, Name: name}})
+	}
+	m.Snapshot.Catalog = append(m.Snapshot.Catalog, model.CatalogProject{Project: model.Project{ID: 20, UID: "pold", Name: "old", Archived: true}})
+	run := crunchRun(model.CrunchRunning)
+	run.ProjectID, run.Project = 8, "play"
+	m.CrunchRuns, m.Collection = []model.CrunchRun{run}, collection
+	return m
+}
+
+func TestTheCardOpensWithNoProjectShownAndStartsNoneUntilOneIsChosen(t *testing.T) {
+	m, cmds := press(threeProjects(t, model.InboxCollection()), "shift+z")
+	set, _ := m.CardChoices(model.CardCrunch, model.CrunchCardProject)
+	if want := []string{"Choose a Project", "Art", "work"}; m.TopCard() != model.CardCrunch || m.Crunch.Field != model.CrunchCardProject || !slices.Equal(set.Labels, want) || set.Chosen != 0 {
+		t.Fatalf("card %v on %q, choices %+v, want %q", m.TopCard(), m.Crunch.Field, set, want)
+	}
+	if _, asked := agentCmd[model.LoadFieldLabels](cmds); asked {
+		t.Error("labels were read with no Project")
+	}
+	for _, chord := range []string{"ctrl+t", "ctrl+r"} {
+		after, cmds := press(m, chord)
+		_, started := agentCmd[model.StartCrunch](cmds)
+		_, previewed := agentCmd[model.PreviewCrunch](cmds)
+		if started || previewed || !after.Crunch.Open || !strings.Contains(after.Notice, "hoose a Project first") {
+			t.Errorf("%s with no Project: started %v, previewed %v, notice %q", chord, started, previewed, after.Notice)
+		}
 	}
 }
 
-func TestTheMenuOffersCrunchOnlyWithAProjectShown(t *testing.T) {
+func TestChoosingAProjectOnTheCardBringsItsLabelsAndDropsThePreview(t *testing.T) {
+	m, _ := press(threeProjects(t, model.ProjectCollection("pwork", "work")), "shift+z")
+	m, _ = model.Update(m, model.FieldLabelsLoaded{UID: "crunch-labels/0/7", Labels: []string{"bug"}})
+	m, asked := press(m, "ctrl+r")
+	ask, _ := agentCmd[model.PreviewCrunch](asked)
+	m, cmds := model.Update(m, model.ChooseMsg{Field: model.CrunchCardProject, Index: 0})
+	read, ok := agentCmd[model.LoadFieldLabels](cmds)
+	if m.Crunch.Project != "Art" || m.Crunch.ProjectID != 9 || m.Crunch.Labels != nil || m.Crunch.Previewing || !ok || read.ProjectID != 9 {
+		t.Fatalf("card %+v, labels read %+v (%v)", m.Crunch, read, ok)
+	}
+	late, _ := model.Update(m, model.CrunchPreviewed{ProjectID: 7, Flags: ask.Flags})
+	late, _ = model.Update(late, model.FieldLabelsLoaded{UID: "crunch-labels/0/7", Labels: []string{"bug"}})
+	if late.Crunch.Preview != nil || late.Crunch.Labels != nil {
+		t.Errorf("the other Project's answers were taken: %+v", late.Crunch)
+	}
+	_, cmds = press(m, "ctrl+t")
+	if start, ok := agentCmd[model.StartCrunch](cmds); !ok || start.ProjectID != 9 || start.ProjectName != "Art" || start.Workspace != "" {
+		t.Errorf("start %+v (%v)", start, ok)
+	}
+}
+
+func TestANewRunIsOfferedBesideARunThatIsOn(t *testing.T) {
+	m := threeProjects(t, model.ProjectCollection("pplay", "play"))
+	m, _ = press(m, "7")
+	shown, _ := press(m, "shift+z")
+	if _, on := shown.CrunchRunShown(); !on {
+		t.Error("shift+z does not show the Project's run")
+	}
+	fresh, _ := press(m, "n")
+	if _, on := fresh.CrunchRunShown(); on || fresh.TopCard() != model.CardCrunch || fresh.Crunch.ProjectID != 0 {
+		t.Errorf("n: card %v, %+v", fresh.TopCard(), fresh.Crunch)
+	}
+}
+
+func TestTheMenuOffersCrunchWithAndWithoutAProjectShown(t *testing.T) {
 	m := crunchPane(t)
 	m.Collections = []model.Collection{model.InboxCollection(), m.Collection}
 	has := func(m model.Model) bool {
@@ -70,8 +133,8 @@ func TestTheMenuOffersCrunchOnlyWithAProjectShown(t *testing.T) {
 		t.Errorf("picking the row opened %v", opened.TopCard())
 	}
 	m.Collection = model.InboxCollection()
-	if has(m) {
-		t.Error("the Menu offers Crunch with no Project shown")
+	if !has(m) {
+		t.Error("no Crunch row in the Menu of the Inbox")
 	}
 }
 
@@ -763,5 +826,23 @@ func TestTheArrowsScrollTheCrunchPreviewWhileItIsShown(t *testing.T) {
 	m, _ = press(m, "down")
 	if _, picked := m.CrunchLabels(); m.Crunch.Cursor != 1 || picked != 0 {
 		t.Errorf("cursor %d, picked %d", m.Crunch.Cursor, picked)
+	}
+}
+
+func TestTheProjectFieldNamesTheHeldProjectAlsoWhenItLeftTheCatalog(t *testing.T) {
+	m, _ := press(threeProjects(t, model.ProjectCollection("pwork", "work")), "shift+z")
+	m.Snapshot.Catalog[0].Project.Archived = true
+	if set, _ := m.CardChoices(model.CardCrunch, model.CrunchCardProject); set.Labels[set.Chosen] != "work" {
+		t.Errorf("the field shows %q while the card holds work: %q", set.Labels[set.Chosen], set.Labels)
+	}
+}
+
+func TestShiftZInTheInboxShowsTheRunOfTheFoldersProject(t *testing.T) {
+	m := crunchPane(t)
+	m.Bound, m.Collection = true, model.InboxCollection()
+	m.CrunchRuns = []model.CrunchRun{{IssueUID: "r", ProjectID: m.Project.ID, Project: m.Project.Name, State: model.CrunchRunning}}
+	m, _ = press(m, "shift+z")
+	if _, on := m.CrunchRunShown(); m.TopCard() != model.CardCrunch || !on {
+		t.Errorf("card %v, run shown %v, Project %d", m.TopCard(), on, m.Crunch.ProjectID)
 	}
 }

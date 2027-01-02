@@ -48,8 +48,8 @@ _tern_kata() {
 		crunch)
 			if [[ $cur == -* ]]; then
 				case ${COMP_WORDS[2]} in
-				status) words="--json" ;;
-				pause | stop) ;;
+				status) words="--project --json" ;;
+				pause | stop) words="--project" ;;
 				*) words="%[13]s" ;;
 				esac
 			elif [[ $COMP_CWORD -eq 2 ]]; then
@@ -217,6 +217,7 @@ func fishCrunch(line func(string, ...any)) {
 	words := strings.Join(crunchWords, " ")
 	line("-n '__fish_seen_subcommand_from crunch; and not __fish_seen_subcommand_from %s' -a '%s'", words, words)
 	fishTableFlags(line, crunchFlags, "crunch; and not __fish_seen_subcommand_from "+words)
+	line("-n '__fish_seen_subcommand_from crunch; and __fish_seen_subcommand_from %s' -l project -x -d 'the Project whose run it is'", words)
 	verbs := strings.Join(crunchLeadVerbs(), " ")
 	line("-n '__fish_seen_subcommand_from crunch-lead; and not __fish_seen_subcommand_from %s' -a '%s'", verbs, verbs)
 	for _, form := range crunchLeadForms {

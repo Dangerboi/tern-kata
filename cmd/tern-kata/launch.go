@@ -644,9 +644,9 @@ Usage:
   tern-kata team pause <ref> [--json] [--daemon <name>]
   tern-kata team resume <ref> [--json] [--daemon <name>]
   tern-kata team drive [--daemon <name>]
-  tern-kata crunch pause|stop
-  tern-kata crunch status [--json]
-  tern-kata crunch [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify] [--pr] [--merge] [--full-agents] [--split|--tab|--background] [--dry-run]
+  tern-kata crunch pause|stop [--project <name>]
+  tern-kata crunch status [--project <name>] [--json]
+  tern-kata crunch [--project <name>] [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify] [--pr] [--merge] [--full-agents] [--split|--tab|--background] [--dry-run]
   tern-kata crunch-lead state|next [--json]
   tern-kata crunch-lead prepared <ref> --files <a,b> --design-file <file> [--hold <q,q>]
   tern-kata crunch-lead question <ref> --file <q.json> [--replaces <id>]
@@ -844,9 +844,14 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 --daemon <name> drives the teams of that daemon instead.
                                 It drives the Crunch runs too, a failure of one never stopping
                                 the other, and prints their lines the same way
-  crunch [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify]
-         [--full-agents] [--split|--tab|--background] [--dry-run]
-                                work through the ready Issues of the folder's Project: a lead
+  crunch [--project <name>] [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>]
+         [--parallel <n>] [--verify] [--full-agents] [--split|--tab|--background] [--dry-run]
+                                work through the ready Issues of the folder's Project, or of
+                                the one --project names from any folder (also for pause, stop
+                                and status). That Project's folder is this one when it is the
+                                Project's, else the one its run works in, its checkout in
+                                agent.toml or worker.toml, or the main checkout tern-kata was
+                                opened in. A lead
                                 agent on the run's own Issue prepares each one, asks you what it
                                 cannot settle, and has a subagent work it in a worktree of its
                                 own. It takes P3 and more urgent; --priority moves that floor

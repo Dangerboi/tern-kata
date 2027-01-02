@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"strings"
 	"time"
 )
@@ -202,3 +203,6 @@ type CrunchLeadAnswered struct {
 }
 
 func (CrunchLeadAnswered) msg() {}
+
+// ErrNoProjectFolder says that nothing names a folder of this host for the Project.
+var ErrNoProjectFolder = errors.New("no checkout is known")

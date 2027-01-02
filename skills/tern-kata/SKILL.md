@@ -69,11 +69,11 @@ tern-kata worktree remove <ref> [--json]             # remove the Issue's worktr
 
 ## Crunch
 
-A Crunch run has a lead agent work through the ready Issues of the folder's Project, each by a subagent on its own branch. Start, resume or stop one only when the user asks: it claims many Issues and spends model usage.
+A Crunch run has a lead agent work through the ready Issues of the folder's Project, or the one `--project` names, each by a subagent on its own branch. Start, resume or stop one only when the user asks: it claims many Issues and spends model usage.
 
 ```bash
 tern-kata crunch --dry-run [flags]       # order, what waits and what is left out, with reasons; starts nothing
-tern-kata crunch [--label L] [--priority P0-P4 | --all] [--limit N] [--parallel N] [--verify] [--full-agents] [--pr] [--merge] [--tab|--split|--background]
+tern-kata crunch [--project NAME] [--label L] [--priority P0-P4 | --all] [--limit N] [--parallel N] [--verify] [--full-agents] [--pr] [--merge] [--tab|--split|--background]
 tern-kata crunch                         # on a paused run: resume it with its own flags
 tern-kata crunch status [--json]         # {run, plan}: state, why it is paused, Issues by stage, what waits for what
 tern-kata crunch pause                   # start nothing more; subagents at work finish
@@ -86,6 +86,7 @@ tern-kata crunch stop                    # the same, then end with a summary on 
 - Without `--pr`, finished work stays on its branch. Issues that depend on it start only once it is merged: into the remote's default branch as last fetched, or the checked-out branch without a remote.
 - Before resuming, read the pause reason in `status` and have its cause fixed.
 - Leave the Issues that `status` lists as working to the run, with their worktrees and branches.
+- `--project NAME` works from any folder, also with `status`, `pause` and `stop`. When it says no checkout is known, pass on what it says to add; do not guess a folder.
 - `tern-kata crunch-lead` is for the run's lead only (`TERN_KATA_CRUNCH` is set in its session). If that is you, run `tern-kata crunch-lead next` and do what it says.
 - Guide: https://github.com/Dangerboi/tern-kata/blob/main/docs/guide/crunch.md
 

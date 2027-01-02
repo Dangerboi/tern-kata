@@ -2657,7 +2657,7 @@ func TestCrunchRefusalFollowsTheProgramsAbilities(t *testing.T) {
 		{"pi", model.CrunchFlags{FullAgents: true, Verify: true}, "--verify"},
 		{"aider", model.CrunchFlags{FullAgents: true}, "Crunch needs omp"},
 	} {
-		got := crunchRefusal(AgentSettings{Command: []string{c.command}, Name: "a"}, "me", c.flags)
+		got := crunchRefusal(AgentSettings{Command: []string{c.command}, Name: "a"}, "demo", "me", c.flags)
 		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
 			t.Errorf("%s %+v: %q, want %q", c.command, c.flags, got, c.want)
 		}

@@ -134,7 +134,7 @@ func writeCommitStep(b *strings.Builder) {
 func writeChecksStep(b *strings.Builder) { b.WriteString("3. Rerun the project's checks.\n") }
 
 func writeConfirmCheckoutStep(b *strings.Builder, wt worktree.Result, then string) {
-	fmt.Fprintf(b, "4. Confirm that %s still has %s checked out (%s); if it does not, hand off.%s\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan("git -C "+quoteArg(wt.Checkout)+" branch --show-current"), then)
+	fmt.Fprintf(b, "4. Confirm that %s still has %s checked out (%s); if it does not, hand off.%s\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan("git -C "+QuoteArg(wt.Checkout)+" branch --show-current"), then)
 }
 
 // writeGitFinish is how an agent in a git worktree finishes: it merges its own branch into the upstream in the checkout, never pushes,
@@ -142,10 +142,10 @@ func writeConfirmCheckoutStep(b *strings.Builder, wt worktree.Result, then strin
 func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\nWhen the work is done and verified, merge your own branch. In this order:\n\n")
 	writeCommitStep(b)
-	fmt.Fprintf(b, "2. %s in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.\n", codeSpan("git rebase "+quoteArg(wt.Upstream)))
+	fmt.Fprintf(b, "2. %s in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.\n", codeSpan("git rebase "+QuoteArg(wt.Upstream)))
 	writeChecksStep(b)
-	writeConfirmCheckoutStep(b, wt, fmt.Sprintf(" Then %s.", codeSpan("git -C "+quoteArg(wt.Checkout)+" merge --ff-only "+quoteArg(wt.Branch))))
-	fmt.Fprintf(b, "5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit %s prints after the merge.\n\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" rev-parse HEAD"))
+	writeConfirmCheckoutStep(b, wt, fmt.Sprintf(" Then %s.", codeSpan("git -C "+QuoteArg(wt.Checkout)+" merge --ff-only "+QuoteArg(wt.Branch))))
+	fmt.Fprintf(b, "5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit %s prints after the merge.\n\n", codeSpan("git -C "+QuoteArg(wt.Checkout)+" rev-parse HEAD"))
 	fmt.Fprintf(b, "- If the fast-forward fails because %s moved, rebase, check and try once more.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")
 	b.WriteString("- If git refuses the fast-forward because of uncommitted changes in the checkout, hand off; don't touch them.\n")
@@ -157,11 +157,11 @@ func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\nWhen the work is done and verified, land your own branch. In this order:\n\n")
 	writeCommitStep(b)
-	fmt.Fprintf(b, "2. %s in your ovnfs checkout. If git refuses because another agent has uncommitted changes in your ovnfs checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.\n", codeSpan("git fetch "+quoteArg(wt.Checkout)+" "+quoteArg(wt.Upstream)+" && git rebase FETCH_HEAD"))
+	fmt.Fprintf(b, "2. %s in your ovnfs checkout. If git refuses because another agent has uncommitted changes in your ovnfs checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.\n", codeSpan("git fetch "+QuoteArg(wt.Checkout)+" "+QuoteArg(wt.Upstream)+" && git rebase FETCH_HEAD"))
 	writeChecksStep(b)
 	writeConfirmCheckoutStep(b, wt, "")
 	fmt.Fprintf(b, "5. %s, without `--rebase`. `--skip-dirty` lands your commits and leaves the uncommitted changes in your ovnfs checkout where they are: the copy of the kata binding, or another agent's; never commit, stash or discard them for that agent. Before closing, run `git status --short` in your ovnfs checkout and check that only the copy of the kata binding and changes of other agents sharing the checkout remain; commit anything else of yours and land again.\n", codeSpan("ovnfs land "+wt.Name+" --skip-dirty"))
-	fmt.Fprintf(b, "6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit %s prints after the land.\n\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" rev-parse HEAD"))
+	fmt.Fprintf(b, "6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit %s prints after the land.\n\n", codeSpan("git -C "+QuoteArg(wt.Checkout)+" rev-parse HEAD"))
 	fmt.Fprintf(b, "- If `ovnfs land` refuses because %s moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")
 	fmt.Fprintf(b, "- Never run `ovnfs rm`, `ovnfs apply` or `ovnfs land --rebase`, and don't touch the uncommitted changes in %s, the folder your ovnfs checkout was made from: `ovnfs land` keeps them. The Pane removes your ovnfs checkout once everything is landed.\n", codeSpan(wt.Checkout))
@@ -174,10 +174,10 @@ func writeHandOffBullet(b *strings.Builder, ref string, wt worktree.Result, refu
 	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when %s no longer has %s checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when %s. Its `work.attention_msg` names the branch %s and the reason. Closing %s is only for a %s branch.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), refusal, codeSpan(wt.Branch), ref, done)
 }
 
-// quoteArg is arg as one word of the bash command a prompt names: in single quotes, which bash does not expand, so a path or branch with
+// QuoteArg is arg as one word of the bash command a prompt names: in single quotes, which bash does not expand, so a path or branch with
 // a space, a `$`, a backtick or a backslash (a Windows or UNC path) reaches the command as it is. A single quote in arg ends the quoted
 // part, is escaped with a backslash and starts a new quoted part.
-func quoteArg(arg string) string {
+func QuoteArg(arg string) string {
 	return `'` + strings.ReplaceAll(arg, `'`, `'\''`) + `'`
 }
 

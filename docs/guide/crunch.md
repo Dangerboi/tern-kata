@@ -40,9 +40,9 @@ The programs run with your own settings. tern-kata adds no permission or sandbox
 
 ## Start a run
 
-**In the Pane:** press `Shift+Z` on the Issues Page while it shows a Project, or click **Crunch** above the list (hidden in a narrow Pane), or choose **Crunch** in the Menu. The card holds the options. Under **Label** it names the Project's labels that start with what you typed: `↓`/`↑` pick one (with a preview shown they scroll that), and `Ctrl+Space` fills it in. **Preview** (`Ctrl+R`) shows what a run would work on, and **Split** (`Ctrl+S`), **Tab** (`Ctrl+T`) or **Background** (`Ctrl+G`) starts it with the lead in that place. A start that would find nothing to work on makes no run: the card opens again and says why, such as a label no open Issue has.
+**In the Pane:** press `Shift+Z` on the Issues Page or the [Crunch Page](#the-crunch-page), or click **Crunch** above the list (hidden in a narrow Pane), or choose **Crunch** in the Menu. The card holds the options. **Project** is the one shown, or the one of your folder when the list shows no single Project. You can choose any other that has no run. Under **Label** it names the Project's labels that start with what you typed: `↓`/`↑` pick one (with a preview shown they scroll that), and `Ctrl+Space` fills it in. **Preview** (`Ctrl+R`) shows what a run would work on, and **Split** (`Ctrl+S`), **Tab** (`Ctrl+T`) or **Background** (`Ctrl+G`) starts it with the lead in that place. A start that would find nothing to work on makes no run: the card opens again and says why, such as a label no open Issue has.
 
-![The Crunch card for acme-shop with "p" typed into Label: under the field the labels payments (picked) and performance, then Lowest priority on P3, Every priority, Limit, Parallel, Verify and Pull requests, and the buttons Split, Tab, Background, Preview and Cancel](../images/crunch-card.png)
+![The Crunch card for acme-shop: the Project field, "p" typed into Label with the labels payments (picked) and performance under it, then Lowest priority on P3, Every priority, Limit, Parallel and Verify, and the buttons Split, Tab, Background, Preview and Cancel](../images/crunch-card.png)
 
 **From a shell**, in a folder bound to the Project:
 
@@ -50,7 +50,18 @@ The programs run with your own settings. tern-kata adds no permission or sandbox
 tern-kata crunch --dry-run                      # what a run would do; starts nothing
 tern-kata crunch                                # start, with the lead in a new tab
 tern-kata crunch --label bug --priority P2 --limit 5 --parallel 2
+tern-kata crunch --project shop --label bug     # the Project shop, from any folder
 ```
+
+Without `--project` the command works on the Project of the folder you are in. `status`, `pause` and `stop` take `--project` too.
+
+**The Project's folder.** A run needs the folder with the Project's code, and kata does not keep track of it. For a Project other than the one of your folder or Pane, tern-kata takes the first of these:
+
+1. The folder its run already works in.
+2. Its `checkout` in `agent.toml`, or else the first checkout `worker.toml` lists for it ([Agents](agents.md)).
+3. A folder of that Project that you opened tern-kata in before, or ran `tern-kata crunch` in. It remembers the first one and keeps it while it is there, in `folders.json` in its state folder. Linked worktrees, ovnfs checkouts of a git repository and other folders whose git directory is elsewhere are not remembered: name those as `checkout`.
+
+With none of them the preview and the start are refused and say what to add.
 
 A start that would find nothing to work on fails with the reason, and `--dry-run` gives the same one.
 
@@ -107,9 +118,13 @@ Your answers are saved as comments on the Issues too.
 
 ## The Crunch page
 
-While a run of the Project shown is on or paused, the Page bar and the Menu have a **Crunch** Page (`7`). It goes when the run ends, and the Pane says so.
+The Crunch Page (`7`) shows the run of the Project shown, and with no Project the runs of all. **New run…** (`N`) opens the start card, also while a run is on: you then choose another Project.
 
-The waiting questions come first, the one that holds up most at the top, each with its ticket, its findings, its choices with the recommendation marked, and the tickets it holds up. Below them is the state of the run: being worked, waiting on pull requests, waiting and for what, closed, handed over, skipped and left out.
+**Without a run** the Page lists the Project's last ten runs with what became of their Issues. `Enter` or a click opens a run's own ticket, with its summary.
+
+**Runs in other Projects** are listed in both cases, with how many questions wait for you. A click shows that Project's run, and `S` goes from one to the next.
+
+**While a run is on or paused**, the waiting questions come first, the one that holds up most at the top, each with its ticket, its findings, its choices with the recommendation marked, and the tickets it holds up. Below them is the state of the run: being worked, waiting on pull requests, waiting and for what, closed, handed over, skipped and left out.
 
 ![The Crunch Page with two waiting questions: the first, "Should the badge count items or products?", shows its findings and the choices "Count items everywhere (recommended)" and "Count products everywhere", with Own words, Put off and Take all recommendations; below, the two Issues that wait for an answer](../images/crunch-page.png)
 
@@ -120,7 +135,7 @@ The waiting questions come first, the one that holds up most at the top, each wi
 | `P`, **Put off** | Leave the question for later. The lead asks it again once nothing else can be started or is being worked. Putting it off does not count as asking it. |
 | `A`, **Take all recommendations** | Answer every listed question that has a recommendation and is not put off |
 
-The keys act on the selected question, also when the list reorders. Once it is answered, replaced or gone, nothing is selected until you move. A question that changed since the Page was drawn is not answered, and the Notice says what changed. If your own words cannot be sent, the card stays with them, also when the run ends meanwhile.
+The keys act on the selected question, also when the list reorders. Once it is answered, replaced or gone, nothing is selected until you move. The same holds when another run comes onto the open Page, also after `S`. A question that changed since the Page was drawn is not answered, and the Notice says what changed. If your own words cannot be sent, the card stays with them, also when the run ends meanwhile.
 
 An answer is written on the ticket and the lead is told which questions were answered. With `--full-agents` the ticket's own agent is told too, and waits for the lead to say when to go on. The first answer counts: a form the lead has open stays open, and its answer to the same question is refused with the first one. A question that replaces another says which one, and only the new one can be answered.
 

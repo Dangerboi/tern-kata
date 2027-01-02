@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/teammate"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
@@ -258,7 +259,7 @@ func (c AgentConfig) For(project string) AgentSettings {
 
 // AgentDir is the directory an agent starts in, first match winning: the Binding's workspace (binding, non-empty only when the
 // Issue's Project is the Binding), agent.toml's checkout for the Project (settings), the first checkout worker.toml lists for
-// the Project at workerConfigPath. None is ErrNoAgentDir. A worker.toml that is missing or does not load has no checkouts.
+// the Project at workerConfigPath. None is model.ErrNoProjectFolder. A worker.toml that is missing or does not load has no checkouts.
 func AgentDir(binding, project string, settings AgentSettings, workerConfigPath string) (string, error) {
 	if binding != "" {
 		return binding, nil
@@ -273,5 +274,5 @@ func AgentDir(binding, project string, settings AgentSettings, workerConfigPath 
 			}
 		}
 	}
-	return "", fmt.Errorf("no checkout is known for Project %q; add [projects.%s] checkout to %s", project, project, AgentConfigFile)
+	return "", fmt.Errorf("%w for Project %q; add [projects.%s] checkout to %s", model.ErrNoProjectFolder, project, project, AgentConfigFile)
 }

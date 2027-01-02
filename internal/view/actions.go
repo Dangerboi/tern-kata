@@ -30,6 +30,7 @@ const (
 	jobAct             = "job"
 	runAct             = "run"
 	crunchQuestionAct  = "crunch-question"
+	crunchPlaceAct     = "crunch-place"
 	crunchOptionAct    = "crunch-option"
 	attentionAct       = "attention"
 	openJobAct         = "open-job"
@@ -161,6 +162,7 @@ var uidActs = map[string]func(value string) model.Msg{
 	jobAct:            func(v string) model.Msg { return model.JobSelectMsg{UID: v} },
 	jobOpenAct:        func(v string) model.Msg { return model.JobOpenMsg{UID: v} },
 	runOpenAct:        func(v string) model.Msg { return model.RunOpenMsg{UID: v} },
+	crunchPlaceAct:    func(v string) model.Msg { return model.CrunchPlaceSelectMsg{UID: v} },
 	crunchQuestionAct: func(v string) model.Msg { return model.CrunchQuestionSelectMsg{ID: v} },
 	crunchOptionAct:   decodeCrunchOption,
 	attentionOpenAct:  func(v string) model.Msg { return model.AttentionOpenMsg{UID: v} },

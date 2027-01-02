@@ -9,8 +9,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Agents
 
 - Crunch works through a Project's ready Issues: a lead agent prepares them, asks you what it cannot decide, and has each worked by a subagent on its own branch. Start it with `Shift+Z` or `tern-kata crunch`. The lead and its agents can be omp, Claude Code, pi (with `--full-agents`) or Codex.
+  - It works on the Project shown or on any other: choose it on the start card, or name it with `--project <name>` from any folder.
   - Preview a run first, and choose its label, lowest priority and limits. The card suggests the Project's labels as you type. A start that would find nothing to work on is refused with the reason, such as a label no open Issue has. You can pause, resume and stop it.
-  - While a run is on or paused, a **Crunch** Page (`7`, or the Menu) lists its waiting questions, the one that holds up most first. Choose an answer, write your own, put one off or take all recommendations. A waiting question also raises an Attention request.
+  - A **Crunch** Page (`7`) lists the run's waiting questions, the one that holds up most first. Choose an answer, write your own, put one off or take all recommendations. A waiting question also raises an Attention request. Without a run the Page lists the Project's earlier ones, and it always lists the runs in other Projects.
   - With `--full-agents`, or "Full agents" on the start card, each Issue is worked by an agent in a terminal of its own that you can open and write to. It goes on if the lead stops.
   - Finished work stays on its branch. For an Issue handed to you as finished, the summary names the branch and its folder. Issues that depend on it wait until you merge it.
   - With `--pr`, the run pushes each finished branch and opens a pull request for it, in the upstream repository when you work in a fork. Needs a GitHub remote and a logged-in `gh`.

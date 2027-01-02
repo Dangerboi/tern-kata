@@ -7,7 +7,7 @@ generated: { by: omp/claude-opus-5-6, at: 2026-12-26T23:14:20Z }
 
 # Pages and the Board
 
-tern-kata shows a Project through six Pages, and a seventh while a [Crunch run](crunch.md) is on or paused. This guide covers how the plugin is put together, the Page bar, the Issues Page, the Board Page and the Attention Page. The [Jobs](jobs.md), [Runs](runs.md) and [Workflows](workflows.md) Pages have their own guides.
+tern-kata shows a Project through seven Pages. This guide covers how the plugin is put together, the Page bar, the Issues Page, the Board Page and the Attention Page. The [Jobs](jobs.md), [Runs](runs.md), [Workflows](workflows.md) and [Crunch](crunch.md#the-crunch-page) Pages have their own guides.
 
 ## How it works
 
@@ -59,11 +59,11 @@ In a folder with no `.kata.toml` the modal says "This folder has no kata Project
 
 ## The Page bar
 
-The top bar holds the **Page bar**, "[1] Issues  [2] Jobs  [3] Runs  [4] Workflows  [5] Board  [6] Attention", each Page's key drawn as a keycap like the footer's key hints. `1` to `6`, or a click on a Page, switch Pages; `B` toggles between Issues and Board. Each Page keeps its selection while another is shown. Where the full bar does not fit, the bar turns compact: an icon for each Page, the label only on the current Page, no keycaps; a Page's tooltip reads "Jobs · 2" with its count. A Lettered Page shows its keycap and label only while it is current. The top bar reads the Project's name, then a muted facts line (`local · kata v0.25.0 · tern-kata dev`, with no prefixes and no trailing separator). The Project's name is only a heading: the Menu button, or `Esc` from the list, opens the Menu.
+The top bar holds the **Page bar**, "[1] Issues  [2] Jobs  [3] Runs  [4] Workflows  [5] Board  [6] Attention  [7] Crunch", each Page's key drawn as a keycap like the footer's key hints. `1` to `7`, or a click on a Page, switch Pages; `B` toggles between Issues and Board. Each Page keeps its selection while another is shown. Where the full bar does not fit, the bar turns compact: an icon for each Page, the label only on the current Page, no keycaps; a Page's tooltip reads "Jobs · 2" with its count. A Lettered Page shows its keycap and label only while it is current. The top bar reads the Project's name, then a muted facts line (`local · kata v0.25.0 · tern-kata dev`, with no prefixes and no trailing separator). The Project's name is only a heading: the Menu button, or `Esc` from the list, opens the Menu.
 
 The Board, Jobs, Runs and Workflows Pages act on the Pane's Project: the current Project Collection, else the workspace's Binding (from Inbox or another fixed Collection in a bound workspace it switches to the Binding's Project). With neither it says so and opens the Menu's Projects list. The Attention Page acts on no Project: it reads every Project on the daemon, and neither a Project nor a Collection change touches it.
 
-While a [Crunch run](crunch.md) of the Project shown is on or paused, the Page bar also has **[7] Crunch**, with a badge counting its waiting questions. The Page goes when the run ends.
+**The Crunch Page** shows the Pane's Project's [Crunch run](crunch.md#the-crunch-page), its earlier runs and the runs in other Projects. With no Project it lists the runs of every Project. Its badge counts the waiting questions of the Project's run.
 
 ## Cards, menus and hovercards
 

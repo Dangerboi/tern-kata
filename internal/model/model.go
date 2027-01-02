@@ -340,6 +340,8 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 	next = next.cancelPending(m, msg).settleDropdown()
 	next, cmds = next.showSelect(prev, pointer, cmds)
 	next = retireCardMenu(prev, next, msg)
+	cmds = next.followCrunchProject(prev, cmds)
+	next, cmds = next.followCrunchPage(prev, cmds)
 	return foldLegend(msg, next.settleCalendar().settleCrunchPreview().withCollectionRows().noteTyped()), cmds
 }
 

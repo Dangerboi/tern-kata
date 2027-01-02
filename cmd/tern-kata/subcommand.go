@@ -40,6 +40,12 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		return runTeamDrive(plan, workspace, send, out)
 	}
 	if plan.Subcommand == "crunch" {
+		rememberFolder(workspace)
+		if plan.Crunch.Project != "" {
+			if workspace, err = gateway.CrunchFolder(ctx, workspace, plan.Crunch.Project); err != nil {
+				return subcommandError{err}
+			}
+		}
 		status := func(projectID int64) (model.CrunchRun, bool, model.CrunchPlan, error) {
 			return gateway.CrunchStatus(ctx, workspace, projectID)
 		}

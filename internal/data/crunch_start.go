@@ -141,7 +141,7 @@ func (g *Gateway) tellCrunchLead(ctx context.Context, workspace string, run mode
 
 // crunchRefusal is why the agent settings cannot make a Crunch run, "" when they can: the lead is driven by message and names
 // its comments, so it needs what a Team's coordinator needs.
-func crunchRefusal(settings AgentSettings, actor string, flags model.CrunchFlags) string {
+func crunchRefusal(settings AgentSettings, project, actor string, flags model.CrunchFlags) string {
 	agent := program.Of(settings.Command)
 	if reason := agent.Missing(program.LeadsCrunch); reason != "" {
 		return reason
@@ -149,7 +149,7 @@ func crunchRefusal(settings AgentSettings, actor string, flags model.CrunchFlags
 	if reason := agent.Missing(program.OwnSubagents); reason != "" {
 		switch {
 		case !flags.FullAgents:
-			return reason + " Start it with `tern-kata crunch --full-agents`; a paused run keeps its flags, so change the agent command back to go on with it, or end it with `tern-kata crunch stop` first."
+			return reason + " Start it with " + CrunchCmd(project, "--full-agents") + "; a paused run keeps its flags, so change the agent command back to go on with it, or end it with " + CrunchCmd(project, "stop") + " first."
 		case flags.Verify:
 			return reason + " `--verify` has a second subagent check each design, so it is not offered."
 		}
@@ -212,7 +212,7 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 	if cmd.Resume {
 		flags = have.Flags
 	}
-	if reason := crunchRefusal(cfg.For(cmd.ProjectName), cmd.Actor, flags); reason != "" {
+	if reason := crunchRefusal(cfg.For(cmd.ProjectName), cmd.ProjectName, cmd.Actor, flags); reason != "" {
 		return failed(errors.New(reason))
 	}
 	var out model.CrunchStarted
@@ -231,9 +231,69 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 	return out
 }
 
+// CrunchFolder is the folder a Crunch command for the Project named project works from, whatever folder it was run in: that folder,
+// when it is the Project's, else the one a run of the Project works in, else the checkout agent.toml or worker.toml names, else the
+// one tern-kata knows from its use (folders.json). It is always bound to the Project, so the daemon found from it is the Project's too.
+func (g *Gateway) CrunchFolder(ctx context.Context, workspace, project string) (string, error) {
+	if bound, _, err := ResolveBinding(workspace); err == nil && bound == project {
+		return workspace, nil
+	}
+	path, err := g.crunchRunsPath()
+	if err != nil {
+		return "", err
+	}
+	runs, err := ReadCrunchRuns(path)
+	if err != nil {
+		return "", err
+	}
+	var working []string
+	for _, run := range runs {
+		if run.Project == project && boundTo(run.Checkout, project) {
+			working = append(working, run.Checkout)
+		}
+	}
+	switch len(working) {
+	case 0:
+	case 1:
+		return working[0], nil
+	default:
+		// One per daemon: nothing but the folder tells them apart.
+		return "", fmt.Errorf("Crunch works in %d Projects named %q; run this in the folder of the one you mean: %s", len(working), project, strings.Join(working, " or "))
+	}
+	site, err := g.crunchCheckout(ctx, "", project, "")
+	if err != nil {
+		return "", err
+	}
+	if !boundTo(site.dir, project) {
+		return "", fmt.Errorf("the folder known for Project %q, %s, is not bound to it; run `kata init --project %s` there, or correct its checkout in %s", project, site.dir, QuoteArg(project), AgentConfigFile)
+	}
+	return site.dir, nil
+}
+
+// crunchCheckout is issueCheckout, with the folder tern-kata knows from its use when nothing else names one. daemonUID, when known, is
+// the daemon the Project is on: a folder that reaches another one belongs to that daemon's Project of the same name.
+func (g *Gateway) crunchCheckout(ctx context.Context, workspace, project, daemonUID string) (issueSite, error) {
+	site, err := g.issueCheckout(workspace, project)
+	if !errors.Is(err, model.ErrNoProjectFolder) {
+		return site, err
+	}
+	state, stateErr := g.stateDir()
+	if stateErr != nil {
+		return site, err
+	}
+	if dir := knownFolder(state, project); dir != "" {
+		if of, _ := g.CurrentDaemon(ctx, dir); daemonUID != "" && model.OtherDaemon(of, daemonUID) {
+			return site, fmt.Errorf("%w; the folder known for it, %s, is on another daemon", err, dir)
+		}
+		site.dir = dir
+		return site, nil
+	}
+	return site, fmt.Errorf("%w, or open tern-kata once in its main checkout", err)
+}
+
 func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, daemonUID, daemonName, leadActor string) model.CrunchStarted {
 	failed := func(err error) model.CrunchStarted { return model.CrunchStarted{Err: err} }
-	site, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
+	site, err := g.crunchCheckout(ctx, cmd.Workspace, cmd.ProjectName, daemonUID)
 	if err != nil {
 		return failed(err)
 	}
@@ -290,6 +350,8 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 		}
 		return begun(errors.Join(err, g.closeUnusedCrunchIssue(ctx, run)))
 	}
+	// Only a hint for later commands: a run does not fail over it.
+	_ = RememberFolder(filepath.Dir(path), site.dir)
 	saved, entry, note, err := g.startCrunchLead(ctx, cmd, path, run)
 	if err != nil {
 		closeErr := g.closeUnusedCrunchIssue(ctx, run)
@@ -591,9 +653,13 @@ func (g *Gateway) previewCrunch(ctx context.Context, cmd model.PreviewCrunch) mo
 		out.Err = err
 		return out
 	}
-	if site, err := g.issueCheckout(cmd.Workspace, run.Project); err == nil {
-		run.Checkout = site.dir
+	daemonUID, _ := g.CurrentDaemon(ctx, cmd.Workspace)
+	site, err := g.crunchCheckout(ctx, cmd.Workspace, run.Project, daemonUID)
+	if err != nil {
+		out.Err = err
+		return out
 	}
+	run.Checkout = site.dir
 	// A start with --pr is refused without GitHub, so its preview is too.
 	if cmd.Flags.PR {
 		pulls, err := g.readCrunchPulls(ctx, run.Checkout, cmd.Flags.Merge)

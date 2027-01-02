@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
@@ -412,5 +413,35 @@ func TestCrunchStatusSaysWhatTheRunWaitsForFromItsLead(t *testing.T) {
 	out, err := f.run(t, "status")
 	if err != nil || !strings.Contains(out, "demo#xx00: it reads each report and runs `tern-kata crunch-lead finish <ref>`") {
 		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestTheTextsOfACrunchNamedByItsProjectNameItAgain(t *testing.T) {
+	running, paused := newCrunchFake(), newCrunchFake()
+	running.runs[3], paused.runs[3] = crunchRun(model.CrunchRunning), crunchRun(model.CrunchPaused)
+	paused.set = model.CrunchStateSet{}
+	for name, tc := range map[string]struct {
+		fake *crunchFake
+		args []string
+		want []string
+	}{
+		"start":   {newCrunchFake(), nil, []string{"`tern-kata crunch status --project demo`", "`tern-kata crunch pause --project demo`", "`tern-kata crunch stop --project demo`"}},
+		"running": {running, nil, []string{"`tern-kata crunch status --project demo`", "`tern-kata crunch stop --project demo`"}},
+		"none":    {newCrunchFake(), []string{"status"}, []string{"`tern-kata crunch --dry-run --project demo`"}},
+		"paused":  {paused, []string{"status"}, []string{"`tern-kata crunch --project demo` resumes it"}},
+		"pause":   {paused, []string{"pause"}, []string{"`tern-kata crunch --project demo` resumes it"}},
+	} {
+		out, err := tc.fake.run(t, append(tc.args, "--project", "demo")...)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: no %s in %q", name, want, out)
+			}
+		}
+	}
+	if got := data.CrunchCmd("my $app", "stop"); got != "`tern-kata crunch stop --project 'my $app'`" {
+		t.Errorf("a name the shell would read: %s", got)
 	}
 }
