@@ -8,7 +8,7 @@ description: "The tern-kata command line, for what kata alone doesn't do: recurr
 - The commands need the `tern-kata` binary on `PATH` (`command -v tern-kata`; PowerShell: `Get-Command tern-kata`). When it is missing, tell the user and point them to https://github.com/Dangerboi/tern-kata#install; for recurrences kata's own `kata schedule <ref> <date> --repeat '<RRULE>'` works without it.
 - A refusal exits 1 with the reason on stderr.
 - `--as` defaults to `$KATA_AUTHOR`, `$USER`, then `git config user.name`. An empty `--as` is refused, so never pass `--as "$VAR"` when the variable may be unset.
-- Leave the Pane's cards (Recurrence `O`, View, Job, Worker) and `kata ui` to people.
+- Leave the Pane's cards (Recurrence `Shift+O`, View, Job, Worker, Crunch) and `kata ui` to people.
 
 ## Recur
 
@@ -40,7 +40,7 @@ tern-kata views rm "Work bugs"                    # deletes without asking
 ## Agents and teams
 
 ```bash
-tern-kata agents [--issue <ref>]                     # running agents on every host: Issue, name, host, state, address, BRANCH
+tern-kata agents [--issue <ref>]                     # running agents on every host: Issue, name, host, daemon, state, address, BRANCH
 tern-kata message <address|ref> -m <text>            # one agent, or every agent on that Issue
 tern-kata message <address|ref> -m <text> --re c:abc123   # ask it to answer that comment
 tern-kata team <ref> [--json]                        # the team on a parent Issue (this host's agents only)

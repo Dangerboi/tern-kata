@@ -2,7 +2,7 @@
 type: Reference
 title: Keys
 description: Look up keyboard shortcuts for the Pane and Tern window.
-generated: { by: omp/claude-opus-5-6, at: 2026-12-31T10:20:00Z }
+generated: { by: omp/claude-opus-5-6, at: 2027-01-02T17:37:26Z }
 ---
 
 # Keys
@@ -65,11 +65,19 @@ The four Lettered Pages (`Shift+C`, `Shift+D`, `Shift+K`, `Shift+F`) are describ
 |---|---|
 | `/` | Search Issues |
 | `Ctrl+T` | Switch search between words and meaning |
+| `Ctrl+O` | In a search: turn on [search by meaning](pages-and-board.md#turning-search-by-meaning-on), when the search line offers it |
 | `S` | Cycle the status filter |
 | `F` | Filter Issues |
 | `C` | Clear the filters |
 | `Ctrl+R` | Reset the filter form |
 | `Ctrl+D` | Save the filters as the Project's default |
+
+## Menu
+
+| Key | Does |
+|---|---|
+| `F2` | Edit the saved view |
+| `Ctrl+D` | Delete the saved view, asking first |
 
 ## Issue detail
 
@@ -101,6 +109,16 @@ The four Lettered Pages (`Shift+C`, `Shift+D`, `Shift+K`, `Shift+F`) are describ
 | `Shift+X` | Delete the Issue |
 | `U` | Undo the last change |
 
+With the cursor on a row of the Attachments tab:
+
+| Key | Does |
+|---|---|
+| `V` | Open the attachment beside the Pane |
+| `O` | Open the attachment in the system app |
+| `S` | Save the attachment to Downloads |
+| `Y` | Copy the attachment's path or command |
+| `Z` | Unlink the attachment, asking first |
+
 In the Children table, `J`/`K` move between children, `↑`/`↓` scroll the detail and `Enter` opens a child. Closed children are folded behind an "N closed" row after the open ones, which `J`/`K` stop on too: `Enter` or a click on it shows or hides them.
 
 ## Cards
@@ -121,12 +139,13 @@ With no run in the Project:
 
 | Key | Does |
 |---|---|
-| `Shift+Tab` | From Label: to the Project field |
+| `Tab` or `Enter` | Next field |
+| `Shift+Tab` | Previous field. From Label: to the Project field |
 | `Ctrl+S`/`Ctrl+T`/`Ctrl+G` | Start with the lead in a split, a tab or the background |
 | `Ctrl+R` | Preview what a run would work on |
 | `Ctrl+Space` | In Label: fill in the suggested label |
 | `↓`/`↑` | In Label: pick another suggested label. With a preview shown, scroll it |
-| `Space` | Next choice |
+| `→`/`←` or `Space` | Change a choice |
 | `Esc` | Cancel |
 
 While the Project has a run:
@@ -175,6 +194,7 @@ With no run in the Project shown, `↑`/`↓` move over the other Projects' runs
 |---|---|
 | `J`/`K`, `G`/`Shift+G` | Move through the jobs |
 | `Enter` or `Tab` | Inspect the job |
+| `Enter` | In the inspector: open the job's parent Issue |
 | `Esc` or `Tab` | Back to the job list |
 | `N`/`E` | New job, edit the job |
 | `P` | Pause or resume the job |
@@ -182,6 +202,7 @@ With no run in the Project shown, `↑`/`↓` move over the other Projects' runs
 | `A` | Show or hide archived jobs |
 | `R` | Show the job's runs |
 | `Shift+R` | Run the job now |
+| `U` | Resume a job the worker paused after failed runs |
 | `Shift+W` | Set up this machine's worker |
 | `/` | Search jobs |
 | `Ctrl+R` | Read the jobs again |
@@ -200,6 +221,7 @@ With no run in the Project shown, `↑`/`↓` move over the other Projects' runs
 | `F` | Filter runs to one job |
 | `T` | Cycle the status filter |
 | `N` | Show runs since you last looked |
+| `S` | There: mark the runs as seen |
 | `M` | Read older runs |
 | `/` | Search runs |
 | `Ctrl+R` | Read the runs again |
@@ -209,6 +231,7 @@ With no run in the Project shown, `↑`/`↓` move over the other Projects' runs
 | Key | Does |
 |---|---|
 | `J`/`K` | Move through the workflows |
+| `Enter` | Show the steps |
 | `N`/`E` | New workflow, edit the workflow |
 | `X`/`R` | Archive or restore the workflow |
 | `A` | Show or hide archived workflows |
@@ -224,4 +247,5 @@ With no run in the Project shown, `↑`/`↓` move over the other Projects' runs
 | `C` | Mark the Issue handled |
 | `M` | Message the agent |
 | `R` | Send a quick reply |
+| `U` | Undo the delete, right after deleting an Issue |
 | `Ctrl+R` | Read the requests again |

@@ -62,7 +62,7 @@ func TestHelpIsAFullPaneSheetOfTheIssuesPage(t *testing.T) {
 		at += i + 1
 	}
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"?  Show help", "Quit, asking first", "PgUp  Move a page up", "I  Show the Inbox", "1-6", "Go to the first Issue", "Go to the last Issue", "Tab", "Shift+Tab", "Set the priority", "Expand or collapse all", "Switch between flat and nested", "Open the linked Issue", "New child", "Reset the form", "Reply to the comment", "Cycle reply kind", "Set the recurrence", "Set the parent", "Show Projects", "Menu"} {
+	for _, want := range []string{"?  Show help", "Quit, asking first", "PgUp  Move a page up", "I  Show the Inbox", "1-7 Shift+T  Switch Page", "Go to the first Issue", "Go to the last Issue", "Tab", "Shift+Tab", "Set the priority", "Expand or collapse all", "Switch between flat and nested", "Open the linked Issue", "New child", "Reset the form", "Reply to the comment", "Cycle reply kind", "Set the recurrence", "Set the parent", "Show Projects", "Menu"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("row %q missing in %q", want, lines)
 		}

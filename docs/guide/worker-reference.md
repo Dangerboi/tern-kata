@@ -2,7 +2,7 @@
 type: Reference
 title: Worker reference
 description: Worker configuration, execution, state and recovery details.
-generated: { by: omp/claude-opus-5-6, at: 2026-12-26T21:56:58Z }
+generated: { by: omp/claude-opus-5-6, at: 2027-01-02T17:37:26Z }
 ---
 
 # Worker reference
@@ -409,7 +409,7 @@ A held hc run keeps its terminal, and its slot while the terminal is live or can
 
 ## Waking an agent already running
 
-A prompt job can hand its task to an agent that is already running, instead of starting one: set `options.persistent_agent` to the agent's name. The agent keeps what it knows of its session, does the task, and reports how it ended. The job's profile says which kind of agent it is: a profile of [kind `hc`](#hc-profiles) wakes an hc terminal, any other profile an omp agent a Pane started on the job's Issue. Nothing else of the profile is used.
+A prompt job can hand its task to an agent that is already running, instead of starting one: set `options.persistent_agent` to the agent's name. The agent keeps what it knows of its session, does the task, and reports how it ended. The job's profile says which kind of agent it is: a profile of [kind `hc`](#hc-profiles) wakes an hc terminal, any other profile an agent a Pane started on the job's Issue: omp, or [Claude Code, pi or, except on Windows, Codex](#setting-up-the-agent). Nothing else of the profile is used.
 
 ```json
 {"name": "Morning review",
@@ -434,6 +434,7 @@ The worker sets the job aside, saying why in `worker status`, on the Jobs Page a
 
 - **hc.** Start the agent in a terminal of the `[hc]` session, then claim it: `hc label <terminal> tern-kata.agent=reviewer`. `hc label <terminal> tern-kata.agent=` releases it. The worker wakes exactly one live terminal with that label that has reported its status to hc (an agent hc follows), is idle or done, and shows its foreground process.
 - **omp.** Start the agent on the job's Issue from the [Agent card](agents.md#the-agent-card-and-starting-agents) (`W`) of a Pane on this machine, with `name = "reviewer"` in `agent.toml` (the name defaults to the program's, `omp`). The worker finds it by its [Agent record](agents.md#agents-on-other-hosts) on that Issue: the one record with that name, made on this machine (by its `host-id`), with an Agent address; the record goes when the agent exits. It writes the prompt there as an Attention request from the run's actor, which the agent's tern-kata extension delivers as a message from that actor. The agent acts on it only when that actor is its own or, on a daemon in identity mode, one of its `message_from` actors (see [Who may message an agent](agents.md#who-may-message-an-agent)); `worker status` warns when the run's actor (`actor` in `worker.toml`) is neither the agent's actor nor one of its `message_from`.
+- **Claude Code, pi and Codex.** Started the same way, they are woken like an omp agent, and what this section says of an omp agent holds for them. The name defaults to `claude`, `pi` or `codex`. Codex reads the prompt after its current turn; after an interrupt it waits until you type into the agent.
 
 ### What the agent is sent
 
