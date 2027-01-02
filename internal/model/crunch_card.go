@@ -121,8 +121,10 @@ type CrunchCardState struct {
 	Cursor int
 	// AskStop is set while the card asks whether to stop a run that has Issues being worked.
 	AskStop bool
-	// Labels are the Project's, nil until they are read; Suggestion is the one of CrunchLabels the arrows are on.
+	// Labels are the Project's, nil until they are read, and LabelsErr is why they could not be; Suggestion is the one of
+	// CrunchLabels the arrows are on.
 	Labels     []string
+	LabelsErr  error
 	Suggestion int
 }
 
@@ -131,18 +133,10 @@ func crunchLabelsUID(connection int, projectID int64) string {
 	return fmt.Sprintf("crunch-labels/%d/%d", connection, projectID)
 }
 
-// CrunchLabels are the Project's labels that start with what the Label field holds, while the field has the focus, and which of them
-// is picked. none says that no label starts with it. A label typed in full suggests nothing.
-func (m Model) CrunchLabels() (labels []string, picked int, none bool) {
-	typed := strings.TrimSpace(m.Crunch.Values.Label)
-	if m.Crunch.Field != CrunchCardLabel || slices.Contains(m.Crunch.Labels, typed) {
-		return nil, 0, false
-	}
-	labels = labelsStarting(m.Crunch.Labels, typed)
-	if len(labels) == 0 {
-		return nil, 0, m.Crunch.Labels != nil && typed != ""
-	}
-	return labels, min(m.Crunch.Suggestion, len(labels)-1), false
+// CrunchLabels are the Project's labels that start with what the Label field holds, and the one the arrows are on.
+func (m Model) CrunchLabels() (labels []string, picked int) {
+	labels = labelsStarting(m.Crunch.Labels, strings.TrimSpace(m.Crunch.Values.Label))
+	return labels, max(0, min(m.Crunch.Suggestion, len(labels)-1))
 }
 
 // crunchSent is the one start, pause, continue or stop that has not answered: what the Notice of its failure names.
@@ -244,10 +238,10 @@ func openCrunchCard(m Model) (Model, []Cmd) {
 	return m, append([]Cmd{ask}, cmds...)
 }
 
-// crunchLabelsLoaded takes the labels for the card's Label field. A failed read only leaves the suggestions out.
+// crunchLabelsLoaded takes the labels for the card's Label field. A failed read keeps no run from starting.
 func crunchLabelsLoaded(m Model, msg FieldLabelsLoaded) Model {
-	if m.Crunch.Open && msg.Err == nil && msg.UID == crunchLabelsUID(m.Connection, m.Crunch.ProjectID) {
-		m.Crunch.Labels = append([]string{}, msg.Labels...)
+	if m.Crunch.Open && msg.UID == crunchLabelsUID(m.Connection, m.Crunch.ProjectID) {
+		m.Crunch.Labels, m.Crunch.LabelsErr = append([]string{}, msg.Labels...), msg.Err
 	}
 	return m
 }
@@ -344,13 +338,13 @@ func crunchCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 			m.Crunch = CrunchCardState{}
 			return m, nil
 		case CrunchCardComplete:
-			if labels, picked, _ := m.CrunchLabels(); len(labels) > 0 {
+			if labels, picked := m.CrunchLabels(); m.Crunch.Field == CrunchCardLabel && len(labels) > 0 {
 				m.Crunch.Values.Label, m.Crunch.Caret, m.Crunch.Suggestion = labels[picked], Caret{}, 0
 			}
 			return m, nil
 		case MoveDown, MoveUp, MoveFirst, MoveLast:
 			// With no preview to scroll, the arrows pick among the labels.
-			if labels, picked, _ := m.CrunchLabels(); mode == ModeCrunch && len(labels) > 0 && m.crunchSelectable() == 0 {
+			if labels, picked := m.CrunchLabels(); mode == ModeCrunch && m.Crunch.Field == CrunchCardLabel && len(labels) > 0 && m.crunchSelectable() == 0 {
 				m.Crunch.Suggestion = picked
 				moveCursor(&m.Crunch.Suggestion, len(labels), binding.Action)
 				return m, nil

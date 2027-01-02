@@ -60,7 +60,6 @@ expect_tree "$(cr_at completion)" "$(cr_says smoke-crunch)"
 ctl type '"smo"'
 ctl key Ctrl+Space
 expect_tree "$(cr_at label)" "$(cr_says smoke-crunch)"
-expect_tree "$(cr_at completion)" '.ok and .count == 0'
 ctl key Escape
 expect_tree "$cr_card" '.ok and .count == 0'
 ctl key Z
