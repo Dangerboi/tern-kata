@@ -142,7 +142,7 @@ func TestANameNoProjectHasIsRefusedAsSuch(t *testing.T) {
 		}
 	}
 	refused("nope", lacking, "`kata projects list`", "name its folder as checkout in agent.toml")
-	refused("shpo", lacking, "bind the folder known for it, "+other) // named in agent.toml, with the folder of another Project
+	refused("shpo", lacking, "The folder known for it, "+other, "correct its checkout in agent.toml, or run `kata init --project 'shpo'` there") // named in agent.toml, with the folder of another Project
 	refused(h.project.Name, unknown)
 	refused("moved", unknown) // its run's folder is gone
 	if dir, err := h.gateway.CrunchFolder(t.Context(), from, "elsewhere"); err != nil || dir != elsewhere {

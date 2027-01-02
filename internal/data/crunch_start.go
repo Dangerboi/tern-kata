@@ -268,14 +268,14 @@ func (g *Gateway) CrunchFolder(ctx context.Context, workspace, project string) (
 	if err != nil && !errors.Is(err, model.ErrNoProjectFolder) {
 		return "", err
 	}
-	// A recorded run of that name had a folder: that one is missing, and the daemon asked here may not be the run's.
+	// A recorded run of that name had a folder: that one is gone or bound to another Project now, and the daemon asked here may not be the run's.
 	hasRun := slices.ContainsFunc(runs, func(run model.CrunchRun) bool { return run.Project == project })
 	if !hasRun && g.lacksProject(ctx, workspace, project) {
-		elsewhere := "name its folder as checkout in " + AgentConfigFile
+		remedy := "For a Project on another daemon, name its folder as checkout in " + AgentConfigFile
 		if site.dir != "" {
-			elsewhere = fmt.Sprintf("bind the folder known for it, %s, to it, or correct its checkout in %s", site.dir, AgentConfigFile)
+			remedy = fmt.Sprintf("The folder known for it, %s, is not bound to it: correct its checkout in %s, or run `kata init --project %s` there if that is its folder", site.dir, AgentConfigFile, QuoteArg(project))
 		}
-		return "", fmt.Errorf("kata has no active Project %q on the daemon this folder uses; `kata projects list` shows the names. For a Project on another daemon, %s", project, elsewhere)
+		return "", fmt.Errorf("kata has no active Project %q on the daemon this folder uses; `kata projects list` shows the names. %s", project, remedy)
 	}
 	if err != nil {
 		return "", err
@@ -284,7 +284,7 @@ func (g *Gateway) CrunchFolder(ctx context.Context, workspace, project string) (
 }
 
 // lacksProject says the daemon of workspace answered and has no active Project of that name. It is false when the daemon cannot be
-// asked or does not answer in time.
+// asked, answers with an error or not in time.
 func (g *Gateway) lacksProject(ctx context.Context, workspace, project string) bool {
 	var names map[int64]string
 	_, err := g.call(ctx, workspace, func(ctx context.Context, c *Client) (_ model.Msg, err error) {
