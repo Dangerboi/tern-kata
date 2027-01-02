@@ -301,9 +301,7 @@ func (m Model) showCrunchProject(run CrunchRun) (Model, []Cmd) {
 		return m.fail(Refused("show", "the Crunch run on "+run.Project, "its Project is not in the list")), nil
 	}
 	m.Collection = ProjectCollection(target.Project.UID, target.Project.Name)
-	m.CrunchPage.Selected, m.CrunchPage.Choice = "", 0
-	m, cmds := m.collectionChosen()
-	return m.selectFirstCrunchQuestion(), cmds
+	return m.collectionChosen()
 }
 
 // nextCrunchRun goes to the next Project that has a run, by name, and from the last to the first.
@@ -479,6 +477,9 @@ func (m Model) CrunchPageRefusal(action Action) string {
 	if reason := m.crunchRunRefusal(); reason != "" {
 		return reason
 	}
+	if m.CrunchPage.Selected == crunchNoneSelected && len(m.CrunchQuestions()) > 0 {
+		return CrunchNoSelectionReason
+	}
 	if action == CrunchTakeAll {
 		if len(m.crunchRecommended()) == 0 {
 			return CrunchNoRecommendationReason
@@ -578,7 +579,14 @@ func (m Model) settleCrunchPage() Model {
 // followCrunchPage reads the open Page again when it came to be about something else: another Project, or its run started or ended.
 // Earlier runs that could not be read are asked for again when the Pane's own list is read anew.
 func (m Model) followCrunchPage(before Model, cmds []Cmd) (Model, []Cmd) {
-	if m.Page != PageCrunch || before.Page != PageCrunch {
+	if m.Page != PageCrunch {
+		return m, cmds
+	}
+	// The cursor of a Page without a run stays on the row it was drawn on when others are listed above it.
+	if m.CrunchPage.Place == "" {
+		m.CrunchPage.Place = m.SelectedCrunchPlace()
+	}
+	if before.Page != PageCrunch {
 		return m, cmds
 	}
 	was, _ := before.CrunchPageRun()
@@ -588,9 +596,9 @@ func (m Model) followCrunchPage(before Model, cmds []Cmd) (Model, []Cmd) {
 		return m, cmds
 	}
 	m.CrunchPage.EarlierOf, m.CrunchPage.EarlierErr = 0, nil
-	// Another run came under the cursor of a person who was looking at the Page: as with a question that is gone, nothing is
-	// selected until they move, so that a key on its way answers nothing.
-	if before.Collection.ProjectUID == m.Collection.ProjectUID && was.IssueUID != now.IssueUID && (was.IssueUID != "" || before.CrunchPage.EarlierOf != 0) {
+	// Whatever brought another run onto the open Page, a key on its way was not meant for it: nothing is selected, and nothing can
+	// be answered, until the person moves. A Page opened before any run was read shows its first one.
+	if was.IssueUID != now.IssueUID && (before.CrunchRuns != nil || before.CrunchPage.EarlierOf != 0) {
 		m.CrunchPage.Selected, m.CrunchPage.Choice = crunchNoneSelected, 0
 	}
 	m, load := loadCrunch(m)

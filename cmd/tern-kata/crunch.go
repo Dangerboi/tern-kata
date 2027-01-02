@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -46,20 +45,6 @@ type crunchArgs struct {
 	All, Verify, DryRun              bool
 	PR, Merge, FullAgents            bool
 	Flags                            model.CrunchFlags
-}
-
-// again is the command line that does word ("" starts or resumes) to the same Project from the same folder, as the texts name it.
-func (c crunchArgs) again(word string) string {
-	line := strings.TrimSpace("tern-kata crunch " + word)
-	if name := c.Project; name != "" {
-		if strings.ContainsFunc(name, func(r rune) bool {
-			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_./", r)
-		}) {
-			name = data.QuoteArg(name)
-		}
-		line += " --project " + name
-	}
-	return "`" + line + "`"
 }
 
 // planCrunch parses `tern-kata crunch`, its words and flags in any order. Every refusal shows the usage.
@@ -196,7 +181,7 @@ func runCrunch(plan LaunchPlan, workspace string, status crunchStatusRead, send 
 	if found {
 		// A run keeps the flags it was started with, so only a placement may stand beside resuming it.
 		flagged := c.Label != "" || c.Priority != "" || c.All || c.Limit != "" || c.Parallel != "" || c.Verify || c.PR || c.Merge || c.FullAgents
-		restart := "; " + c.again("stop") + " ends it, then start again with the flags you want"
+		restart := "; " + data.CrunchCmd(c.Project, "stop") + " ends it, then start again with the flags you want"
 		switch {
 		case run.State == model.CrunchStopping:
 			return subcommandError{fmt.Errorf("Crunch in %s is stopping, on %s: it ends once the Issues being worked are finished", project.Name, run.IssueRef)}
@@ -210,7 +195,7 @@ func runCrunch(plan LaunchPlan, workspace string, status crunchStatusRead, send 
 			if flagged {
 				return subcommandError{errors.New(running + restart)}
 			}
-			_, err := fmt.Fprintf(out, "%s.\nFollow it with %s; stop it with %s.\n", running, c.again("status"), c.again("stop"))
+			_, err := fmt.Fprintf(out, "%s.\nFollow it with %s; stop it with %s.\n", running, data.CrunchCmd(c.Project, "status"), data.CrunchCmd(c.Project, "stop"))
 			return err
 		}
 	}
@@ -264,7 +249,7 @@ func startCrunch(plan LaunchPlan, project model.Project, resume bool, workspace 
 	}
 	b.WriteString(".\n")
 	b.WriteString(crunchFinishedWork(started.Run))
-	fmt.Fprintf(&b, "Follow it with %s; %s or %s holds or ends it.\n", plan.Crunch.again("status"), plan.Crunch.again("pause"), plan.Crunch.again("stop"))
+	fmt.Fprintf(&b, "Follow it with %s; %s or %s holds or ends it.\n", data.CrunchCmd(plan.Crunch.Project, "status"), data.CrunchCmd(plan.Crunch.Project, "pause"), data.CrunchCmd(plan.Crunch.Project, "stop"))
 	if started.Note != "" {
 		fmt.Fprintf(&b, "Note: %s\n", model.NoteSentence(started.Note))
 	}
@@ -287,7 +272,7 @@ func setCrunchState(c crunchArgs, run model.CrunchRun, workspace string, send fu
 	var line string
 	switch {
 	case !stop:
-		line = fmt.Sprintf("Paused Crunch on %s: it starts nothing more, and agents at work finish. %s resumes it.", run.IssueRef, c.again(""))
+		line = fmt.Sprintf("Paused Crunch on %s: it starts nothing more, and agents at work finish. %s resumes it.", run.IssueRef, data.CrunchCmd(c.Project, ""))
 	case set.Ended:
 		line = fmt.Sprintf("Stopped Crunch on %s; it has ended.", run.IssueRef)
 		if set.Summary != "" {
@@ -372,7 +357,7 @@ func printCrunchStatus(c crunchArgs, asJSON bool, project string, run model.Crun
 		return writeCrunchJSON(out, shown, plan)
 	}
 	if !found {
-		_, err := fmt.Fprintf(out, "No Crunch run in %s. %s shows what one would do.\n", project, c.again("--dry-run"))
+		_, err := fmt.Fprintf(out, "No Crunch run in %s. %s shows what one would do.\n", project, data.CrunchCmd(c.Project, "--dry-run"))
 		return err
 	}
 	var b strings.Builder
@@ -382,7 +367,7 @@ func printCrunchStatus(c crunchArgs, asJSON bool, project string, run model.Crun
 		if note := strings.TrimSuffix(crunchLine(run.PauseNote), "."); note != "" {
 			fmt.Fprintf(&b, " (%s)", note)
 		}
-		b.WriteString(". " + c.again("") + " resumes it")
+		b.WriteString(". " + data.CrunchCmd(c.Project, "") + " resumes it")
 		if run.Pause == model.CrunchPauseLeadSilent {
 			b.WriteString(", and so does the lead's next command")
 		}

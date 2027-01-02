@@ -135,7 +135,7 @@ The Crunch Page (`7`) shows the run of the Project shown, and with no Project th
 | `P`, **Put off** | Leave the question for later. The lead asks it again once nothing else can be started or is being worked. Putting it off does not count as asking it. |
 | `A`, **Take all recommendations** | Answer every listed question that has a recommendation and is not put off |
 
-The keys act on the selected question, also when the list reorders. Once it is answered, replaced or gone, nothing is selected until you move. A question that changed since the Page was drawn is not answered, and the Notice says what changed. If your own words cannot be sent, the card stays with them, also when the run ends meanwhile.
+The keys act on the selected question, also when the list reorders. Once it is answered, replaced or gone, nothing is selected until you move. The same holds when another run comes onto the open Page, also after `S`. A question that changed since the Page was drawn is not answered, and the Notice says what changed. If your own words cannot be sent, the card stays with them, also when the run ends meanwhile.
 
 An answer is written on the ticket and the lead is told which questions were answered. With `--full-agents` the ticket's own agent is told too, and waits for the lead to say when to go on. The first answer counts: a form the lead has open stays open, and its answer to the same question is refused with the first one. A question that replaces another says which one, and only the new one can be answered.
 

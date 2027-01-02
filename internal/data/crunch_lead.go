@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	g "go.kenn.io/kata/pkg/client/generated"
 
@@ -488,7 +489,7 @@ func (c *crunchCall) endedElsewhere() (lines, uids []string) {
 			line = fmt.Sprintf("%s was closed before the run started it. Read why on the Issue, then run `%s finish %s`; if it has to be worked after all, `kata reopen %s --comment \"<the gap>\"`, and the run takes it up again.", t.Ref, crunchLeadCmd, t.Ref, t.Ref)
 		case t.Owed == model.CrunchOwesAccept && c.run.State == model.CrunchPaused:
 			// A paused run starts nothing, so a close cannot be sent back before the person resumes it.
-			line = fmt.Sprintf("%s is closed. Read the report against the design's Acceptance, then run `%s finish %s`; when it falls short, leave it for now and tell the person: it can be sent back once they resume the run with %s.", t.Ref, crunchLeadCmd, t.Ref, crunchCmd(c.run.Project, ""))
+			line = fmt.Sprintf("%s is closed. Read the report against the design's Acceptance, then run `%s finish %s`; when it falls short, leave it for now and tell the person: it can be sent back once they resume the run with %s.", t.Ref, crunchLeadCmd, t.Ref, CrunchCmd(c.run.Project, ""))
 		case t.Owed == model.CrunchOwesAccept && c.run.Flags.FullAgents:
 			line = fmt.Sprintf("%s is closed. Read the report against the design's Acceptance, then run `%s finish %s`; when it falls short, `kata reopen %s --comment \"<the gap>\"` and `%s start %s --again --brief-file <file>`. If its agent still runs it goes on, so send it the gap.", t.Ref, crunchLeadCmd, t.Ref, t.Ref, crunchLeadCmd, t.Ref)
 		case t.Owed == model.CrunchOwesAccept:
@@ -1857,7 +1858,7 @@ func (c *crunchCall) pauseForCheckout(cause error) error {
 	if !paused {
 		return fmt.Errorf("%w. The run is %s; tell the person, who fixes the checkout", cause, c.run.State)
 	}
-	return fmt.Errorf("%w. The run is paused; tell the person, who fixes the checkout and resumes it with %s", cause, crunchCmd(c.run.Project, ""))
+	return fmt.Errorf("%w. The run is paused; tell the person, who fixes the checkout and resumes it with %s", cause, CrunchCmd(c.run.Project, ""))
 }
 
 // startRefused answers a worktree that could not be made. One the checkout refused pauses the run. One the Issue's own refused
@@ -2491,7 +2492,7 @@ func (c *crunchCall) fail() (_ string, err error) {
 		return "", err
 	}
 	if paused {
-		return fmt.Sprintf("%d Issues in a row failed with %s, so the run is paused and they will be tried again. Tell the person, who resumes it with %s.\n", model.CrunchSameFailures, reason, crunchCmd(c.run.Project, "")) + c.stopAgentNote(t), nil
+		return fmt.Sprintf("%d Issues in a row failed with %s, so the run is paused and they will be tried again. Tell the person, who resumes it with %s.\n", model.CrunchSameFailures, reason, CrunchCmd(c.run.Project, "")) + c.stopAgentNote(t), nil
 	}
 	return fmt.Sprintf("%s is released and skipped for this run. Run `%s next`.\n", t.Ref, crunchLeadCmd) + c.stopAgentNote(t), nil
 }
@@ -2578,14 +2579,19 @@ func (c *crunchCall) providerError() (string, error) {
 	if !paused {
 		return fmt.Sprintf("The run is %s already, so this changed nothing.\n", c.run.State), nil
 	}
-	return fmt.Sprintf("The run is paused (%s). No try was used up. The person resumes it with %s.\n", class, crunchCmd(c.run.Project, "")), nil
+	return fmt.Sprintf("The run is paused (%s). No try was used up. The person resumes it with %s.\n", class, CrunchCmd(c.run.Project, "")), nil
 }
 
-// crunchCmd is the `crunch` command line for the Project from any folder; word "" starts or resumes its run.
-func crunchCmd(project, word string) string {
-	line := "tern-kata crunch --project " + QuoteArg(project)
-	if word != "" {
-		line += " " + word
+// CrunchCmd is the `crunch` command line, as a text names it, for the run of project: "" is the folder's. word "" starts or resumes.
+func CrunchCmd(project, word string) string {
+	line := strings.TrimSpace("tern-kata crunch " + word)
+	if project != "" {
+		if strings.ContainsFunc(project, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_./", r)
+		}) {
+			project = QuoteArg(project)
+		}
+		line += " --project " + project
 	}
 	return "`" + line + "`"
 }

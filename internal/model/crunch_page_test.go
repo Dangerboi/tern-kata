@@ -105,8 +105,13 @@ func TestARunOfAnotherProjectIsShownOnThePage(t *testing.T) {
 		if run, on := m.CrunchPageRun(); m.Page != model.PageCrunch || !on || run.Project != "play" || len(m.CrunchQuestions()) == 0 {
 			t.Errorf("%s: page %v, run %q (%v), %d questions", name, m.Page, run.Project, on, len(m.CrunchQuestions()))
 		}
-		if q, ok := m.SelectedCrunchQuestion(); !ok {
-			t.Errorf("%s: no question is selected: %+v", name, q)
+		for _, chord := range []string{"enter", "a"} { // pressed once more
+			if _, cmds := press(m, chord); slices.ContainsFunc(cmds, isCrunchAnswer) {
+				t.Errorf("%s, then %s: a question was answered before the person moved", name, chord)
+			}
+		}
+		if moved, _ := press(m, "down"); moved.CrunchPageRefusal(model.CrunchTakeAll) != "" {
+			t.Errorf("%s: after moving: %q", name, moved.CrunchPageRefusal(model.CrunchTakeAll))
 		}
 	}
 }
@@ -412,9 +417,10 @@ func TestAKeyOnItsWayAnswersNoQuestionOfARunThatJustAppeared(t *testing.T) {
 		if run, on := m.CrunchPageRun(); !on || run.IssueUID != "r2" {
 			t.Fatalf("%s: fixture: run %+v (%v)", name, run, on)
 		}
-		after, cmds := press(m, "enter")
-		if _, sent := agentCmd[model.AnswerCrunch](cmds); sent {
-			t.Errorf("%s: enter answered %q", name, after.CrunchPage.Selected)
+		for _, chord := range []string{"enter", "a"} {
+			if _, cmds := press(m, chord); slices.ContainsFunc(cmds, isCrunchAnswer) {
+				t.Errorf("%s: %s answered", name, chord)
+			}
 		}
 		moved, _ := press(m, "down")
 		if _, ok := moved.SelectedCrunchQuestion(); !ok {
@@ -443,5 +449,21 @@ func TestEarlierRunsThatCouldNotBeReadAreAskedForAgainOnceKataAnswers(t *testing
 	m, cmds := model.Update(m, model.SnapshotLoaded{Request: read.Request, Query: read.Query, Snapshot: m.Snapshot})
 	if _, again := agentCmd[model.LoadCrunch](cmds); m.Loading || !again {
 		t.Errorf("loading %v, asked again %v", m.Loading, again)
+	}
+}
+
+func isCrunchAnswer(cmd model.Cmd) bool { _, ok := cmd.(model.AnswerCrunch); return ok }
+
+func TestTheCursorStaysOnItsRowWhenARunOfAnotherProjectIsListedAboveIt(t *testing.T) {
+	m := idleCrunchPage(t)
+	m.CrunchRuns, m.CrunchPage.Place = []model.CrunchRun{}, ""
+	m, _ = press(m, "n")
+	m, _ = press(m, "escape")
+	if at := m.SelectedCrunchPlace(); at != "e1" {
+		t.Fatalf("fixture: on %q", at)
+	}
+	m, _ = model.Update(m, model.CrunchDriven{Runs: []model.CrunchRun{inOtherProject()}})
+	if at := m.SelectedCrunchPlace(); at != "e1" {
+		t.Errorf("the cursor went to %q by itself", at)
 	}
 }

@@ -149,7 +149,7 @@ func crunchRefusal(settings AgentSettings, project, actor string, flags model.Cr
 	if reason := agent.Missing(program.OwnSubagents); reason != "" {
 		switch {
 		case !flags.FullAgents:
-			return reason + " Start it with " + crunchCmd(project, "--full-agents") + "; a paused run keeps its flags, so change the agent command back to go on with it, or end it with " + crunchCmd(project, "stop") + " first."
+			return reason + " Start it with " + CrunchCmd(project, "--full-agents") + "; a paused run keeps its flags, so change the agent command back to go on with it, or end it with " + CrunchCmd(project, "stop") + " first."
 		case flags.Verify:
 			return reason + " `--verify` has a second subagent check each design, so it is not offered."
 		}

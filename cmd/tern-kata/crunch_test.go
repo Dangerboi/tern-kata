@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
@@ -440,7 +441,7 @@ func TestTheTextsOfACrunchNamedByItsProjectNameItAgain(t *testing.T) {
 			}
 		}
 	}
-	if got := (crunchArgs{Project: "my $app"}).again("stop"); got != "`tern-kata crunch stop --project 'my $app'`" {
+	if got := data.CrunchCmd("my $app", "stop"); got != "`tern-kata crunch stop --project 'my $app'`" {
 		t.Errorf("a name the shell would read: %s", got)
 	}
 }
