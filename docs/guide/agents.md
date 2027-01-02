@@ -526,7 +526,7 @@ The links only work when your chat is shown in Tern with the window plugin insta
 
 ### Opening an agent's Issue from its tab
 
-With Tern 1.1.0 or later, right-click a tab whose focused pane is an agent tern-kata started on this machine, and choose **Open `project#id`**. The Issue opens in the kata Pane of the tab you are in, or in a new one there, as a link does. The entry is missing for an agent on another host, and for a few seconds after an agent starts.
+With Tern 1.1.0 or later, right-click a tab whose focused pane is an agent tern-kata started on this machine, and choose **Open `project#id`**. The Issue opens in the kata Pane of the tab you are in, or in a new one there, as a link does. The entry is missing for an agent on another host, for a Project whose name a link cannot hold (one with `/`, `?`, `%` or `\`), and for a few seconds after an agent starts.
 
 ## Agent skills
 
