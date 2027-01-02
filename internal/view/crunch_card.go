@@ -126,19 +126,7 @@ func crunchForm(m model.Model) tern.Element {
 	case form.Previewing:
 		children = append(children, toneText("pending", ui.TonePending, model.Progress("Reading", "what a run would do")))
 	case form.Preview != nil:
-		if form.PreviewMerging != "" {
-			children = append(children, toneText("merging", ui.ToneMuted, form.PreviewMerging))
-		}
-		nothing := m.CrunchNothing()
-		if nothing != "" {
-			children = append(children, toneText("nothing", ui.ToneMuted, nothing))
-		}
-		if len(m.CrunchRows()) > 0 {
-			children = append(children, crunchList(m))
-		}
-		if below := m.CrunchBelowFloor(); below != "" && nothing == "" {
-			children = append(children, toneText("below", ui.ToneMuted, below))
-		}
+		children = append(children, crunchPreview(m)...)
 	}
 	if form.BadField == "" && form.Err != nil {
 		children = append(children, toneText("error", ui.ToneError, form.Err.Error()))
@@ -154,6 +142,37 @@ func crunchForm(m model.Model) tern.Element {
 		button("preview", model.CrunchCardPreview, "Preview", false),
 	))
 	return ui.Nodes(popup(crunchOverlay(m), children))
+}
+
+// crunchPreview is what a run would do, drawn below the options.
+func crunchPreview(m model.Model) []tern.Element {
+	var lines []tern.Element
+	if merging := m.Crunch.PreviewMerging; merging != "" {
+		lines = append(lines, toneText("merging", ui.ToneMuted, merging))
+	}
+	nothing := m.CrunchNothing()
+	if nothing != "" {
+		lines = append(lines, toneText("nothing", ui.ToneMuted, nothing))
+	}
+	if len(m.CrunchRows()) > 0 {
+		lines = append(lines, crunchList(m))
+	}
+	if below := m.CrunchBelowFloor(); below != "" && nothing == "" {
+		lines = append(lines, toneText("below", ui.ToneMuted, below))
+	}
+	return lines
+}
+
+// CrunchPreviewID is the first line of the preview the Crunch card shows, "" for none.
+func CrunchPreviewID(m model.Model) string {
+	if m.TopCard() != model.CardCrunch || m.Crunch.Preview == nil {
+		return ""
+	}
+	lines := crunchPreview(m)
+	if len(lines) == 0 {
+		return ""
+	}
+	return itemID(LayerID(model.CardCrunch), childKey(lines[0]))
 }
 
 func crunchList(m model.Model) tern.Element {

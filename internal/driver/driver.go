@@ -140,6 +140,10 @@ func (out *Output) route(m model.Model, cmds []model.Cmd) {
 			if id := view.ActivityRevealID(m); id != "" {
 				out.Ops = append(out.Ops, tern.OpReveal(id, "start"))
 			}
+		case model.RevealCrunchPreview:
+			if id := view.CrunchPreviewID(m); id != "" {
+				out.Ops = append(out.Ops, tern.OpReveal(id, "start"))
+			}
 		case model.CloseSelectMenu:
 			// The Pane drew the menu closed (no open prop) while the pointer had it open, so drawing it closed again changes
 			// nothing Tern would apply; setting the prop and deleting it again is a close Tern applies.

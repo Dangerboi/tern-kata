@@ -82,6 +82,18 @@ ctl click "$(cr_button Preview)"
 expect_tree "$(cr_at list)" "$(cr_says 'Would be worked (1)')"
 expect_tree "$(cr_at list)" "$(cr_says "$cr_short")"
 expect_tree "$(cr_at below)" "$(cr_says '1 Issue below P2 left out.')"
+# The card scrolls to the preview, which the options would otherwise keep below the visible part.
+cr_hidden() { # by how many pixels the preview's end lies under the buttons
+  local y h foot
+  read -r _ y _ h < <(rect "$(cr_at list)")
+  read -r _ foot _ < <(rect "$(cr_button Preview)")
+  echo $((y + h - foot))
+}
+for _ in {1..40}; do
+  (($(cr_hidden) <= 0)) && break
+  sleep 0.1
+done
+(($(cr_hidden) <= 0)) || die "the preview ends $(cr_hidden) px under the buttons"
 [[ ! -e $cr_record ]] || die "the preview wrote a run record: $(<"$cr_record")"
 
 # Starting closes the card; Shift+Z then shows the run.
