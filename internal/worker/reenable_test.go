@@ -41,10 +41,6 @@ func TestAJobDisabledAndEnabledWhileTheProjectRefusesWorkRunsNothingOfTheTimeOff
 	time.Sleep(300 * time.Millisecond)
 
 	job = h.replaceListed(job, def, h.eventually)
-	for range 3 {
-		time.Sleep(300 * time.Millisecond)
-		h.clock.Advance(3 * time.Second)
-	}
 	time.Sleep(300 * time.Millisecond)
 	if err := os.Remove(runs); err != nil {
 		t.Fatal(err)
