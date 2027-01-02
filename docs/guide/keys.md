@@ -123,8 +123,8 @@ With no run in the Project:
 |---|---|
 | `Ctrl+S`/`Ctrl+T`/`Ctrl+G` | Start with the lead in a split, a tab or the background |
 | `Ctrl+R` | Preview what a run would work on |
-| `Ctrl+Space` | Fill in the suggested label |
-| `↓`/`↑` | Pick another suggested label; with a preview shown, scroll it |
+| `Ctrl+Space` | In Label: fill in the suggested label |
+| `↓`/`↑` | In Label: pick another suggested label. With a preview shown, scroll it |
 | `Space` | Next choice |
 | `Esc` | Cancel |
 

@@ -73,17 +73,17 @@ A Crunch run has a lead agent work through the ready Issues of the folder's Proj
 
 ```bash
 tern-kata crunch --dry-run [flags]       # order, what waits and what is left out, with reasons; starts nothing
-tern-kata crunch [--label L] [--priority P0-P4 | --all] [--limit N] [--parallel N] [--verify] [--full-agents] [--pr | --merge] [--tab|--split|--background]
+tern-kata crunch [--label L] [--priority P0-P4 | --all] [--limit N] [--parallel N] [--verify] [--full-agents] [--pr] [--merge] [--tab|--split|--background]
 tern-kata crunch                         # on a paused run: resume it with its own flags
 tern-kata crunch status [--json]         # {run, plan}: state, why it is paused, Issues by stage, what waits for what
 tern-kata crunch pause                   # start nothing more; subagents at work finish
 tern-kata crunch stop                    # the same, then end with a summary on the run's Issue
 ```
 
-- `--pr` pushes each finished branch and opens its pull request; `--merge` also merges them once their checks pass. Both write to GitHub: use them only when the user asks for it.
+- `--pr` pushes each finished branch and opens its pull request; `--merge` does that too and merges them once their checks and reviews allow. Both write to GitHub: use them only when the user asks for it.
 - `--full-agents` works each Issue with an agent in a terminal of its own, which uses more memory. A pi lead needs it.
 - It takes P3 and more urgent by default. The lead opens in a new tab, because it asks the user questions there.
-- Finished work stays on its branch. Issues that depend on it start only once it is merged: into the remote's default branch as last fetched, or the checked-out branch without a remote.
+- Without `--pr`, finished work stays on its branch. Issues that depend on it start only once it is merged: into the remote's default branch as last fetched, or the checked-out branch without a remote.
 - Before resuming, read the pause reason in `status` and have its cause fixed.
 - Leave the Issues that `status` lists as working to the run, with their worktrees and branches.
 - `tern-kata crunch-lead` is for the run's lead only (`TERN_KATA_CRUNCH` is set in its session). If that is you, run `tern-kata crunch-lead next` and do what it says.

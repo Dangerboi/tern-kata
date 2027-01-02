@@ -38,25 +38,31 @@ func crunchLayer(m model.Model) tern.Element {
 	return crunchForm(m)
 }
 
-// crunchLabelsShown is how many labels the line under the Label field names, so that it stays one line in most Panes.
+// crunchLabelsShown is how many labels the line under the Label field names at most.
 const crunchLabelsShown = 6
 
-// crunchLabels is the line under the Label field: the Project's labels that fit what is typed, the picked one strong while the field
-// has the focus. It is always drawn, so the fields below keep their place when the labels arrive.
+// crunchLabels is the line under the Label field: the Project's labels that start with what is typed, the picked one strong while the
+// field has the focus. It is always drawn and always one line, so the fields below keep their place when the labels arrive.
 func crunchLabels(m model.Model) tern.Element {
 	form := m.Crunch
+	line := func(tone ui.Tone, text string) tern.Element {
+		t := toneText("completion", tone, text)
+		t.Lines = 1
+		return t
+	}
 	labels, picked := m.CrunchLabels()
 	switch {
 	case form.LabelsErr != nil:
-		return toneText("completion", ui.ToneMuted, "The Project's labels could not be read.")
+		return line(ui.ToneMuted, "The Project's labels could not be read: "+model.Reason(form.LabelsErr))
 	case form.Labels == nil:
-		return toneText("completion", ui.TonePending, model.Progress("Reading", "the Project's labels"))
+		return line(ui.TonePending, model.Progress("Reading", "the Project's labels"))
 	case len(form.Labels) == 0:
-		return toneText("completion", ui.ToneMuted, "This Project has no labels.")
+		return line(ui.ToneMuted, "This Project has no labels.")
 	case len(labels) == 0:
-		return toneText("completion", ui.ToneWarning, "No label of this Project starts with that.")
+		return line(ui.ToneWarning, "No label of this Project starts with that.")
 	}
-	first := max(0, min(picked-crunchLabelsShown/2, len(labels)-crunchLabelsShown))
+	// The picked label comes second at the latest, so a line cut short still shows it.
+	first := max(0, picked-1)
 	last := min(first+crunchLabelsShown, len(labels))
 	var spans []ui.Span
 	for i := first; i < last; i++ {
@@ -72,7 +78,7 @@ func crunchLabels(m model.Model) tern.Element {
 	if more := len(labels) - (last - first); more > 0 {
 		spans = append(spans, ui.Span{T: " and " + strconv.Itoa(more) + " more"})
 	}
-	return ui.Text{Common: ui.Common{Key: "completion", Tone: ui.ToneMuted}, Spans: spans}
+	return ui.Text{Common: ui.Common{Key: "completion", Tone: ui.ToneMuted}, Spans: spans, Lines: 1}
 }
 
 func crunchOverlay(m model.Model) ui.Overlay {

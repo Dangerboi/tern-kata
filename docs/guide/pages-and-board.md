@@ -7,7 +7,7 @@ generated: { by: omp/claude-opus-5-6, at: 2026-12-26T23:14:20Z }
 
 # Pages and the Board
 
-tern-kata shows a Project through six Pages. This guide covers how the plugin is put together, the Page bar, the Issues Page, the Board Page and the Attention Page. The [Jobs](jobs.md), [Runs](runs.md) and [Workflows](workflows.md) Pages have their own guides.
+tern-kata shows a Project through six Pages, and a seventh while a [Crunch run](crunch.md) is on or paused. This guide covers how the plugin is put together, the Page bar, the Issues Page, the Board Page and the Attention Page. The [Jobs](jobs.md), [Runs](runs.md) and [Workflows](workflows.md) Pages have their own guides.
 
 ## How it works
 
