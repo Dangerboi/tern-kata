@@ -45,7 +45,7 @@ The full list is in [Keys](docs/guide/keys.md). Outside a folder with a `.kata.t
 
 - kata v0.25.0 or newer.
 - Tern 1.0.2 or newer. On an older Tern, `tern-kata` opens `kata tui` instead and says so.
-- For agents on Issues, Teams and Crunch: [omp](https://github.com/can1357/oh-my-pi), or Claude Code, pi or Codex as the `command` in [`agent.toml`](docs/guide/agents.md#agenttoml).
+- For agents on Issues, Teams and Crunch: [omp](https://github.com/can1357/oh-my-pi), or Claude Code, pi or Codex as the `command` in [`agent.toml`](docs/guide/agents.md#agenttoml). On Windows Codex works on Issues only, not in Teams or Crunch.
 - For the worker: omp on `PATH`. On Windows also [Git for Windows](https://gitforwindows.org/), whose `sh` runs workflow command steps. The Pane itself needs no Git Bash.
 
 [Attachments](docs/guide/attachments.md) also need Docbank 0.16.0 or newer.
